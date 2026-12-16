@@ -42,6 +42,29 @@ unknown`.
   ran before. `--check` runs the tests alone. `validation_tests/test_upgrade.py`
   runs it against fake `docker`, `sudo`, `crontab`, `curl` and `df`. See
   [Deployment profiles](07-deployment-profiles.md#two-stacks-on-one-host).
+- **Sentinel monitors Radome, the data download site, when
+  `SENTINEL_RADOME_URL` is set.** Ten `layer0.radome.*` checks read Radome's
+  public `/healthz` and its token-gated `/status`. `layer0.radome.reach` also
+  reads the certificate's expiry, and `layer0.radome.status` checks the
+  document against Radome's JSON Schema contract. A fetch has 20 s to finish,
+  and the check fails on a refused token, a redirect, or a compressed or
+  oversize body. It also fails a document that breaks the contract, repeats
+  a recent one, or sits more than 5 min behind Sentinel's clock. Eight
+  component checks carry over Radome's own verdicts, warn on `unknown`, and
+  fail a reading as stale once its age when Sentinel received the document
+  passes three of its intervals. Unknown
+  fields and extra components change no verdict. The checks are exempt from
+  the scheduler's DNS-word demotion, since a component's summary is Radome's
+  own message. `validation_tests/test_radome_status.py` runs the parser and
+  the schema over the contract's examples and 69 broken documents, which adds
+  `jsonschema` and `rfc3339-validator` to the requirements, and
+  `validation_tests/test_radome_io.py` runs the TLS handshake and the capped
+  fetch with its deadline for real. See
+  [Environment variables](91-env-vars.md#radome-monitoring).
+- **`HttpClient.get_bounded` reads a capped, uncompressed body.** A check whose
+  peer must answer briefly can read at most a set number of bytes, streamed
+  and never decompressed, without the shared client's retry. Checks can also
+  opt out of the scheduler's DNS-word demotion with `dns_summary_demote`.
 
 ## [0.16.6] - 2026-11-25
 

@@ -104,6 +104,10 @@ services:
       SENTINEL_ADMIN_DISPLAY_NAME: ${SENTINEL_ADMIN_DISPLAY_NAME:-}
       # Public-facing dashboard URL embedded in alert emails.
       SENTINEL_PUBLIC_URL:         ${SENTINEL_PUBLIC_URL:-}
+      # Radome, the data download site, on the one stack that monitors it.
+      # Unset = no layer0.radome checks. See docs/91-env-vars.md.
+      SENTINEL_RADOME_URL:         ${SENTINEL_RADOME_URL:-}
+      SENTINEL_RADOME_TOKEN:       ${SENTINEL_RADOME_TOKEN:-}
       # Continuous capture of every moment + tilt. Off unless set to 1; see
       # docs/91-env-vars.md for the measured cost before enabling.
       SENTINEL_PREWARM_ENABLED:     ${SENTINEL_PREWARM_ENABLED:-0}

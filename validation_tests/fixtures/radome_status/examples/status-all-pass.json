@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "service": "radome",
+  "git_sha": "1a2b3c4",
+  "generated_at": "2026-12-15T20:01:02Z",
+  "started_at": "2026-12-15T08:00:00Z",
+  "components": {
+    "storage": {
+      "state": "pass",
+      "message": "share answered the marker probe in 14 ms",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"probe_ms": 14.0, "pool_busy": 0}
+    },
+    "db": {
+      "state": "pass",
+      "message": "Postgres answered in 2 ms",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"query_ms": 2.1}
+    },
+    "catalog": {
+      "state": "pass",
+      "message": "2 days enabled, none waiting, no changed files",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T09:12:05Z",
+      "interval_s": 60,
+      "metrics": {
+        "enabled_days": 2,
+        "days_waiting": 0,
+        "changed_files": 0,
+        "checksum_mismatches": 0
+      }
+    },
+    "mail": {
+      "state": "pass",
+      "message": "no failed mail in the last 24 hours",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"failed_24h": 0}
+    },
+    "backups": {
+      "state": "pass",
+      "message": "last database dump 17 hours ago",
+      "checked_at": "2026-12-15T19:55:40Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 600,
+      "metrics": {"last_dump_age_s": 61200}
+    },
+    "disk": {
+      "state": "pass",
+      "message": "disk 23% used",
+      "checked_at": "2026-12-15T19:55:40Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 600,
+      "metrics": {"used_pct": 23.4}
+    },
+    "logins": {
+      "state": "pass",
+      "message": "3 failed sign-ins in the last hour, no locked pairs",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"failures_1h": 3, "locked_pairs": 0}
+    },
+    "downloads": {
+      "state": "pass",
+      "message": "41 downloads in the last hour, 18.2 GB in 24 hours",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"requests_1h": 41, "bytes_24h": 18200000000}
+    }
+  }
+}

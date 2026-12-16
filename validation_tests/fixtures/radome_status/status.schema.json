@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:radome:contract:status:1",
+  "$comment": "Patterns end in (?![\\s\\S]) instead of $, because Python's re lets $ match before a final newline. Metric values stay within 2^53 - 1, where a float still holds every integer. Sentinel adds measured_age_s to each component's metrics, so Radome never sends it. A message holds no control character and no lone surrogate, since Postgres text can't store NUL and UTF-8 can't encode a surrogate.",
+  "title": "Radome status document",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "service", "git_sha", "generated_at", "started_at", "components"],
+  "properties": {
+    "schema": {"const": 1},
+    "service": {"const": "radome"},
+    "git_sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}(?![\\s\\S])"},
+    "generated_at": {"$ref": "#/$defs/utc_time"},
+    "started_at": {"$ref": "#/$defs/utc_time"},
+    "components": {
+      "type": "object",
+      "required": [
+        "storage", "db", "catalog", "mail", "backups", "disk", "logins", "downloads"
+      ],
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,31}(?![\\s\\S])": {"$ref": "#/$defs/component"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "utc_time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z(?![\\s\\S])"
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "message", "checked_at", "since", "interval_s", "metrics"],
+      "properties": {
+        "state": {"enum": ["pass", "warn", "fail", "unknown"]},
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001f\\u007f\\ud800-\\udfff]*(?![\\s\\S])"
+        },
+        "checked_at": {"$ref": "#/$defs/utc_time"},
+        "since": {"$ref": "#/$defs/utc_time"},
+        "interval_s": {"type": "integer", "minimum": 1, "maximum": 86400},
+        "metrics": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,47}(?![\\s\\S])",
+            "not": {"const": "measured_age_s"}
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    }
+  }
+}

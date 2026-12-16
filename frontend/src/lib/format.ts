@@ -510,6 +510,19 @@ const L0_TARGET_LABELS: Record<string, string> = {
 	internet:                  'Sentinel Internet',
 	dns:                       'Sentinel DNS'
 };
+// Radome's checks, by the last segment of the id, mirroring check_labels.py.
+const RADOME_LABELS: Record<string, string> = {
+	reach:      'health endpoint',
+	status:     'status document',
+	storage:    'data storage',
+	db:         'database',
+	catalog:    'catalog',
+	mail:       'mail',
+	backups:    'backups',
+	disk:       'disk',
+	logins:     'sign-ins',
+	downloads:  'downloads'
+};
 const VECTOR_TARGET_LABELS: Record<string, string> = {
 	flowlines:        'Stream flowlines',
 	watersheds:       'Watersheds',
@@ -628,7 +641,13 @@ export function prettyCheckLabel(checkId: string, target: string): string {
 	if (checkId.startsWith('layer0.website.root'))   return 'Root URL (404 check)';
 	if (checkId.startsWith('layer0.net.internet'))   return 'Sentinel Internet';
 	if (checkId.startsWith('layer0.net.dns'))        return 'Sentinel DNS';
-	if (checkId.startsWith('layer0.'))               return L0_TARGET_LABELS[target] ?? titleCase(tDash);
+	// Before the generic layer0. branch, whose target table would name all
+	// ten checks "Radome".
+	if (checkId.startsWith('layer0.radome.')) {
+		const aspect = checkId.slice(checkId.lastIndexOf('.') + 1);
+		return `Radome · ${RADOME_LABELS[aspect] ?? aspect.replaceAll('_', ' ')}`;
+	}
+	if (checkId.startsWith('layer0.'))             return L0_TARGET_LABELS[target] ?? titleCase(tDash);
 	if (checkId.startsWith('layer1.product.'))       return productLabel(target);
 	if (checkId.startsWith('layer1.backend.'))       return `${productLabel(target)} · backend`;
 	// The CoSMoS cycle manifest, mirroring check_labels.py.

@@ -37,6 +37,20 @@ _L0_TARGETS: dict[str, str] = {
     "dns":                    "Sentinel DNS",
 }
 
+# Radome's checks, by the last segment of the id. Aspects, never verdicts.
+_RADOME: dict[str, str] = {
+    "reach": "health endpoint",
+    "status": "status document",
+    "storage": "data storage",
+    "db": "database",
+    "catalog": "catalog",
+    "mail": "mail",
+    "backups": "backups",
+    "disk": "disk",
+    "logins": "sign-ins",
+    "downloads": "downloads",
+}
+
 _VECTORS: dict[str, str] = {
     "flowlines":   "Stream flowlines",
     "watersheds":  "Watersheds",
@@ -75,6 +89,11 @@ def pretty_check_label(check_id: str | None, target: str = "") -> str:
     if cid.startswith("layer0.website.root"):   return "Root URL (404 check)"
     if cid.startswith("layer0.net.internet"):   return "Sentinel Internet"
     if cid.startswith("layer0.net.dns"):        return "Sentinel DNS"
+    # Before the generic layer0. branch, whose target table would name all
+    # ten checks "Radome".
+    if cid.startswith("layer0.radome."):
+        aspect = cid.rsplit(".", 1)[-1]
+        return f"Radome — {_RADOME.get(aspect) or aspect.replace('_', ' ')}"
     if cid.startswith("layer0."):               return _L0_TARGETS.get(t) or _title(t)
     if cid.startswith("layer1.product."):       return _product(t)
     # LB1/LB2 reuse the same targets as their radarca counterparts, so _PRODUCTS needs

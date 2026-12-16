@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "service": "radome",
+  "git_sha": "1a2b3c4",
+  "generated_at": "2026-12-15T20:00:04Z",
+  "started_at": "2026-12-15T20:00:00Z",
+  "components": {
+    "storage": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    },
+    "db": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    },
+    "catalog": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    },
+    "mail": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    },
+    "backups": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 600,
+      "metrics": {}
+    },
+    "disk": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 600,
+      "metrics": {}
+    },
+    "logins": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    },
+    "downloads": {
+      "state": "unknown",
+      "message": "not measured since start",
+      "checked_at": "2026-12-15T20:00:00Z",
+      "since": "2026-12-15T20:00:00Z",
+      "interval_s": 60,
+      "metrics": {}
+    }
+  }
+}

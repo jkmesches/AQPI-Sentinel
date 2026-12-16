@@ -55,11 +55,12 @@ def registered(profile: str) -> dict[str, str]:
          "import json, backend.checks, backend.prewarm\n"
          "from backend.registry import CHECKS\n"
          "print('@@' + json.dumps({c.id: c.target for c in CHECKS.values()}))"],
-        cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True, timeout=120, check=False,
         env=dict(os.environ, SENTINEL_PROFILE=profile,
                  SENTINEL_DB_URL="postgresql://unused/unused",
                  SENTINEL_BACKEND_ROOT="/backend/root",
-                 SENTINEL_SSCB_ROOT="/sscb"))
+                 SENTINEL_SSCB_ROOT="/sscb",
+                 SENTINEL_RADOME_URL="https://radome.example.test"))
     line = [l for l in out.stdout.splitlines() if l.startswith("@@")]
     assert line, out.stderr[-2000:]
     import json

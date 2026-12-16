@@ -97,6 +97,25 @@ see when an email lands.
 
 ---
 
+## Radome monitoring
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SENTINEL_RADOME_URL` | no | (blank = off) | The https root of Radome, the data download site (e.g. `https://data.example.edu`). Set, it registers ten `layer0.radome.*` checks. Only the stack that monitors Radome sets it. |
+| `SENTINEL_RADOME_TOKEN` | with the URL | (blank) | The status token Radome's admin site issues. Sentinel sends it as a bearer token on `GET /status`, and never on `/healthz`. |
+
+`layer0.radome.reach` fetches the public `/healthz` and reads the certificate's expiry from its own TLS handshake, warning within 30 days, and a failed verification names its cause (e.g., an expired certificate). It depends on `layer0.net.dns`, so a failure of Sentinel's own resolver demotes it, while a lookup of Radome's name that fails on its own stays a failure.
+
+`layer0.radome.status` fetches `/status` with the token and checks the document against the contract. A fetch must finish within 20 s, body included, and the body is read uncompressed up to 64 KiB. The check fails on an HTTP error, a refused token, a redirect (which it doesn't follow with the token), a compressed or oversize body, a document that breaks the contract, one that repeats the `generated_at` of any of the last 16 documents (a cached answer), or one whose `generated_at` is more than 5 min behind Sentinel's clock. It warns when Radome's clock runs more than 5 min ahead. A document at a `schema` major that Sentinel can't read yet is an error until a release that reads it ships. Unknown fields and extra components change no verdict and are listed in the payload. The `document_lag_s` metric records the gap between `generated_at` and Sentinel's clock, which is the measurement to check the 5-min bound against.
+
+The eight component checks, one for each component Radome reports (e.g., `layer0.radome.storage`), judge the document the status check fetched and make no requests of their own. Radome's pass, warn, and fail carry over, and `unknown` warns. A component fails as stale when its age (from its `checked_at` to when Sentinel received the document, by Sentinel's clock) passes three of its own intervals, whatever it reports, and it fails when Radome dates the measurement more than 1 s after the document. A component check reports that verdict for up to 90 s after the document arrived, which means a passing row can rest on a reading up to three intervals plus 90 s old. Without a document that recent it skips without closing an open alarm.
+
+The Radome checks are exempt from the scheduler's rule that reads DNS error words in a summary as a failure of Sentinel's resolver. A component's summary is Radome's own message, which can quote such words about Radome's faults, and the exemption keeps those failures paging.
+
+A bad URL (not HTTPS, or with a user, query, or fragment) or a missing token doesn't stop the stack. The checks report it as an error on the dashboard instead.
+
+---
+
 ## Ports (host-side mapping)
 
 | Variable | Required | Default | Purpose |

@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "service": "radome",
+  "git_sha": "1a2b3c4",
+  "generated_at": "2026-12-15T20:01:02Z",
+  "started_at": "2026-12-15T08:00:00Z",
+  "components": {
+    "storage": {
+      "state": "fail",
+      "message": "share did not answer the marker probe within 10 s, 5 times in a row",
+      "checked_at": "2026-12-15T19:58:50Z",
+      "since": "2026-12-15T18:02:11Z",
+      "interval_s": 300,
+      "metrics": {"pool_busy": 4}
+    },
+    "db": {
+      "state": "pass",
+      "message": "Postgres answered in 2 ms",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"query_ms": 2.1}
+    },
+    "catalog": {
+      "state": "warn",
+      "message": "recheck paused while storage is down, 2 days enabled",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T18:02:11Z",
+      "interval_s": 60,
+      "metrics": {
+        "enabled_days": 2,
+        "days_waiting": 0,
+        "changed_files": 0,
+        "checksum_mismatches": 0
+      }
+    },
+    "mail": {
+      "state": "pass",
+      "message": "no failed mail in the last 24 hours",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"failed_24h": 0}
+    },
+    "backups": {
+      "state": "pass",
+      "message": "last database dump 17 hours ago",
+      "checked_at": "2026-12-15T19:55:40Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 600,
+      "metrics": {"last_dump_age_s": 61200}
+    },
+    "disk": {
+      "state": "pass",
+      "message": "disk 23% used",
+      "checked_at": "2026-12-15T19:55:40Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 600,
+      "metrics": {"used_pct": 23.4}
+    },
+    "logins": {
+      "state": "pass",
+      "message": "no failed sign-ins in the last hour, no locked pairs",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"failures_1h": 0, "locked_pairs": 0}
+    },
+    "downloads": {
+      "state": "pass",
+      "message": "6 downloads refused during the storage outage in the last hour",
+      "checked_at": "2026-12-15T20:00:31Z",
+      "since": "2026-12-15T08:00:40Z",
+      "interval_s": 60,
+      "metrics": {"requests_1h": 6, "bytes_24h": 9100000000}
+    }
+  }
+}

@@ -19,6 +19,7 @@ from ..config import HAS_RADARCA, RADARCA_ONLY_MODULES, SETTINGS
 _ALWAYS = (
     "layer0_network",          # 2 control-ping checks (+1 radarca-gated)
     "layer0_selfhost",         # 2 self-monitoring checks (host disk, backup)
+    "layer0_radome",           # Radome's /healthz and /status (gated on SENTINEL_RADOME_URL)
     "layer1_backend_product",  # LB1 (gated on SENTINEL_BACKEND_ROOT)
     "layer1_cosmos_cycle",     # LB1 CoSMoS manifest (gated, and AQPI only)
     "layer2_backend_radar",    # LB2 (gated) + the fleet correlation check

@@ -7,7 +7,7 @@ is required.
 """
 from __future__ import annotations
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
@@ -63,6 +63,13 @@ class Settings:
     # default and no fallback, because it is not under backend_root and
     # assuming it was produced a silent decoy. See COMPOSITE_INPUT_HOST_SUBPATH.
     recentfiles_dir: Path | None
+    # Radome, the data download site, monitored through its /healthz and
+    # /status (wiki plans/118-). Empty means the layer0.radome.* checks don't
+    # register. Only the stack that monitors Radome sets these. The URL is
+    # checked when the checks run, so a typo shows on the dashboard instead
+    # of stopping the stack.
+    radome_url: str = ""
+    radome_token: str = field(default="", repr=False)
 
 
 def _opt_path(var: str) -> Path | None:
@@ -174,6 +181,8 @@ def _load() -> Settings:
         admin_password=os.environ.get("SENTINEL_ADMIN_PASSWORD", ""),
         admin_display_name=os.environ.get("SENTINEL_ADMIN_DISPLAY_NAME", ""),
         public_url=os.environ.get("SENTINEL_PUBLIC_URL", "").rstrip("/"),
+        radome_url=os.environ.get("SENTINEL_RADOME_URL", "").strip(),
+        radome_token=os.environ.get("SENTINEL_RADOME_TOKEN", "").strip(),
     )
 
 
