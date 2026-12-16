@@ -66,6 +66,10 @@ unknown`.
   and never decompressed, without the shared client's retry. Checks can also
   opt out of the scheduler's DNS-word demotion with `dns_summary_demote`.
 
+### Fixed
+
+- **A backup run stopped partway is recorded as failed.** A SIGTERM or SIGHUP during the dump made `ops/backup.sh` record `ok` with detail "completed" and 0 bytes, and leave its `.part`, so `layer0.self.backup` reported a backup 0.0 h old. A run stopped by SIGTERM, SIGHUP or SIGINT now records `failed` with the signal's name and removes the `.part`, and a run holding the lock removes a `.part` left by a run killed outright. `docker inspect` gets 10 s, pg_dump gets `SENTINEL_BACKUP_DUMP_TIMEOUT_S` (default 1800 s), and the checks on the dump folder get 30 s, so a stuck daemon, dump or share ends the run with a reason. A dump stopped early also has its Postgres session ended, and pg_dump's errors go to a file beside the dumps that only root can read, in place of a fixed `/tmp` path. `validation_tests/test_backup_signals.sh` runs these cases, a failed or schema-less dump, and each stalled call against stand-ins for `docker` and the file tools, so it needs no Docker.
+
 ## [0.16.6] - 2026-11-25
 
 ### Added

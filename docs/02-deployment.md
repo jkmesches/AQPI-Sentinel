@@ -717,6 +717,10 @@ verifying the dump decompresses **and contains the Sentinel schema**, and it
 prunes old dumps only after a good one exists. A failed run can never leave
 you with fewer backups than you started with.
 
+Steps that can hang run under limits. `docker inspect` gets 10 s, pg_dump gets `SENTINEL_BACKUP_DUMP_TIMEOUT_S` (default 1800 s, about 17 times the reference deployment's 105 s dump), and the checks on the dump folder get 30 s in case it sits on a share. Those checks catch a share that has already stalled when the run starts. A share that stalls during the dump still hangs the run, which is one more reason to keep dumps on local disk. A dump past its limit is stopped, and Postgres is asked to end the dump's session, which releases its locks.
+
+A run stopped by SIGTERM, SIGHUP, or SIGINT records `failed` with the signal's name and removes its `.part`. During the dump the signal takes effect at once. During a later step it waits for that step to finish, which takes seconds for the checks and up to `SENTINEL_BACKUP_COPY_TIMEOUT_S` for a copy to the share. A run killed outright (SIGKILL, a power cut) writes nothing, and the next run removes the `.part` it left.
+
 ### Making a silent backup failure loud
 
 A cron backup fails into a log nobody reads, and the first sign is needing

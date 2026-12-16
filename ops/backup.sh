@@ -61,13 +61,17 @@
 #                                 the copy folder. A stalled `hard` NFS mount
 #                                 never returns an error, so without a limit the
 #                                 run would wait forever. default: 600
+#   SENTINEL_BACKUP_DUMP_TIMEOUT_S  limit in seconds on pg_dump. A dump past it
+#                                 is stopped, its database session ended, and
+#                                 the run recorded as failed. default: 1800
 #
 # ── Why the status file matters ──────────────────────────────────────────────
 # A cron backup that fails writes to a log nobody reads. This script records
 # the outcome of EVERY run — success or failure — to status.json, and
 # Sentinel's `layer0.self.backup` check reads it and alarms when backups go
 # stale or start failing. Without that, the first sign of a broken backup is
-# needing one. See docs/MAINTENANCE.md.
+# needing one. A run stopped by SIGTERM, SIGHUP or SIGINT is recorded as failed
+# and removes its unfinished dump. See docs/MAINTENANCE.md.
 
 set -euo pipefail
 
@@ -86,15 +90,32 @@ else
     REQUIRE_MOUNT="${SENTINEL_BACKUP_REQUIRE_MOUNT:-0}"
 fi
 
+# Listing, mkdir, rm and the mount test take well under a second on a healthy
+# share, so a short limit keeps a stalled one from holding the run.
+readonly META_TIMEOUT_S=30
+# docker inspect answers in well under a second on a healthy daemon, so a
+# daemon that takes 10 s is stuck.
+readonly DOCKER_TIMEOUT_S=10
+# The dump's application_name in Postgres, by which end_dump_session finds it.
+readonly DUMP_APP_NAME=sentinel-backup
+
+# Every call that touches a share runs under a limit, because a stalled `hard`
+# NFS mount blocks a call instead of failing it. --foreground keeps timeout in
+# this script's process group, so a signal to the group stops the call too
+# (cp, find and the rest start no children for --foreground to leave out).
+nfs_meta() { timeout --foreground -k 5 "$META_TIMEOUT_S" "$@"; }
+nfs_copy() { timeout --foreground -k 10 "$COPY_TIMEOUT_S" "$@"; }
+
 # The mountpoint to verify. Defaulting this to $DEST was wrong: shares are
 # mounted at a root and dumps live in a subdirectory beneath it, so the
 # directory you name is almost never itself a mountpoint. Walk up to the
-# filesystem $DEST actually lands on. $DEST may not exist yet — the guard runs
-# before mkdir — so start from its deepest existing ancestor.
+# filesystem $DEST actually lands on. $DEST may not exist yet (the guard runs
+# before mkdir), so start from its deepest existing ancestor. Prints nothing
+# when df fails or stalls, which the mount guard refuses.
 enclosing_mountpoint() {
     local p="$1"
     while [ ! -e "$p" ] && [ "$p" != "/" ]; do p="$(dirname "$p")"; done
-    df -P "$p" 2>/dev/null | awk 'NR==2{print $6}'
+    nfs_meta df -P "$p" 2>/dev/null | awk 'NR==2{print $6}' || true
 }
 MOUNT_ROOT="${SENTINEL_BACKUP_MOUNT_ROOT:-$(enclosing_mountpoint "$DEST")}"
 MIN_FREE_MB="${SENTINEL_BACKUP_MIN_FREE_MB:-2048}"
@@ -103,9 +124,9 @@ STATUS_FILE="${SENTINEL_BACKUP_STATUS_FILE:-$DEST/status.json}"
 COPY_DIR="${SENTINEL_BACKUP_COPY_DIR:-}"
 COPY_KEEP="${SENTINEL_BACKUP_COPY_KEEP:-14}"
 COPY_TIMEOUT_S="${SENTINEL_BACKUP_COPY_TIMEOUT_S:-600}"
-# Listing, mkdir, rm and the mount test take well under a second on a healthy
-# share, so a short limit keeps a stalled one from holding the run.
-readonly META_TIMEOUT_S=30
+# The production dump (448 MB compressed) took 98 to 105 s on ten nights in
+# December 2026, so the default is about 17 times that.
+DUMP_TIMEOUT_S="${SENTINEL_BACKUP_DUMP_TIMEOUT_S:-1800}"
 # The names this script gives its dumps, which sort by time. The copy step
 # copies, prunes and counts only these, so a hand-made file in either folder
 # (e.g., sentinel-pre-migration.sql.gz) is never pruned on the share and never
@@ -150,11 +171,6 @@ dump_time() {
     [[ $name =~ $re ]] || return 0
     printf '%s-%s-%sT%s:%s:%s+00:00\n' "${BASH_REMATCH[@]:1:6}"
 }
-
-# Every call that touches COPY_DIR runs under a limit, because a stalled `hard`
-# NFS mount blocks a call instead of failing it.
-nfs_meta() { timeout -k 5 "$META_TIMEOUT_S" "$@"; }
-nfs_copy() { timeout -k 10 "$COPY_TIMEOUT_S" "$@"; }
 
 # json_str TEXT: TEXT escaped for the inside of a JSON string. A quote or a
 # backslash in a path or a reason would otherwise make status.json unreadable,
@@ -347,10 +363,49 @@ COPY_DETAIL=""; COPY_REASON=""
 # --check ABORTS on bad config: that is still not a backup attempt, and
 # recording it as a failed dump would misreport what happened.
 if [ "${1:-}" = "--check" ]; then WRITE_STATUS=0; else WRITE_STATUS=1; fi
+# The dump running in the background, its unfinished file and pg_dump's error
+# file, which stop_dump ends and removes when the run ends early.
+DUMP_PID=""; PART=""; PGDUMP_ERR=""
+
+# end_dump_session: ask Postgres to end the dump's session. Killing the docker
+# client can leave pg_dump running in the container, holding its locks and its
+# snapshot. Best effort, under a limit, since the daemon may be what stalled.
+end_dump_session() {
+    local ended sql="SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+    sql+=" WHERE application_name = '$DUMP_APP_NAME' AND pid <> pg_backend_pid()"
+    if ended=$(timeout --foreground -k 5 "$DOCKER_TIMEOUT_S" docker exec "$CONTAINER" \
+            psql -U "$PGUSER" -d "$PGDB" -Atqc "$sql" 2>/dev/null); then
+        log "ended $(grep -c '^t$' <<<"$ended") database session(s) of the dump"
+    else
+        err "could not end the dump's database session"
+    fi
+}
+
+# stop_dump: end a dump still running, and remove its unfinished file and
+# pg_dump's error file. The files go first, since ending the session can wait
+# out its limit.
+stop_dump() {
+    if [[ -n $PART ]]; then rm -f -- "$PART"; PART=""; fi
+    if [[ -n $PGDUMP_ERR ]]; then rm -f -- "$PGDUMP_ERR"; PGDUMP_ERR=""; fi
+    if [[ -n $DUMP_PID ]]; then
+        pkill -TERM -P "$DUMP_PID" 2>/dev/null || true
+        kill -TERM "$DUMP_PID" 2>/dev/null || true
+        DUMP_PID=""
+        end_dump_session
+    fi
+}
+
+# write_status: the EXIT trap. Only the end of a whole run sets STATUS to ok.
+# A rule that took exit code 0 as ok recorded a run killed by SIGTERM
+# mid-dump as a good backup, since bash runs this trap with $? at 0 then.
+# Signals are ignored from here on, so a second one can't cut the cleanup or
+# the record short, and the writes run under the share limit in case
+# SENTINEL_BACKUP_DIR is on a share.
 write_status() {
     local rc=$?
+    trap '' TERM HUP INT
+    stop_dump
     [ "$WRITE_STATUS" = "1" ] || return 0
-    [ "$rc" -eq 0 ] && [ "$STATUS" = "failed" ] && { STATUS="ok"; DETAIL="completed"; }
     local newest="" newest_at="" keep_json=null
     if [[ -n $COPY_DIR ]]; then
         newest=$(marked_newest)
@@ -358,8 +413,8 @@ write_status() {
     fi
     # A KEEP that failed validation is recorded as null, which keeps the JSON valid.
     if [[ $KEEP =~ ^[0-9]+$ ]]; then keep_json=$KEEP; fi
-    mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null || true
-    cat > "$STATUS_FILE.part" 2>/dev/null <<JSON || return 0
+    nfs_meta mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null || true
+    nfs_meta tee -- "$STATUS_FILE.part" >/dev/null 2>&1 <<JSON || return 0
 {
   "status": "$(json_str "$STATUS")",
   "detail": "$(json_str "$DETAIL")",
@@ -377,9 +432,24 @@ write_status() {
   "copy_newest_at": "$newest_at"
 }
 JSON
-    mv -f "$STATUS_FILE.part" "$STATUS_FILE" 2>/dev/null || true
+    nfs_meta mv -f -- "$STATUS_FILE.part" "$STATUS_FILE" 2>/dev/null || true
 }
 trap write_status EXIT
+
+# stopped SIGNAL CODE: record which signal ended the run, and exit with the
+# status the shell gives that signal. Bash runs a trap only once the foreground
+# command ends, so the dump runs in the background, where `wait` gives way to
+# the trap at once. A signal during another step waits for that step: seconds
+# for the checks, and up to the copy's limit during the copy. A copy's .part
+# that a signal leaves on the share is swept by prune_copies a day later.
+stopped() {
+    STATUS="failed"; DETAIL="stopped by $1"
+    err "ABORT: stopped by $1"
+    exit "$2"
+}
+trap 'stopped SIGTERM 143' TERM
+trap 'stopped SIGHUP 129' HUP
+trap 'stopped SIGINT 130' INT
 
 die() { STATUS="failed"; DETAIL="$1"; err "ABORT: $1"; shift; for m in "$@"; do err "  $m"; done; exit 1; }
 
@@ -407,22 +477,34 @@ if [[ -n $COPY_DIR ]]; then
         die "SENTINEL_BACKUP_COPY_TIMEOUT_S must be whole seconds, got '$COPY_TIMEOUT_S'"
     fi
 fi
+if [[ ! $DUMP_TIMEOUT_S =~ ^[1-9][0-9]{0,5}$ ]]; then
+    die "SENTINEL_BACKUP_DUMP_TIMEOUT_S must be whole seconds from 1 to 999999," \
+        "got '$DUMP_TIMEOUT_S'"
+fi
 
 command -v docker >/dev/null 2>&1 || die "docker not found on PATH" \
     "This script runs on the docker HOST, not inside a container."
 
-docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
-    || die "container '$CONTAINER' is not running" \
-        "Set SENTINEL_PG_CONTAINER if your container has another name."
+inspect_rc=0
+running=$(timeout --foreground -k 5 "$DOCKER_TIMEOUT_S" \
+    docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null) || inspect_rc=$?
+if ((inspect_rc == 124 || inspect_rc == 137)); then
+    die "docker inspect gave no answer in ${DOCKER_TIMEOUT_S}s" \
+        "The Docker daemon may be stuck; see systemctl status docker."
+fi
+[[ $running == true ]] || die "container '$CONTAINER' is not running" \
+    "Set SENTINEL_PG_CONTAINER if your container has another name."
 
 # "/" counts as a mountpoint, so testing that alone would let a detached
 # share pass silently — the whole failure this guards against. Landing on the
 # root filesystem is exactly the thing we refuse.
 if [ "$REQUIRE_MOUNT" = "1" ]; then
-    if [ "$MOUNT_ROOT" = "/" ]; then
+    if [ -z "$MOUNT_ROOT" ]; then
+        why="df found no filesystem for $DEST (it failed or gave no answer in ${META_TIMEOUT_S}s)"
+    elif [ "$MOUNT_ROOT" = "/" ]; then
         why="$DEST is on the root filesystem, not a mounted volume"
-    elif ! mountpoint -q "$MOUNT_ROOT" 2>/dev/null; then
-        why="$MOUNT_ROOT is not a mountpoint"
+    elif ! nfs_meta mountpoint -q "$MOUNT_ROOT" 2>/dev/null; then
+        why="$MOUNT_ROOT is not a mountpoint, or gave no answer in ${META_TIMEOUT_S}s"
     else
         why=""
     fi
@@ -433,10 +515,15 @@ if [ "$REQUIRE_MOUNT" = "1" ]; then
         "deliberately keep backups on local disk."
 fi
 
-mkdir -p "$DEST" || die "cannot create $DEST"
-[ -w "$DEST" ] || die "$DEST is not writable by $(id -un)"
+# Under the share limit too, in case SENTINEL_BACKUP_DIR is on a share, so one
+# already stalled fails here with a reason. A share that stalls during the dump
+# still hangs gzip's write past every limit, which is one reason dumps belong
+# on local disk.
+nfs_meta mkdir -p "$DEST" || die "cannot create $DEST, or it gave no answer in ${META_TIMEOUT_S}s"
+nfs_meta test -w "$DEST" || die "$DEST is not writable by $(id -un), or gave no answer"
 
-free_mb=$(df -Pm "$DEST" 2>/dev/null | awk 'NR==2{print $4}')
+free_mb=$(nfs_meta df -Pm "$DEST" 2>/dev/null | awk 'NR==2{print $4}') \
+    || die "df on $DEST failed or gave no answer in ${META_TIMEOUT_S}s"
 if [ -n "$free_mb" ] && [ "$free_mb" -lt "$MIN_FREE_MB" ]; then
     die "only ${free_mb} MB free at $DEST (need ${MIN_FREE_MB} MB)" \
         "Prune old dumps, lower SENTINEL_BACKUP_KEEP, or point" \
@@ -459,32 +546,61 @@ fi
 # A run that finds the lock held leaves status.json alone and exits, so a hung
 # run shows as a stale backup in layer0.self.backup rather than as an ok one.
 command -v flock >/dev/null 2>&1 || die "flock not found on PATH (util-linux)"
+# stop_dump needs pkill to reach the dump's processes from the trap.
+command -v pkill >/dev/null 2>&1 || die "pkill not found on PATH (procps)"
 exec 9>"$DEST/.backup.lock"
 if ! flock -n 9; then
     WRITE_STATUS=0
     err "ABORT: another backup.sh run holds $DEST/.backup.lock"
     exit 1
 fi
+# With the lock held no other run is writing here, so a dump's .part was left
+# by a run killed outright (SIGKILL, a power cut), which no trap sees.
+while IFS= read -r stale; do
+    log "removed ${stale##*/}, left by a run that was killed"
+done < <(find "$DEST" -maxdepth 1 -type f -name "$DUMP_GLOB.part" -print -delete)
 
 # ── Dump ─────────────────────────────────────────────────────────────────────
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$DEST/sentinel-${stamp}.sql.gz"
 ARTIFACT="$out"
+# Beside the dumps, readable by root alone, and under the lock: one fixed name
+# that the next run overwrites even after a SIGKILL left it.
+PGDUMP_ERR="$DEST/.pgdump.err"
+(umask 077 && : > "$PGDUMP_ERR") || die "cannot write $PGDUMP_ERR"
 
 log "dumping $PGDB from $CONTAINER -> $out"
-# pipefail makes a pg_dump failure fail the pipeline even though gzip succeeds.
-if ! docker exec "$CONTAINER" pg_dump -U "$PGUSER" -d "$PGDB" 2>/tmp/sentinel-pgdump.err \
-        | gzip -6 > "$out.part"; then
-    rm -f "$out.part"
-    die "pg_dump failed" "$(tail -3 /tmp/sentinel-pgdump.err 2>/dev/null || true)"
+# In the background, so a signal's trap runs at once (see stopped). pipefail
+# makes a pg_dump failure fail the pipeline even though gzip succeeds, and
+# PGAPPNAME names the session end_dump_session ends. --foreground keeps timeout
+# in this script's process group, so a signal to the group reaches the docker
+# client too. Without it, a SIGTERM to the group left the client running. The
+# client has no children of its own for --foreground to leave out.
+PART="$out.part"
+(timeout --foreground -k 10 "$DUMP_TIMEOUT_S" \
+    docker exec -e PGAPPNAME="$DUMP_APP_NAME" "$CONTAINER" \
+    pg_dump -U "$PGUSER" -d "$PGDB" 2>"$PGDUMP_ERR" | gzip -6 > "$PART") &
+DUMP_PID=$!
+dump_started=$SECONDS
+dump_rc=0
+wait "$DUMP_PID" || dump_rc=$?
+DUMP_PID=""
+# timeout exits 124, or 137 once -k sends KILL. pg_dump killed in the container
+# (the OOM killer) also gives 137, but well before the limit.
+if ((dump_rc == 124 || (dump_rc == 137 && SECONDS - dump_started >= DUMP_TIMEOUT_S))); then
+    end_dump_session
+    die "pg_dump ran past ${DUMP_TIMEOUT_S}s and was stopped" \
+        "Raise SENTINEL_BACKUP_DUMP_TIMEOUT_S if the database has outgrown it."
+elif ((dump_rc != 0)); then
+    die "pg_dump failed (exit $dump_rc)" "$(tail -3 -- "$PGDUMP_ERR" 2>/dev/null || true)"
 fi
 
 # A valid gzip stream is the minimum bar — catches truncation from a full
-# destination or a killed container.
-gzip -t "$out.part" 2>/dev/null || { rm -f "$out.part"; die "dump failed gzip integrity check"; }
+# destination or a killed container. The EXIT trap removes a refused .part.
+gzip -t "$PART" 2>/dev/null || die "dump failed gzip integrity check"
 
-BYTES=$(stat -c%s "$out.part" 2>/dev/null || stat -f%z "$out.part" 2>/dev/null || echo 0)
+BYTES=$(stat -c%s "$PART" 2>/dev/null || stat -f%z "$PART" 2>/dev/null || echo 0)
 
 # gzip -t proves the file decompresses, not that it is a usable dump. This is
 # the real validity test: a dump that restores to an empty database is worse
@@ -495,8 +611,7 @@ BYTES=$(stat -c%s "$out.part" 2>/dev/null || stat -f%z "$out.part" 2>/dev/null |
 # fresh install with 500 rows dumps to 6.2 kB, so a new deployment's very
 # first backup failed. Size tells you nothing about a small-but-correct
 # database; the schema being present tells you everything.
-if ! dump_has_schema "$out.part"; then
-    rm -f "$out.part"
+if ! dump_has_schema "$PART"; then
     die "dump does not contain the check_runs schema" \
         "It decompressed cleanly but is not a usable Sentinel backup." \
         "Usually means pg_dump connected to the wrong database — check" \
@@ -505,9 +620,10 @@ fi
 
 # Crude floor, kept only to catch a zero-length or header-only file that
 # somehow satisfied the grep. Not a judgment about database size.
-[ "$BYTES" -lt "$MIN_BYTES" ] && { rm -f "$out.part"; die "dump is only ${BYTES} bytes"; }
+[ "$BYTES" -lt "$MIN_BYTES" ] && die "dump is only ${BYTES} bytes"
 
-mv "$out.part" "$out"
+mv "$PART" "$out"
+PART=""
 # Only the dump's own filesystem: a bare `sync` flushes every mount, and one
 # stalled share would hold it past every limit in this script.
 sync -f -- "$out"

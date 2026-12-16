@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stand-in for the docker CLI in test_backup_signals.sh. Each call is logged to
+# $STUB_LOG. `inspect` prints true, or hangs with STUB_INSPECT_HANG=1.
+#
+# `exec` running pg_dump records its PID in $STUB_PIDFILE, writes a small dump
+# (without the schema line when STUB_DUMP_MODE=noschema), and pauses
+# STUB_DUMP_SLEEP_S seconds before its last line. STUB_DUMP_EXIT=N makes it
+# fail with exit N after writing, and STUB_IGNORE_TERM=1 makes it ignore
+# SIGTERM. The pauses are a `read` that times out, so the stub has no child
+# process of its own, as the real client has none.
+#
+# `exec` running psql answers `t`, one session ended, after pausing
+# STUB_PSQL_SLEEP_S seconds.
+set -euo pipefail
+printf '%s\n' "$*" >> "${STUB_LOG:-/dev/null}"
+pause() { read -rt "$1" <> <(:) || true; }
+case ${1:-} in
+    inspect)
+        if [[ ${STUB_INSPECT_HANG:-0} == 1 ]]; then exec sleep 300; fi
+        echo true
+        ;;
+    exec)
+        shift
+        while [[ ${1:-} == -* ]]; do shift 2; done  # -e NAME=VALUE pairs
+        shift  # the container
+        case ${1:-} in
+            pg_dump)
+                if [[ ${STUB_IGNORE_TERM:-0} == 1 ]]; then trap '' TERM; fi
+                echo "$$" > "${STUB_PIDFILE:-/dev/null}"
+                if [[ ${STUB_DUMP_MODE:-} != noschema ]]; then
+                    echo "CREATE TABLE public.check_runs (id integer);"
+                fi
+                head -c 2048 /dev/urandom | od -An -tx1
+                pause "${STUB_DUMP_SLEEP_S:-0}"
+                if [[ -n ${STUB_DUMP_EXIT:-} ]]; then
+                    echo "pg_dump: error: stub failure" >&2
+                    exit "$STUB_DUMP_EXIT"
+                fi
+                echo "-- end of dump"
+                ;;
+            psql)
+                pause "${STUB_PSQL_SLEEP_S:-0}"
+                echo t
+                ;;
+            *) echo "stub docker: unexpected exec $*" >&2; exit 2 ;;
+        esac
+        ;;
+    *) echo "stub docker: unexpected $*" >&2; exit 2 ;;
+esac

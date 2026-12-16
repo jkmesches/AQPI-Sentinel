@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stand-in for a tool in test_backup_signals.sh, linked under the tool's name
+# (df, mkdir, test, mountpoint, gzip, cp). By default it runs the real tool
+# found on $REAL_PATH. STUB_HANG=NAME makes NAME hang, as a call into a stalled
+# share does, STUB_FAIL=NAME makes it exit 1, and STUB_SLOW=NAME makes it pause
+# STUB_SLOW_S seconds before it runs. STUB_ARG, when set, limits these to calls
+# whose first argument matches the glob STUB_ARG. STUB_MARK names a file
+# created as the hang or pause starts, so a test can tell when the call is
+# under way.
+set -euo pipefail
+name=${0##*/}
+# shellcheck disable=SC2053 # STUB_ARG is a glob on purpose
+if [[ -z ${STUB_ARG:-} || ${1:-} == $STUB_ARG ]]; then
+    if [[ $name == "${STUB_HANG:-}" || $name == "${STUB_SLOW:-}" ]]; then
+        if [[ -n ${STUB_MARK:-} ]]; then : > "$STUB_MARK"; fi
+    fi
+    if [[ $name == "${STUB_HANG:-}" ]]; then PATH=$REAL_PATH exec sleep 300; fi
+    if [[ $name == "${STUB_FAIL:-}" ]]; then exit 1; fi
+    if [[ $name == "${STUB_SLOW:-}" ]]; then read -rt "${STUB_SLOW_S:-0}" <> <(:) || true; fi
+fi
+PATH=$REAL_PATH exec "$name" "$@"
