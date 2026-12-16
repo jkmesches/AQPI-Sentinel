@@ -36,11 +36,11 @@
     },
     "mail": {
       "state": "pass",
-      "message": "no failed mail in the last 24 hours",
+      "message": "no failed mail in the last 24 hours, none waiting",
       "checked_at": "2026-12-15T20:00:31Z",
       "since": "2026-12-15T08:00:40Z",
       "interval_s": 60,
-      "metrics": {"failed_24h": 0}
+      "metrics": {"failed_24h": 0, "oldest_unsent_s": 0}
     },
     "backups": {
       "state": "pass",
