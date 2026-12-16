@@ -289,6 +289,9 @@ class Scheduler:
             return result
         if check.id.startswith("layer0.net."):
             return result
+        # getattr, as for reports_timeout_rate: callers pass duck-typed checks too.
+        if not getattr(check, "dns_summary_demote", True):
+            return result
         if not _summary_looks_like_dns(result.summary):
             return result
         log.info("check %s demoted on DNS marker in summary: %s",

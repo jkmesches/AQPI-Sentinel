@@ -100,6 +100,12 @@ class Check:
     # metric reads 1.0 forever, and if it emits 0 without setting this it reads
     # 0.0 forever. Either way it silently lies, which is worse than absent.
     reports_timeout_rate: bool = False
+    # Whether the scheduler may read DNS error words in this check's summary
+    # as a failure of Sentinel's own resolver and demote the row to an
+    # inconclusive skip. False for a check whose summary carries another
+    # system's text, which can hold those words about its own faults. A
+    # Radome component's message can, and its failing row would never page.
+    dns_summary_demote: bool = True
 
     async def run(self, ctx: "CheckContext") -> CheckResult:
         raise NotImplementedError

@@ -9,6 +9,8 @@ import asyncio
 import contextvars
 import logging
 import random
+from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -132,6 +134,15 @@ RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 NO_RETRY_EXC = (httpx.ReadTimeout,)
 
 
+@dataclass(frozen=True)
+class BoundedResponse:
+    """A response whose body was read only up to a cap."""
+
+    response: httpx.Response
+    body: bytes
+    over_limit: bool
+
+
 class HttpClient:
     """Shared httpx client.
 
@@ -224,6 +235,55 @@ class HttpClient:
 
     async def head(self, url: str, **kw) -> httpx.Response:
         return await self._request("HEAD", url, **kw)
+
+    async def get_bounded(self, url: str, max_bytes: int, **kw: Any) -> BoundedResponse:  # noqa: ANN401  passed through to httpx
+        """GET once, reading at most `max_bytes` of the raw body.
+
+        For a peer whose answer must be small. The body streams in and the
+        read stops past the cap, holding about one network chunk past it. The
+        body is left as sent, never decompressed: httpx expands each
+        compressed chunk whole, and one 64 KB gzip chunk can expand to 64 MB.
+        A caller should ask for `Accept-Encoding: identity` and refuse a
+        response whose Content-Encoding says otherwise. There is no retry:
+        the caller's next run is the retry.
+
+        Args:
+            url: The URL.
+            max_bytes: The most body bytes to keep. At least 1.
+            **kw: Passed to httpx (headers, timeout, follow_redirects).
+
+        Returns:
+            The response with its headers, the raw body read, and whether the
+            body ran past `max_bytes`, in which case `body` is cut there.
+
+        Raises:
+            ValueError: If `max_bytes` is below 1.
+            httpx.HTTPError: For a transport failure or timeout.
+        """
+        # The exact type first: a NaN passes `< 1` and would read without a cap,
+        # and a bool is an int to isinstance.
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError(f"max_bytes must be an integer of at least 1, got {max_bytes!r}")
+        caller = _CALLER.get()
+        counts = self.by_caller.setdefault(caller, {"requests": 0, "read_timeouts": 0})
+        counts["requests"] += 1
+        self.total_requests += 1
+        self.in_flight += 1
+        try:
+            async with self._client.stream("GET", url, **kw) as response:
+                body = bytearray()
+                # Bounded by the cap: the loop stops once it is passed.
+                async for chunk in response.aiter_raw():
+                    body += chunk
+                    if len(body) > max_bytes:
+                        return BoundedResponse(response, bytes(body[:max_bytes]), over_limit=True)
+                return BoundedResponse(response, bytes(body), over_limit=False)
+        except httpx.ReadTimeout:
+            self.read_timeouts += 1
+            counts["read_timeouts"] += 1
+            raise
+        finally:
+            self.in_flight -= 1
 
     async def aclose(self) -> None:
         await self._client.aclose()
