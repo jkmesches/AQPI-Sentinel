@@ -9,8 +9,9 @@
 # SIGTERM. The pauses are a `read` that times out, so the stub has no child
 # process of its own, as the real client has none.
 #
-# `exec` running psql answers `t`, one session ended, after pausing
-# STUB_PSQL_SLEEP_S seconds.
+# `exec` running psql answers one `t` per session ended, STUB_PSQL_ROWS of them
+# (1 by default), after pausing STUB_PSQL_SLEEP_S seconds, or fails with
+# STUB_PSQL_FAIL=1.
 set -euo pipefail
 printf '%s\n' "$*" >> "${STUB_LOG:-/dev/null}"
 pause() { read -rt "$1" <> <(:) || true; }
@@ -40,7 +41,8 @@ case ${1:-} in
                 ;;
             psql)
                 pause "${STUB_PSQL_SLEEP_S:-0}"
-                echo t
+                if [[ ${STUB_PSQL_FAIL:-0} == 1 ]]; then exit 1; fi
+                for ((i = 0; i < ${STUB_PSQL_ROWS:-1}; i++)); do echo t; done
                 ;;
             *) echo "stub docker: unexpected exec $*" >&2; exit 2 ;;
         esac

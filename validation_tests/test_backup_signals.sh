@@ -17,7 +17,9 @@ cd "$(dirname "$0")/.." || exit 1
 readonly SCRIPT=${BACKUP_SCRIPT:-ops/backup.sh}
 readonly STUBS=validation_tests/fixtures/backup_stubs
 readonly PROBED=(df mkdir test mountpoint gzip cp mv)
-readonly SQL_END="application_name = 'sentinel-backup' AND pid <> pg_backend_pid()"
+SQL_END="application_name = 'sentinel-backup' AND datname = current_database()"
+SQL_END+=" AND pid <> pg_backend_pid()"
+readonly SQL_END
 fails=0
 RUN_ARGS=()
 
@@ -156,7 +158,8 @@ stopped_mid_dump() {
     want "...no dump is kept" "$(dumps "$d")" 0
     want "...the detail names the signal" "$(field "$d/status.json" detail)" "stopped by SIG$sig"
     want "...exit_code records it" "$(field "$d/status.json" exit_code)" "$code"
-    says "...the dump's own session is ended" "$(<"$d/stub.log")" "$SQL_END"
+    want "...the session is ended before the dump and after the stop" \
+        "$(grep -cF -- "$SQL_END" "$d/stub.log")" 2
     says "...and logged" "$(<"$d/run.log")" "ended 1 database session(s) of the dump"
 }
 term_pid()   { stopped_mid_dump TERM 143 pid; }
@@ -248,7 +251,8 @@ dump_too_long() {
     within "...the limit ended it" "$TOOK" 1 10
     ended_clean "...a dump past its limit" "$d"
     want "...and says why" "$(field "$d/status.json" detail)" "pg_dump ran past 2s and was stopped"
-    says "...the dump's own session is ended" "$(<"$d/stub.log")" "$SQL_END"
+    want "...the session is ended before the dump and after the stop" \
+        "$(grep -cF -- "$SQL_END" "$d/stub.log")" 2
 }
 
 # A client that ignores SIGTERM is killed by timeout's -k 10.
@@ -333,6 +337,100 @@ check_and_lock() {
     want "...no dump is taken" "$(dumps "$d")" 0
 }
 
+# A run under the lock ends any backup session an earlier run left in Postgres,
+# before its own dump, and says so only when it ended one.
+leftover_session() {
+    local d="$TMP/leftover"
+    run_backup "$d" > "$d.out"
+    want "a session left by an earlier run: the run is ok" "$(field "$d/status.json" status)" ok
+    says "...it is ended before the dump" "$(grep -m1 -E ' (psql|pg_dump) ' "$d/stub.log")" \
+        "$SQL_END"
+    says "...and logged" "$(<"$d.out")" "ended 1 database session(s) left by an earlier run"
+    d="$TMP/no-leftover"
+    run_backup "$d" STUB_PSQL_ROWS=0 > "$d.out"
+    if grep -q "left by an earlier run" "$d.out"; then
+        bad "no session left: nothing is logged" "$(<"$d.out")"
+    else
+        ok "no session left: nothing is logged"
+    fi
+    d="$TMP/psql-down"
+    run_backup "$d" STUB_PSQL_FAIL=1 > "$d.out"
+    want "psql fails: the run is still ok" "$(field "$d/status.json" status)" ok
+    says "...and the failure is logged" "$(<"$d.out")" \
+        "could not end the database session(s) left by an earlier run"
+}
+
+# A docker client killed from outside exits 137 inside the limit, and its
+# pg_dump may still hold locks, so the session is ended after any failed dump.
+client_killed() {
+    local d="$TMP/client-killed" pid
+    start_backup "$d" STUB_DUMP_SLEEP_S=60
+    read -r pid < "$d/stub.pids"
+    kill -KILL "$pid"
+    RC=0
+    wait "$PID" || RC=$?
+    sleep 0.5
+    want "the docker client killed from outside: exit 1" "$RC" 1
+    ended_clean "...the docker client killed" "$d"
+    want "...and says so" "$(field "$d/status.json" detail)" "pg_dump failed (exit 137)"
+    want "...the session is ended before and after the dump" \
+        "$(grep -cF -- "$SQL_END" "$d/stub.log")" 2
+}
+
+# SIGKILL to the shell alone leaves its dump running as orphans. They don't hold
+# the lock, and the next run ends their session and sweeps their .part.
+killed_alone() {
+    local d="$TMP/kill-alone" orphan out
+    start_backup "$d" STUB_DUMP_SLEEP_S=60
+    read -r orphan < "$d/stub.pids"
+    kill -KILL "$PID"
+    wait "$PID" 2>/dev/null
+    sleep 0.5
+    out=$(run_backup "$d")
+    # The stand-in pg_dump doesn't die when its session is ended, as a real one would.
+    kill -KILL "$orphan" 2>/dev/null
+    if grep -q "another backup.sh run holds" <<<"$out"; then
+        bad "SIGKILL to the shell alone: the next run is not locked out" "$out"
+    else
+        ok "SIGKILL to the shell alone: the next run is not locked out"
+    fi
+    want "...the next run is ok" "$(field "$d/status.json" status)" ok
+    says "...it ends the orphan's session" "$out" "left by an earlier run"
+    says "...and sweeps its .part" "$out" "left by a run that was killed"
+    sleep 0.5
+    want "...no process is left once the orphan ends" "$(leftovers "$d")" 0
+}
+
+# The trap records the run before the slow session call, so a SIGKILL during
+# that call loses nothing.
+status_first() {
+    local d="$TMP/status-first"
+    start_backup "$d" STUB_DUMP_SLEEP_S=60 STUB_PSQL_SLEEP_S=4
+    kill -TERM "$PID"
+    sleep 1.5
+    want "SIGTERM, slow session call: failed is recorded during the call" \
+        "$(field "$d/status.json" status)" failed
+    kill -KILL -- "-$PID" 2>/dev/null
+    wait "$PID" 2>/dev/null
+    want "...and stays after a SIGKILL there" "$(field "$d/status.json" detail)" \
+        "stopped by SIGTERM"
+    want "...no .part is left" "$(parts "$d")" 0
+}
+
+# --check refuses a host that lacks a tool a run needs (here pkill).
+check_needs_tools() {
+    local d="$TMP/no-pkill" bin="$TMP/no-pkill-bin" f
+    mkdir -p "$bin"
+    for f in /usr/bin/* /bin/*; do
+        [[ ${f##*/} == pkill || -e $bin/${f##*/} ]] || ln -s "$f" "$bin/${f##*/}"
+    done
+    RUN_ARGS=(--check)
+    run_backup "$d" "PATH=$BIN:$bin" > "$d.out"
+    RUN_ARGS=()
+    want "--check without pkill: exit 1" "$RC" 1
+    says "...and says why" "$(<"$d.out")" "pkill not found"
+}
+
 # stall_result NAME LOW HIGH WANT: check one stalled run that run_bg started.
 stall_result() {
     local d="$TMP/stall-$1"
@@ -379,7 +477,8 @@ main() {
         cases=(clean_run slow_but_healthy term_pid term_group hup_pid hup_group int_pid
                int_group untrapped_signal second_signal after_the_dump copy_stopped
                killed_then_swept dump_too_long dump_ignores_term dump_fails dump_checks
-               inspect_hangs bad_dump_limits check_and_lock stalls)
+               inspect_hangs bad_dump_limits check_and_lock leftover_session client_killed
+               killed_alone status_first check_needs_tools stalls)
     fi
     command -v setsid >/dev/null 2>&1 || { echo "SKIP: setsid not available"; exit 0; }
     env --default-signal=INT true 2>/dev/null \

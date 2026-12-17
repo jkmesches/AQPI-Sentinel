@@ -103,8 +103,10 @@ readonly DUMP_APP_NAME=sentinel-backup
 # NFS mount blocks a call instead of failing it. --foreground keeps timeout in
 # this script's process group, so a signal to the group stops the call too
 # (cp, find and the rest start no children for --foreground to leave out).
-nfs_meta() { timeout --foreground -k 5 "$META_TIMEOUT_S" "$@"; }
-nfs_copy() { timeout --foreground -k 10 "$COPY_TIMEOUT_S" "$@"; }
+# Neither passes on the lock's fd 9, so a call orphaned by a SIGKILL of the run
+# can't hold the lock (see the dump).
+nfs_meta() { timeout --foreground -k 5 "$META_TIMEOUT_S" "$@" 9>&-; }
+nfs_copy() { timeout --foreground -k 10 "$COPY_TIMEOUT_S" "$@" 9>&-; }
 
 # The mountpoint to verify. Defaulting this to $DEST was wrong: shares are
 # mounted at a root and dumps live in a subdirectory beneath it, so the
@@ -162,6 +164,14 @@ dump_has_schema() {
 
 log()  { echo "[$(date -uIs)] $*"; }
 err()  { echo "[$(date -uIs)] $*" >&2; }
+
+# uptime_s: whole seconds since boot. Bash's SECONDS follows the wall clock, so
+# a clock step during the dump could move it; this can't.
+uptime_s() {
+    local up _rest
+    read -r up _rest < /proc/uptime
+    printf '%s\n' "${up%.*}"
+}
 
 # dump_time NAME: the UTC time in a dump's name (sentinel-20261125T150002Z.sql.gz)
 # as ISO 8601, or nothing for a name of another shape.
@@ -367,23 +377,27 @@ if [ "${1:-}" = "--check" ]; then WRITE_STATUS=0; else WRITE_STATUS=1; fi
 # file, which stop_dump ends and removes when the run ends early.
 DUMP_PID=""; PART=""; PGDUMP_ERR=""
 
-# end_dump_session: ask Postgres to end the dump's session. Killing the docker
-# client can leave pg_dump running in the container, holding its locks and its
-# snapshot. Best effort, under a limit, since the daemon may be what stalled.
+# end_dump_session [WHOSE]: ask Postgres to end this backup's sessions in the
+# dump's database, and log how many it ended, if any. Killing the docker client
+# can leave pg_dump running in the container, holding its locks and its
+# snapshot, and a pg_dump waiting on a lock outlives even a SIGKILL of the run.
+# Best effort, under a limit, since the daemon may be what stalled.
 end_dump_session() {
-    local ended sql="SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
-    sql+=" WHERE application_name = '$DUMP_APP_NAME' AND pid <> pg_backend_pid()"
-    if ended=$(timeout --foreground -k 5 "$DOCKER_TIMEOUT_S" docker exec "$CONTAINER" \
-            psql -U "$PGUSER" -d "$PGDB" -Atqc "$sql" 2>/dev/null); then
-        log "ended $(grep -c '^t$' <<<"$ended") database session(s) of the dump"
-    else
-        err "could not end the dump's database session"
+    local whose=${1:-of the dump} ended count
+    local sql="SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+    sql+=" WHERE application_name = '$DUMP_APP_NAME' AND datname = current_database()"
+    sql+=" AND pid <> pg_backend_pid()"
+    if ! ended=$(timeout --foreground -k 5 "$DOCKER_TIMEOUT_S" docker exec "$CONTAINER" \
+            psql -U "$PGUSER" -d "$PGDB" -Atqc "$sql" 2>/dev/null 9>&-); then
+        err "could not end the database session(s) $whose"
+        return 0
     fi
+    count=$(grep -c '^t$' <<<"$ended" || true)
+    if ((count > 0)); then log "ended $count database session(s) $whose"; fi
 }
 
 # stop_dump: end a dump still running, and remove its unfinished file and
-# pg_dump's error file. The files go first, since ending the session can wait
-# out its limit.
+# pg_dump's error file. Its database session is left to write_status.
 stop_dump() {
     if [[ -n $PART ]]; then rm -f -- "$PART"; PART=""; fi
     if [[ -n $PGDUMP_ERR ]]; then rm -f -- "$PGDUMP_ERR"; PGDUMP_ERR=""; fi
@@ -391,7 +405,6 @@ stop_dump() {
         pkill -TERM -P "$DUMP_PID" 2>/dev/null || true
         kill -TERM "$DUMP_PID" 2>/dev/null || true
         DUMP_PID=""
-        end_dump_session
     fi
 }
 
@@ -399,14 +412,21 @@ stop_dump() {
 # A rule that took exit code 0 as ok recorded a run killed by SIGTERM
 # mid-dump as a good backup, since bash runs this trap with $? at 0 then.
 # Signals are ignored from here on, so a second one can't cut the cleanup or
-# the record short, and the writes run under the share limit in case
-# SENTINEL_BACKUP_DIR is on a share.
+# the record short. The record goes before the slow session call, so a SIGKILL
+# during that call loses nothing.
 write_status() {
-    local rc=$?
+    local rc=$? dump_running=0
     trap '' TERM HUP INT
+    if [[ -n $DUMP_PID ]]; then dump_running=1; fi
     stop_dump
-    [ "$WRITE_STATUS" = "1" ] || return 0
-    local newest="" newest_at="" keep_json=null
+    if [[ $WRITE_STATUS == 1 ]]; then record_status "$rc"; fi
+    if ((dump_running)); then end_dump_session; fi
+}
+
+# record_status RC: write status.json for this run, which ended with RC. The
+# writes run under the share limit in case SENTINEL_BACKUP_DIR is on a share.
+record_status() {
+    local rc=$1 newest="" newest_at="" keep_json=null
     if [[ -n $COPY_DIR ]]; then
         newest=$(marked_newest)
         newest_at=$(dump_time "$newest")
@@ -484,6 +504,10 @@ fi
 
 command -v docker >/dev/null 2>&1 || die "docker not found on PATH" \
     "This script runs on the docker HOST, not inside a container."
+# Before --check exits, so --check vouches for them too. stop_dump needs pkill
+# to reach the dump's processes from the trap.
+command -v flock >/dev/null 2>&1 || die "flock not found on PATH (util-linux)"
+command -v pkill >/dev/null 2>&1 || die "pkill not found on PATH (procps)"
 
 inspect_rc=0
 running=$(timeout --foreground -k 5 "$DOCKER_TIMEOUT_S" \
@@ -545,9 +569,6 @@ fi
 # One run at a time: two would share the .part files, the mark and status.json.
 # A run that finds the lock held leaves status.json alone and exits, so a hung
 # run shows as a stale backup in layer0.self.backup rather than as an ok one.
-command -v flock >/dev/null 2>&1 || die "flock not found on PATH (util-linux)"
-# stop_dump needs pkill to reach the dump's processes from the trap.
-command -v pkill >/dev/null 2>&1 || die "pkill not found on PATH (procps)"
 exec 9>"$DEST/.backup.lock"
 if ! flock -n 9; then
     WRITE_STATUS=0
@@ -559,6 +580,9 @@ fi
 while IFS= read -r stale; do
     log "removed ${stale##*/}, left by a run that was killed"
 done < <(find "$DEST" -maxdepth 1 -type f -name "$DUMP_GLOB.part" -print -delete)
+# Likewise any session of this backup still open in Postgres belongs to a run
+# that was killed, most likely a pg_dump left waiting on a lock.
+end_dump_session "left by an earlier run"
 
 # ── Dump ─────────────────────────────────────────────────────────────────────
 
@@ -576,20 +600,26 @@ log "dumping $PGDB from $CONTAINER -> $out"
 # PGAPPNAME names the session end_dump_session ends. --foreground keeps timeout
 # in this script's process group, so a signal to the group reaches the docker
 # client too. Without it, a SIGTERM to the group left the client running. The
-# client has no children of its own for --foreground to leave out.
+# client has no children of its own for --foreground to leave out. The dump
+# doesn't inherit the lock's fd 9: after a SIGKILL of this shell alone it runs
+# on as an orphan, and the next run should get the lock and end its session.
 PART="$out.part"
 (timeout --foreground -k 10 "$DUMP_TIMEOUT_S" \
     docker exec -e PGAPPNAME="$DUMP_APP_NAME" "$CONTAINER" \
-    pg_dump -U "$PGUSER" -d "$PGDB" 2>"$PGDUMP_ERR" | gzip -6 > "$PART") &
+    pg_dump -U "$PGUSER" -d "$PGDB" 2>"$PGDUMP_ERR" | gzip -6 > "$PART") 9>&- &
 DUMP_PID=$!
-dump_started=$SECONDS
+dump_started=$(uptime_s)
 dump_rc=0
 wait "$DUMP_PID" || dump_rc=$?
 DUMP_PID=""
-# timeout exits 124, or 137 once -k sends KILL. pg_dump killed in the container
-# (the OOM killer) also gives 137, but well before the limit.
-if ((dump_rc == 124 || (dump_rc == 137 && SECONDS - dump_started >= DUMP_TIMEOUT_S))); then
+if ((dump_rc != 0)); then
+    # Whatever killed the client (the limit, the OOM killer, an operator), its
+    # pg_dump may still be running in the container.
     end_dump_session
+fi
+# timeout exits 124, or 137 once -k sends KILL. A client or pg_dump killed some
+# other way also gives 137, but well before the limit.
+if ((dump_rc == 124 || (dump_rc == 137 && $(uptime_s) - dump_started >= DUMP_TIMEOUT_S))); then
     die "pg_dump ran past ${DUMP_TIMEOUT_S}s and was stopped" \
         "Raise SENTINEL_BACKUP_DUMP_TIMEOUT_S if the database has outgrown it."
 elif ((dump_rc != 0)); then
