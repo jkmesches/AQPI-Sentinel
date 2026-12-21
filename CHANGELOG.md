@@ -28,6 +28,8 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-21
+
 ### Added
 
 - **A daily CoSMoS forecast skill score.** From 22:00 UTC each day, Sentinel scores the previous UTC day's CoSMoS cycles against NOAA CO-OPS observations at seven gauges, reading the station files the archiver copies to K2. It stores one row per day and one per gauge (bias, RMSE, error spread, and the 95th percentile of error, with the tide prediction scored as the baseline) in the new `cosmos_skill_days` and `cosmos_skill_gauges` tables, and serves them at `GET /api/cosmos/skill`. The scores match `cosmos-skill` within 1 mm. A day that cannot be scored is stored with a status and reason, never as zeros, and no failure reaches the other checks. It runs only where the cycle manifest checks do, and `SENTINEL_COSMOS_SKILL_ENABLED=0` turns it off. It adds the `netCDF4` dependency. See `docs/08-cosmos-skill-score.md`.
