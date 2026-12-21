@@ -1018,13 +1018,17 @@ COOPS_PACE_S: float = 0.5
 # A day is scored from this UTC hour of the next day. The last cycle of a day
 # forecasts about 20 h ahead, so its observations are in by about 20:00Z.
 COSMOS_SKILL_HOUR_UTC: int = 22
-# The newest days checked on each tick for one never scored or one to retry.
-COSMOS_SKILL_LOOKBACK_DAYS: int = 3
+# The newest days checked on each tick for one never scored or one to retry. A
+# week covers the 62 h of retries below and a Sentinel that was down for days.
+COSMOS_SKILL_LOOKBACK_DAYS: int = 7
 # A day that came out partial, missing or failed is tried again after this
-# long, at most this many times in all.
+# long, and the gap doubles after each try. Six tries in all then span 62 h,
+# so a share that is down for two days costs no day its score.
 COSMOS_SKILL_RETRY_GAP_S: float = 2 * 3600
 COSMOS_SKILL_MAX_ATTEMPTS: int = 6
 COSMOS_SKILL_TICK_S: float = 900.0
+# Seconds one look-up or write of the scores in Postgres may take.
+COSMOS_SKILL_DB_TIMEOUT_S: float = 30.0
 # The cycles run hourly and a normal day has 22 to 23 station files (cosmos-skill, 2026-11-22
 # to 11-28). A day with fewer read is "partial" and retried, since the archiver may still be
 # copying.

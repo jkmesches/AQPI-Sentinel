@@ -13,9 +13,15 @@ The seven gauges are the CO-OPS stations listed in `COSMOS_SKILL_GAUGES` (San Fr
 
 ## Schedule
 
-A task checks every 15 minutes whether a day is due. A day is due from 22:00 UTC on the next day, because the last cycle of a day forecasts about 20 hours ahead and its observations must exist by then. The task looks back three days, so a restart or an outage repeats nothing and loses nothing. What was attempted is in the database.
+A task checks every 15 minutes whether a day is due. A day is due from 22:00 UTC on the next day, because the last cycle of a day forecasts about 20 hours ahead and its observations must exist by then. The task looks back seven days, so days that passed while Sentinel was down are scored once it is back. What was attempted is in the database, so a restart does not repeat it.
 
-A day that is not `ok` is tried again at any hour once 2 hours have passed, up to 6 attempts. A retry that does worse never replaces a better stored result (ok, then partial, missing, failed), and only counts as an attempt. Rows have these statuses:
+A day that is not `ok` is tried again after 2 hours, and the wait doubles after each try (4, 8, 16, and 32 hours), up to 6 attempts in all. The retries span about 62 hours. If K2 or NOAA is out for longer than that, the day keeps its last status. To score such a day again, delete its row, and the next check scores it if it is in the last seven days:
+
+```sql
+DELETE FROM cosmos_skill_days WHERE utc_day = '2026-11-28';
+```
+
+A retry replaces a stored result only when it is at least as full, by status (ok, then partial, missing, failed), then gauges scored, station files read, and pairs. Otherwise, it only counts as an attempt. If the database does not take a result within 30 seconds, the attempt is kept in memory, and the day is tried again after the same wait. Rows have these statuses:
 
 | Day status | Meaning |
 |---|---|

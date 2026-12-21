@@ -40,6 +40,7 @@ from backend.cosmos_skill.job import (
     DayState,
     Schedule,
     days_to_run,
+    result_rank,
     score_day,
 )
 
@@ -370,8 +371,15 @@ def state(status: str, attempts: int, hours_ago: float, now: datetime) -> DaySta
     return DayState(status, attempts, now - timedelta(hours=hours_ago))
 
 
-def test_nothing_is_due_before_the_scoring_hour() -> None:
-    assert days_to_run(utc(2026, 11, 29, 21, 59), {}, SCHEDULE) == []
+def test_yesterday_waits_for_the_scoring_hour_and_older_days_do_not() -> None:
+    before = days_to_run(utc(2026, 11, 29, 21, 59), {}, SCHEDULE)
+    assert before == [date(2026, 11, 27), date(2026, 11, 26)]  # open since 22:00 on their own days
+    assert days_to_run(utc(2026, 11, 29, 22), {}, SCHEDULE)[0] == date(2026, 11, 28)
+
+
+def test_a_look_back_of_one_day_is_accepted() -> None:
+    one = Schedule(hour_utc=22, lookback_days=1, max_attempts=3, retry_gap_s=7200.0)
+    assert days_to_run(utc(2026, 11, 29, 22), {}, one) == [date(2026, 11, 28)]
 
 
 def test_every_unscored_day_in_the_look_back_is_due_after_the_hour_newest_first() -> None:
@@ -402,10 +410,41 @@ def test_an_open_day_is_retried_only_after_the_gap_and_below_the_attempt_limit(
     assert day not in days_to_run(now, {**ok, day: state(status, 3, 5, now)}, SCHEDULE)
 
 
-def test_a_retry_is_due_after_midnight_but_a_first_try_waits_for_the_hour() -> None:
+def test_a_retry_is_due_after_midnight() -> None:
     now = utc(2026, 11, 30, 3)
-    states = {date(2026, 11, 29): state("failed", 1, 5, now)}
-    assert days_to_run(now, states, SCHEDULE) == [date(2026, 11, 29)]  # 28 and 27 wait for 22:00
+    done = {date(2026, 11, 28): state("ok", 1, 5, now), date(2026, 11, 27): state("ok", 1, 5, now)}
+    states = {**done, date(2026, 11, 29): state("failed", 1, 5, now)}
+    assert days_to_run(now, states, SCHEDULE) == [date(2026, 11, 29)]
+
+
+@pytest.mark.parametrize(("attempts", "gap_h"), [(1, 2), (2, 4), (3, 8), (4, 16), (5, 32)])
+def test_the_retry_gap_doubles_after_each_try(attempts: int, gap_h: int) -> None:
+    now = utc(2026, 11, 30, 23)
+    day = date(2026, 11, 29)
+    six = Schedule(hour_utc=22, lookback_days=1, max_attempts=6, retry_gap_s=7200.0)
+    assert days_to_run(now, {day: state("failed", attempts, gap_h, now)}, six) == [day]
+    assert days_to_run(now, {day: state("failed", attempts, gap_h - 0.01, now)}, six) == []
+    assert days_to_run(now, {day: state("failed", 6, 1000, now)}, six) == []
+
+
+def test_an_attempt_stamped_in_the_future_does_not_block_the_retry() -> None:
+    now = utc(2026, 11, 29, 23)
+    ahead = {date(2026, 11, 28): state("failed", 1, -240, now)}  # a clock 10 days ahead
+    assert date(2026, 11, 28) in days_to_run(now, ahead, SCHEDULE)
+
+
+def test_a_fuller_result_ranks_higher() -> None:
+    worst_to_best = [
+        result_rank("failed", 0, 0, 0),
+        result_rank("missing", 0, 0, 0),
+        result_rank("partial", 2, 23, 9000),
+        result_rank("partial", 6, 19, 8000),
+        result_rank("partial", 6, 22, 7000),
+        result_rank("partial", 6, 22, 7001),
+        result_rank("ok", 1, 20, 1),
+    ]
+    assert worst_to_best == sorted(worst_to_best)
+    assert len(set(worst_to_best)) == len(worst_to_best)
 
 
 def test_the_look_back_does_not_reach_older_days() -> None:

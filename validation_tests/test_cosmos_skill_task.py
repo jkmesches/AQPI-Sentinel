@@ -15,7 +15,8 @@ import logging
 import os
 import subprocess
 import sys
-from datetime import date, datetime
+import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,8 +34,16 @@ from cosmos_skill_support import (
 )
 
 import backend.checks  # noqa: F401  # registers the checks first, avoiding a circular import
+from backend import config
 from backend.cosmos_skill import task as task_module
-from backend.cosmos_skill.job import DayResult, DayState, Schedule, StationFiles
+from backend.cosmos_skill.his import CycleFile
+from backend.cosmos_skill.job import (
+    ArchiveUnavailableError,
+    DayResult,
+    DayState,
+    Schedule,
+    StationFiles,
+)
 from backend.cosmos_skill.task import CosmosSkillTask, Ports, TaskSettings
 
 SCHEDULE = Schedule(hour_utc=22, lookback_days=2, max_attempts=3, retry_gap_s=3600.0)
@@ -104,10 +113,10 @@ def test_it_scores_yesterday_after_the_hour_and_not_again_once_it_is_ok(
     assert store.states[date(2026, 11, 27)].attempts == 2
 
 
-def test_it_does_nothing_before_the_hour(tmp_path: Path, store: MemoryStore) -> None:
+def test_yesterday_is_left_alone_before_the_hour(tmp_path: Path, store: MemoryStore) -> None:
     task = make_task(tmp_path, Clock(utc(2026, 11, 29, 21, 59)))
-    assert asyncio.run(task.run_due()) == []
-    assert store.rows == {}
+    assert asyncio.run(task.run_due()) == [date(2026, 11, 27)]  # open since 22:00 on the 28th
+    assert date(2026, 11, 28) not in store.rows
 
 
 def test_a_day_stops_being_retried_at_the_attempt_limit(tmp_path: Path, store: MemoryStore) -> None:
@@ -181,6 +190,104 @@ def test_a_database_fault_when_recording_is_logged_and_does_not_escape(
     with caplog.at_level(logging.ERROR):
         _ = asyncio.run(task.run_due())
     assert "could not record 2026-11-28" in caplog.text
+    assert store.rows == {}
+
+
+class Outage:
+    """An archive that is down until `up_at`, counting the days it was asked for."""
+
+    def __init__(self, clock: Clock, up_at: datetime) -> None:
+        self.clock = clock
+        self.up_at = up_at
+        self.asked: list[date] = []
+        self.files = FolderFiles(HIS_FIXTURES)
+
+    async def list_cycles(self, day: date) -> list[str]:
+        self.asked.append(day)
+        if self.clock.now < self.up_at:
+            raise ArchiveUnavailableError("K2 did not answer in 60 s")
+        return await self.files.list_cycles(day)
+
+    async def read(self, cycle: str) -> CycleFile:
+        return await self.files.read(cycle)
+
+
+def configured_task(tmp_path: Path, clock: Clock, files: StationFiles) -> CosmosSkillTask:
+    """A task on the schedule Sentinel ships with."""
+    schedule = Schedule(
+        config.COSMOS_SKILL_HOUR_UTC,
+        config.COSMOS_SKILL_LOOKBACK_DAYS,
+        config.COSMOS_SKILL_MAX_ATTEMPTS,
+        config.COSMOS_SKILL_RETRY_GAP_S,
+    )
+    ports = Ports(files, make_client(FakeNoaa(), tmp_path))
+    return CosmosSkillTask(object(), ports, TaskSettings(GAUGES, schedule, 900.0, 60.0), clock)
+
+
+async def run_ticks(task: CosmosSkillTask, clock: Clock, hours: float) -> None:
+    """Look for due days at each 15-minute tick for a while."""
+    for _ in range(int(hours * 4)):
+        _ = await task.run_due()
+        clock.now += timedelta(minutes=15)
+
+
+def test_a_two_day_outage_of_the_archive_costs_no_day_its_score(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    clock = Clock(utc(2026, 11, 29, 22))
+    files = Outage(clock, up_at=clock.now + timedelta(hours=48))
+    asyncio.run(run_ticks(configured_task(tmp_path, clock, files), clock, 72))
+    day = date(2026, 11, 28)
+    assert (store.states[day].status, store.states[day].attempts) == ("ok", 6)
+    assert max(state.attempts for state in store.states.values()) <= 6
+
+
+def test_a_day_that_cannot_be_recorded_waits_out_its_gap_and_keeps_its_attempts(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    clock = Clock(utc(2026, 11, 29, 22))
+    files = Outage(clock, up_at=clock.now)
+    task = configured_task(tmp_path, clock, files)
+    day = date(2026, 11, 28)
+    store.fail_record = True
+    asyncio.run(run_ticks(task, clock, 1.9))
+    assert files.asked.count(day) == 1  # not once per tick
+    asyncio.run(run_ticks(task, clock, 80))
+    assert files.asked.count(day) == config.COSMOS_SKILL_MAX_ATTEMPTS
+
+
+def test_a_day_is_scored_and_recorded_once_the_database_is_back(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    clock = Clock(utc(2026, 11, 29, 22))
+    task = configured_task(tmp_path, clock, Outage(clock, up_at=clock.now))
+    store.fail_record = True
+    _ = asyncio.run(task.run_due())
+    store.fail_record = False
+    clock.now += timedelta(hours=2)
+    _ = asyncio.run(task.run_due())
+    assert store.rows[date(2026, 11, 28)].status == "ok"
+    clock.now += timedelta(hours=100)
+    assert date(2026, 11, 28) not in asyncio.run(task.run_due())  # the lost attempt is forgotten
+
+
+def test_a_database_that_hangs_costs_a_tick_its_time_limit_and_no_more(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ports = Ports(FolderFiles(tmp_path), make_client(FakeNoaa(), tmp_path))
+    settings = TaskSettings(GAUGES, SCHEDULE, 900.0, 60.0, db_timeout_s=0.1)
+    task = CosmosSkillTask(object(), ports, settings, Clock(utc(2026, 11, 29, 22, 5)))
+
+    async def hang(*_a: object) -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(task_module, "record_day", hang)
+    began = time.monotonic()
+    assert len(asyncio.run(task.run_due())) == 2
+    monkeypatch.setattr(task_module, "day_states", hang)
+    with pytest.raises(TimeoutError):
+        _ = asyncio.run(task.run_due())
+    assert time.monotonic() - began < 10
     assert store.rows == {}
 
 

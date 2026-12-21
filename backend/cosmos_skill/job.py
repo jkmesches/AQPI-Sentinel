@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Protocol
 
 from .coops import CoopsError, CoopsReply
@@ -32,6 +32,7 @@ DAY_PARTIAL: Final = "partial"
 DAY_MISSING: Final = "missing"
 DAY_FAILED: Final = "failed"
 RETRIABLE_DAY: Final = (DAY_PARTIAL, DAY_MISSING, DAY_FAILED)
+_STATUS_RANK: Final = {DAY_FAILED: 0, DAY_MISSING: 1, DAY_PARTIAL: 2, DAY_OK: 3}
 GAUGE_OK: Final = "ok"
 GAUGE_NO_NAVD88: Final = "no_navd88"
 GAUGE_NO_DATA: Final = "no_data"
@@ -113,7 +114,14 @@ class DayState:
 
 @dataclass(frozen=True)
 class Schedule:
-    """When days are due: the UTC hour, how far back to look, and the retry limits."""
+    """When a day is first tried and how often an open one is tried again.
+
+    Attributes:
+        hour_utc: The first try opens at this hour of the next UTC day.
+        lookback_days: How many days before today are looked at, at least 1.
+        max_attempts: Tries per day in all.
+        retry_gap_s: Seconds from the first try to the second. The gap doubles after each try.
+    """
 
     hour_utc: int
     lookback_days: int
@@ -124,9 +132,9 @@ class Schedule:
 def days_to_run(now: datetime, states: Mapping[date, DayState], schedule: Schedule) -> list[date]:
     """List the days to score now, newest first.
 
-    A day never attempted is due once `schedule.hour_utc` has passed on the following UTC day.
-    A day whose last attempt was not "ok" is due again, at any hour, once `retry_gap_s` has
-    passed and fewer than `max_attempts` were made.
+    A day never attempted is due from `schedule.hour_utc` on the following UTC day. A day whose
+    last attempt was not "ok" is due again once its retry gap has passed and fewer than
+    `max_attempts` were made.
 
     Args:
         now: The current time, with a zone.
@@ -144,14 +152,14 @@ def days_to_run(now: datetime, states: Mapping[date, DayState], schedule: Schedu
     if schedule.lookback_days < 1:
         raise ValueError(f"lookback_days must be at least 1, got {schedule.lookback_days}")
     now_utc = now.astimezone(UTC)
-    first_try_open = now_utc.hour >= schedule.hour_utc
     today = now_utc.date()
     due: list[date] = []
     for back in range(1, schedule.lookback_days + 1):
         day = today - timedelta(days=back)
         state = states.get(day)
         if state is None:
-            if first_try_open:
+            opens = datetime.combine(day + timedelta(days=1), time(schedule.hour_utc), UTC)
+            if now_utc >= opens:
                 due.append(day)
         elif _retry_due(state, now_utc, schedule):
             due.append(day)
@@ -162,7 +170,26 @@ def _retry_due(state: DayState, now: datetime, schedule: Schedule) -> bool:
     """Return True when a day's last attempt left it open and its retry is allowed."""
     if state.status not in RETRIABLE_DAY or state.attempts >= schedule.max_attempts:
         return False
-    return (now - state.attempted_at).total_seconds() >= schedule.retry_gap_s
+    gap_s = schedule.retry_gap_s * 2 ** max(state.attempts - 1, 0)
+    waited_s = (now - state.attempted_at).total_seconds()
+    # A clock that ran ahead leaves a stamp in the future. Waiting for it could outlast the
+    # look-back.
+    return waited_s < 0 or waited_s >= gap_s
+
+
+def result_rank(status: str, gauges_scored: int, cycles: int, pairs: int) -> tuple[int, ...]:
+    """Rank a day's result, so a retry never replaces a fuller one.
+
+    Args:
+        status: The day's status.
+        gauges_scored: Gauges with the status "ok".
+        cycles: Station files read.
+        pairs: Pairs behind the pooled scores, 0 for none.
+
+    Returns:
+        A tuple that compares higher for the better result.
+    """
+    return (_STATUS_RANK[status], gauges_scored, cycles, pairs)
 
 
 async def score_day(

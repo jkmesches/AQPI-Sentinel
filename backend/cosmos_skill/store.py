@@ -7,7 +7,7 @@ from typing import Any
 
 import asyncpg
 
-from .job import DayResult, DayState, GaugeResult
+from .job import GAUGE_OK, DayResult, DayState, GaugeResult, result_rank
 from .scoring import LeadBand, PairScores
 
 _UPSERT_DAY = """
@@ -30,8 +30,12 @@ ON CONFLICT (utc_day) DO UPDATE SET
 _COUNT_ATTEMPT = """
 UPDATE cosmos_skill_days SET attempts = attempts + 1, attempted_at = $2 WHERE utc_day = $1
 """
-# How good a day's result is. A retry replaces a stored result only when it ranks at least as high.
-_RANK = {"failed": 0, "missing": 1, "partial": 2, "ok": 3}
+_LOCK_STORED = """
+SELECT status, cycles, COALESCE(n, 0) AS pairs,
+  (SELECT count(*) FROM cosmos_skill_gauges AS g
+   WHERE g.utc_day = d.utc_day AND g.status = 'ok') AS gauges_scored
+FROM cosmos_skill_days AS d WHERE utc_day = $1 FOR UPDATE
+"""
 _INSERT_GAUGE = """
 INSERT INTO cosmos_skill_gauges (
   utc_day, station, station_name, status, reason, n,
@@ -113,8 +117,8 @@ async def day_states(pool: asyncpg.Pool, days: Sequence[date]) -> dict[date, Day
 async def record_day(pool: asyncpg.Pool, result: DayResult, now: datetime) -> None:
     """Write a day's result and its gauges in one transaction, replacing an earlier attempt.
 
-    An earlier result that ranks higher (ok, then partial, missing, failed) is kept, and only
-    the attempt is counted.
+    An earlier result that ranks higher (`result_rank`: the status, then the gauges scored, the
+    cycles read, and the pairs) is kept, and only the attempt is counted.
 
     Args:
         pool: The database pool.
@@ -122,12 +126,10 @@ async def record_day(pool: asyncpg.Pool, result: DayResult, now: datetime) -> No
         now: The time of this attempt.
     """
     async with pool.acquire() as conn, conn.transaction():
-        old = await conn.fetchval(
-            "SELECT status FROM cosmos_skill_days WHERE utc_day = $1 FOR UPDATE", result.utc_day
-        )
-        if old is not None and _RANK[result.status] < _RANK[old]:
-            # A later attempt that did worse never replaces an earlier result. Only the
-            # attempt is counted, so the retry limits still hold.
+        old = await conn.fetchrow(_LOCK_STORED, result.utc_day)
+        if old is not None and _rank(result) < result_rank(
+            old["status"], old["gauges_scored"], old["cycles"], old["pairs"]
+        ):
             _ = await conn.execute(_COUNT_ATTEMPT, result.utc_day, now)
             return
         await conn.execute(
@@ -145,6 +147,12 @@ async def record_day(pool: asyncpg.Pool, result: DayResult, now: datetime) -> No
         await conn.executemany(
             _INSERT_GAUGE, [_gauge_row(result.utc_day, g) for g in result.gauges]
         )
+
+
+def _rank(result: DayResult) -> tuple[int, ...]:
+    scored = sum(1 for g in result.gauges if g.status == GAUGE_OK)
+    pairs = 0 if result.overall is None else result.overall.n
+    return result_rank(result.status, scored, result.cycles, pairs)
 
 
 def _gauge_row(day: date, gauge: GaugeResult) -> tuple[Any, ...]:

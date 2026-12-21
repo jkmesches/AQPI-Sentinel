@@ -27,6 +27,7 @@ from cosmos_skill_support import (
     ROOT,
     TOLERANCE_M,
     FakeNoaa,
+    FolderFiles,
     copy_day,
     expected,
     make_client,
@@ -39,7 +40,7 @@ import backend.checks  # noqa: F401  # registers the checks first, avoiding a ci
 from backend import config
 from backend.api.routes import cosmos_skill as routes
 from backend.cosmos_skill.job import DayResult, GaugeResult, Schedule
-from backend.cosmos_skill.scoring import ErrorStats, PairScores
+from backend.cosmos_skill.scoring import ErrorStats, LeadBand, PairScores
 from backend.cosmos_skill.store import day_states, list_days, list_gauges, record_day
 from backend.cosmos_skill.task import CosmosSkillTask, Ports, TaskSettings
 from backend.db.store import Store, _init_codecs
@@ -185,6 +186,97 @@ def test_a_worse_retry_never_replaces_a_better_stored_result() -> None:
         assert (final["status"], final["attempts"], final["n"]) == ("ok", 4, 100)
 
     with_store(scenario, day, day)
+
+
+def partial(day: date, scored: int, cycles: int, pairs: int) -> DayResult:
+    """A partial day with `scored` of the seven gauges scored."""
+    gauges = tuple(
+        GaugeResult(s, None, "ok", None, scores(10, 0.1))
+        if i < scored
+        else GaugeResult(s, None, "failed", "NOAA was down", None)
+        for i, s in enumerate(GAUGES)
+    )
+    return DayResult(day, "partial", "some failed", cycles, 0, scores(pairs, 0.1), (), gauges)
+
+
+@pytest.mark.parametrize(
+    ("offset", "retry", "kept"),
+    [
+        (0, (2, 22, 900), True),  # fewer gauges
+        (1, (6, 19, 900), True),  # fewer station files
+        (2, (6, 22, 699), True),  # fewer pairs
+        (3, (6, 22, 700), False),  # as full, so the newer one stands
+        (4, (7, 3, 10), False),  # one more gauge
+    ],
+)
+def test_a_retry_of_the_same_status_replaces_only_a_result_that_is_no_fuller(
+    offset: int, retry: tuple[int, int, int], kept: bool
+) -> None:
+    day = date(2001, 2, 1) + timedelta(days=offset)
+
+    async def scenario(pool: asyncpg.Pool) -> None:
+        await record_day(pool, partial(day, 6, 22, 700), utc(2001, 2, 20, 22))
+        await record_day(pool, partial(day, *retry), utc(2001, 2, 21))
+        (row,) = await list_days(pool, day, day)
+        stored = await list_gauges(pool, day, day, None)
+        scored = sum(1 for g in stored if g["status"] == "ok")
+        assert (scored, row["cycles"], row["n"]) == ((6, 22, 700) if kept else retry)
+        assert (row["attempts"], row["attempted_at"]) == (2, utc(2001, 2, 21))
+
+    with_store(scenario, day, day)
+
+
+def test_the_lead_time_bands_are_stored_and_read_back() -> None:
+    day = date(2001, 1, 12)
+
+    async def scenario(pool: asyncpg.Pool) -> None:
+        bands = (LeadBand(0, 4, scores(5, 0.1)), LeadBand(4, 8, None))
+        await record_day(
+            pool, DayResult(day, "ok", None, 22, 0, scores(5, 0.1), bands, ()), utc(2001, 1, 13)
+        )
+        (row,) = await list_days(pool, day, day)
+        assert row["by_lead"] == [
+            {
+                "low_h": 0,
+                "high_h": 4,
+                "n": 5,
+                "model": {"bias": 0.1, "rmse": 0.3, "sd": 0.1, "p95": 0.5},
+                "tide": {"bias": 0.05, "rmse": 0.2, "sd": 0.1, "p95": 0.4},
+            },
+            {"low_h": 4, "high_h": 8, "n": 0, "model": None, "tide": None},
+        ]
+
+    with_store(scenario, day, day)
+
+
+def test_a_day_locked_by_another_session_costs_the_time_limit_and_is_retried(
+    tmp_path: Path,
+) -> None:
+    day = date(2001, 1, 14)
+
+    async def scenario(pool: asyncpg.Pool) -> None:
+        await record_day(pool, partial(day, 2, 5, 50), utc(2001, 1, 15, 22))
+        now = {"value": utc(2001, 1, 16, 0, 1)}
+        one_day = Schedule(hour_utc=22, lookback_days=2, max_attempts=3, retry_gap_s=3600.0)
+        settings = TaskSettings(GAUGES, one_day, 900.0, 60.0, db_timeout_s=0.5)
+        ports = Ports(FolderFiles(tmp_path), make_client(FakeNoaa(), tmp_path))
+        task = CosmosSkillTask(pool, ports, settings, lambda: now["value"])
+        async with pool.acquire() as other, other.transaction():
+            _ = await other.execute(
+                "SELECT 1 FROM cosmos_skill_days WHERE utc_day = $1 FOR UPDATE", day
+            )
+            async with asyncio.timeout(10):
+                assert day in await task.run_due()
+                now["value"] = utc(2001, 1, 16, 0, 16)
+                assert day not in await task.run_due()
+        (row,) = await list_days(pool, day, day)
+        assert (row["status"], row["attempts"]) == ("partial", 1)  # the blocked write left nothing
+        now["value"] = utc(2001, 1, 16, 2, 2)
+        assert day in await task.run_due()
+        (row,) = await list_days(pool, day, day)
+        assert (row["status"], row["attempts"]) == ("partial", 2)
+
+    with_store(scenario, day, day + timedelta(days=1))
 
 
 def test_a_status_outside_the_allowed_set_is_refused_by_the_table() -> None:

@@ -2,7 +2,7 @@
 
 It checks every `tick_s` seconds which of the last few days are due (never scored, or open and
 past their retry gap), scores them, and records the result. What was attempted lives in
-Postgres, so a restart repeats nothing and loses nothing. A failure of any kind is recorded
+Postgres, so a restart carries on where the last run stopped. A failure of any kind is recorded
 against its day or logged here and never reaches the scheduler's checks or the API.
 """
 
@@ -19,7 +19,17 @@ import asyncpg
 import httpx
 
 from .coops import CoopsClient, CoopsConfig
-from .job import DAY_FAILED, DayResult, Observations, Schedule, StationFiles, days_to_run, score_day
+from .his import describe_error
+from .job import (
+    DAY_FAILED,
+    DayResult,
+    DayState,
+    Observations,
+    Schedule,
+    StationFiles,
+    days_to_run,
+    score_day,
+)
 from .store import day_states, record_day
 
 log = logging.getLogger(__name__)
@@ -49,6 +59,7 @@ class TaskSettings:
         tick_s: Seconds between looks at what is due, above 0.
         day_timeout_s: Seconds one day's scoring may take in all, above 0.
         min_cycles: Fewer station files than this read makes a day "partial".
+        db_timeout_s: Seconds one look-up or write in Postgres may take, above 0.
     """
 
     gauges: tuple[str, ...]
@@ -56,6 +67,7 @@ class TaskSettings:
     tick_s: float
     day_timeout_s: float
     min_cycles: int = 1
+    db_timeout_s: float = 30.0
 
 
 class CosmosSkillTask:
@@ -80,8 +92,9 @@ class CosmosSkillTask:
         clock: Clock = _utc_now,
         http: httpx.AsyncClient | None = None,
     ) -> None:
-        if settings.tick_s <= 0 or settings.day_timeout_s <= 0 or not settings.gauges:
-            raise ValueError("tick_s and day_timeout_s must be above 0, with at least one gauge")
+        shortest = min(settings.tick_s, settings.day_timeout_s, settings.db_timeout_s)
+        if shortest <= 0 or not settings.gauges:
+            raise ValueError("the tick and timeouts must be above 0, with at least one gauge")
         self._pool = pool
         self._files = ports.files
         self._observations = ports.observations
@@ -89,6 +102,9 @@ class CosmosSkillTask:
         self._clock = clock
         self._http = http
         self._task: asyncio.Task[None] | None = None
+        # Attempts whose result could not be written. Without them the day would look untried
+        # and be scored again on each tick.
+        self._unrecorded: dict[date, DayState] = {}
 
     async def start(self) -> None:
         """Start the timer. Starting twice does nothing."""
@@ -123,14 +139,19 @@ class CosmosSkillTask:
         today = now.astimezone(UTC).date()
         schedule = self._settings.schedule
         window = [today - timedelta(days=k) for k in range(1, schedule.lookback_days + 1)]
-        states = await day_states(self._pool, window)
+        async with asyncio.timeout(self._settings.db_timeout_s):
+            states = await day_states(self._pool, window)
+        self._unrecorded = {d: s for d, s in self._unrecorded.items() if d in window}
+        states.update(self._unrecorded)
         due = days_to_run(now, states, schedule)
         for day in due:
-            await self._score_and_record(day)
+            result = await self._score(day)
+            tried = states[day].attempts if day in states else 0
+            await self._record(result, tried + 1)
         return due
 
-    async def _score_and_record(self, day: date) -> None:
-        """Score one day, turning any failure into a "failed" row, and record it."""
+    async def _score(self, day: date) -> DayResult:
+        """Score one day, turning any failure into a "failed" result."""
         try:
             async with asyncio.timeout(self._settings.day_timeout_s):
                 result = await score_day(
@@ -144,12 +165,22 @@ class CosmosSkillTask:
             result = _failed(day, f"scoring took longer than {self._settings.day_timeout_s:g} s")
         except Exception as err:
             log.exception("cosmos skill: scoring %s raised", day)
-            result = _failed(day, f"{type(err).__name__}: {err}"[:300])
+            result = _failed(day, f"{type(err).__name__}: {describe_error(err)}"[:300])
         log.info("cosmos skill: %s %s (%s)", day, result.status, result.reason or "all gauges")
+        return result
+
+    async def _record(self, result: DayResult, attempt: int) -> None:
+        """Write a day's result, or remember the attempt when the database does not take it."""
+        now = self._clock()
         try:
-            await record_day(self._pool, result, self._clock())
+            async with asyncio.timeout(self._settings.db_timeout_s):
+                await record_day(self._pool, result, now)
         except Exception:
-            log.exception("cosmos skill: could not record %s", day)
+            log.exception("cosmos skill: could not record %s", result.utc_day)
+            # "failed" whatever the scores were, so the day is tried again.
+            self._unrecorded[result.utc_day] = DayState(DAY_FAILED, attempt, now)
+        else:
+            _ = self._unrecorded.pop(result.utc_day, None)
 
     async def _loop(self) -> None:
         while True:  # service loop
@@ -193,7 +224,6 @@ def build_task(pool: asyncpg.Pool, data_dir: Path, root: Path) -> CosmosSkillTas
         cfg.COSMOS_SKILL_FILE_TIMEOUT_S,
         cfg.COSMOS_SKILL_MAX_ABS_M,
     )
-    # Last, so a bad setting above raises before there is a client to close.
     http = httpx.AsyncClient(
         timeout=httpx.Timeout(cfg.COOPS_READ_TIMEOUT_S, connect=cfg.COOPS_CONNECT_TIMEOUT_S),
         headers={"User-Agent": "aqpi-sentinel cosmos-skill"},
@@ -211,5 +241,6 @@ def build_task(pool: asyncpg.Pool, data_dir: Path, root: Path) -> CosmosSkillTas
         tick_s=cfg.COSMOS_SKILL_TICK_S,
         day_timeout_s=cfg.COSMOS_SKILL_DAY_TIMEOUT_S,
         min_cycles=cfg.COSMOS_SKILL_MIN_CYCLES,
+        db_timeout_s=cfg.COSMOS_SKILL_DB_TIMEOUT_S,
     )
     return CosmosSkillTask(pool, Ports(files, coops), settings, http=http)
