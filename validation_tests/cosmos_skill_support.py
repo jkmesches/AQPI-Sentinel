@@ -11,7 +11,7 @@ import os
 import shutil
 import sys
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +29,17 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SENTINEL_DB_URL", "postgresql://unused/unused")
 
 from backend.cosmos_skill.coops import CoopsClient, CoopsConfig  # noqa: E402  # path set up above
-from backend.cosmos_skill.job import DayResult  # noqa: E402  # path set up above
+from backend.cosmos_skill.his import (  # noqa: E402  # path set up above
+    CycleFile,
+    describe_error,
+    list_day_folder,
+    read_station_file,
+)
+from backend.cosmos_skill.job import (  # noqa: E402  # path set up above
+    ArchiveUnavailableError,
+    DayResult,
+)
 from backend.cosmos_skill.k2 import K2StationFiles  # noqa: E402  # path set up above
-from backend.storage_io import StorageIO  # noqa: E402  # path set up above
 
 
 def expected() -> dict[str, Any]:
@@ -112,8 +120,27 @@ def make_client(noaa: FakeNoaa, cache: Path, attempts: int = 3) -> CoopsClient:
 
 
 def make_k2(root: Path, timeout_s: float = 30.0) -> K2StationFiles:
-    """The station-file archive at `root`, on its own one-thread pool."""
-    return K2StationFiles(root, StorageIO(workers=1, max_in_flight=2), timeout_s, 100.0)
+    """The station-file archive at `root`, each call in a child process of about 0.2 s."""
+    return K2StationFiles(root, timeout_s, 100.0)
+
+
+@dataclass(frozen=True)
+class FolderFiles:
+    """The station files at `root` read in this process, for tests of what follows the read."""
+
+    root: Path
+
+    async def list_cycles(self, day: date) -> list[str]:
+        """The cycles of a day, with the errors `K2StationFiles` raises."""
+        try:
+            return list_day_folder(self.root, day)
+        except OSError as err:
+            raise ArchiveUnavailableError(describe_error(err)) from err
+
+    async def read(self, cycle: str) -> CycleFile:
+        """One cycle's file."""
+        folder = self.root / cycle[:4] / cycle[4:8]
+        return read_station_file(folder / f"forecast_{cycle}_his.nc", 100.0)
 
 
 def copy_day(day: str, target_root: Path) -> Path:

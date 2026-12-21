@@ -178,7 +178,6 @@ def build_task(pool: asyncpg.Pool, data_dir: Path, root: Path) -> CosmosSkillTas
         A task that has not been started. It owns an HTTP client that `stop` closes.
     """
     from .. import config as cfg  # noqa: PLC0415  # read at build time, after dotenv is loaded
-    from ..storage_io import StorageIO  # noqa: PLC0415  # imported with its sibling
     from .k2 import K2StationFiles  # noqa: PLC0415  # imported with the task's other adapters
 
     coops_config = CoopsConfig(
@@ -189,10 +188,8 @@ def build_task(pool: asyncpg.Pool, data_dir: Path, root: Path) -> CosmosSkillTas
         pace_s=cfg.COOPS_PACE_S,
         max_abs_m=cfg.COSMOS_SKILL_MAX_ABS_M,
     )
-    # One thread: the netCDF library is not thread-safe, and one stalled read stalls the share.
     files = K2StationFiles(
         root.joinpath(*cfg.COSMOS_HIS_REL),
-        StorageIO(workers=1, max_in_flight=2),
         cfg.COSMOS_SKILL_FILE_TIMEOUT_S,
         cfg.COSMOS_SKILL_MAX_ABS_M,
     )

@@ -1,15 +1,19 @@
-"""Read a CoSMoS station file, `forecast_<YYYYMMDD_HHMM>_his.nc`.
+"""List and read CoSMoS station files, `forecast_<YYYYMMDD_HHMM>_his.nc`.
 
-The file holds the forecast water level at each named station over the cycle. The functions
-here block, so callers run them on the storage pool (backend/storage_io.py). netCDF4 is
-imported on first use, so a deployment without CoSMoS never loads it.
+A file holds the forecast water level at each named station over the cycle. The functions that
+touch the disk block, and libnetcdf can crash the process on a damaged file, so Sentinel calls
+them in a child process (`his_child.py`) that hands its result back as JSON. netCDF4 is imported
+on first use, so the backend itself never loads it.
 """
 
 from __future__ import annotations
 
+import errno
+import json
+import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final
 
@@ -18,6 +22,9 @@ import numpy as np
 from .scoring import FloatArray, IntArray
 
 NAME_RE: Final = re.compile(r"^forecast_(\d{8})_(\d{4})_his\.nc$")
+# One output step. The 136 station files of 2026-11-22 to 11-28 all start at the cycle itself.
+_MAX_START_OFFSET_MIN: Final = 10
+_MAX_SPAN_MIN: Final = 3 * 24 * 60
 
 
 class HisFileError(ValueError):
@@ -76,6 +83,48 @@ def cycle_minute(cycle: str) -> int:
     return int(start.timestamp()) // 60
 
 
+def list_day_folder(root: Path, day: date) -> list[str]:
+    """List the cycles of `day` that have a station file under `root`.
+
+    Args:
+        root: The archive root, holding `YYYY/MMDD/` folders.
+        day: The UTC day.
+
+    Returns:
+        The cycles `YYYYMMDD_HHMM`, oldest first. Empty when the day's folder does not exist.
+
+    Raises:
+        OSError: When `root` is not a folder, which is a share that is not mounted, or the
+            listing fails.
+    """
+    if not root.is_dir():
+        raise NotADirectoryError(errno.ENOTDIR, "the station-file archive is not mounted")
+    try:
+        names = os.listdir(root / f"{day:%Y}" / f"{day:%m%d}")
+    except FileNotFoundError:
+        return []
+    prefix = f"{day:%Y%m%d}_"
+    cycles = (cycle_of(name) for name in names)
+    return sorted(c for c in cycles if c is not None and c.startswith(prefix))
+
+
+def describe_error(err: BaseException) -> str:
+    """Return an error's text without the file path an OSError carries.
+
+    The text ends up in a day's `reason`, which the API serves without a login.
+
+    Args:
+        err: The error.
+
+    Returns:
+        The system's message for an OSError, else the error's own text, or its type when it
+        has none.
+    """
+    if isinstance(err, OSError) and err.strerror:
+        return err.strerror
+    return str(err) or type(err).__name__
+
+
 def read_station_file(path: Path, max_abs_m: float) -> CycleFile:
     """Read a station file's time axis, station names and water levels.
 
@@ -111,8 +160,9 @@ def read_station_file(path: Path, max_abs_m: float) -> CycleFile:
         OverflowError,
         AttributeError,
         TypeError,
+        MemoryError,
     ) as err:
-        raise HisFileError(f"{path.name} cannot be read: {err}") from err
+        raise HisFileError(f"{path.name} cannot be read: {describe_error(err)}") from err
     _check_shapes(path.name, minutes, names, level)
     _check_time_span(path.name, minutes, cycle_minute(cycle))
     with np.errstate(invalid="ignore"):
@@ -142,10 +192,11 @@ def _read_arrays(path: Path) -> tuple[IntArray, tuple[str, ...], FloatArray]:
 def _check_time_span(file_name: str, minutes: IntArray, start_minute: int) -> None:
     """Raise HisFileError when the time axis is not a forecast from the named cycle.
 
-    A wrong time origin would otherwise stretch the NOAA date range the day asks for.
+    A wrong time origin would otherwise shift the lead times and stretch the NOAA date range the
+    day asks for.
     """
-    day = 24 * 60
-    if abs(int(minutes[0]) - start_minute) > day or int(minutes[-1] - minutes[0]) > 3 * day:
+    offset = abs(int(minutes[0]) - start_minute)
+    if offset > _MAX_START_OFFSET_MIN or int(minutes[-1] - minutes[0]) > _MAX_SPAN_MIN:
         raise HisFileError(f"{file_name}: the time axis does not belong to the named cycle")
 
 
@@ -160,3 +211,44 @@ def _check_shapes(
         )
     if not bool(np.all(np.diff(minutes) > 0)):
         raise HisFileError(f"{file_name}: the time axis does not increase by whole minutes")
+
+
+def to_json(file: CycleFile) -> bytes:
+    """Encode a file's arrays for `from_json`. Floats keep their exact value, NaN included.
+
+    Args:
+        file: The file.
+
+    Returns:
+        A JSON object with `minutes`, `names` and `level`.
+    """
+    doc = {
+        "minutes": file.minutes.tolist(),
+        "names": list(file.names),
+        "level": file.level.tolist(),
+    }
+    return json.dumps(doc).encode()
+
+
+def from_json(cycle: str, body: bytes) -> CycleFile:
+    """Decode what `to_json` wrote.
+
+    Args:
+        cycle: The cycle `YYYYMMDD_HHMM` the file belongs to.
+        body: The encoded arrays.
+
+    Returns:
+        The file.
+
+    Raises:
+        HisFileError: When `body` is not the encoding of a station file.
+    """
+    try:
+        doc = json.loads(body)
+        minutes = np.array(doc["minutes"], dtype=np.int64)
+        names = tuple(str(n) for n in doc["names"])
+        level = np.array(doc["level"], dtype=np.float64)
+    except (ValueError, KeyError, TypeError, OverflowError) as err:
+        raise HisFileError(f"{cycle}: the reader sent damaged data: {err}") from err
+    _check_shapes(cycle, minutes, names, level)
+    return CycleFile(cycle, cycle_minute(cycle), minutes, names, level)

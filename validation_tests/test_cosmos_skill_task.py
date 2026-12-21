@@ -27,8 +27,8 @@ from cosmos_skill_support import (
     HIS_FIXTURES,
     ROOT,
     FakeNoaa,
+    FolderFiles,
     make_client,
-    make_k2,
     utc,
 )
 
@@ -84,7 +84,7 @@ def make_task(
     tick_s: float = 900.0,
     http: httpx.AsyncClient | None = None,
 ) -> CosmosSkillTask:
-    ports = Ports(files or make_k2(HIS_FIXTURES), make_client(noaa or FakeNoaa(), tmp_path))
+    ports = Ports(files or FolderFiles(HIS_FIXTURES), make_client(noaa or FakeNoaa(), tmp_path))
     settings = TaskSettings(GAUGES, SCHEDULE, tick_s, day_timeout_s)
     return CosmosSkillTask(object(), ports, settings, clock, http)
 
@@ -112,7 +112,7 @@ def test_it_does_nothing_before_the_hour(tmp_path: Path, store: MemoryStore) -> 
 
 def test_a_day_stops_being_retried_at_the_attempt_limit(tmp_path: Path, store: MemoryStore) -> None:
     clock = Clock(utc(2026, 11, 29, 22, 5))
-    ports = Ports(make_k2(HIS_FIXTURES), make_client(FakeNoaa(), tmp_path))
+    ports = Ports(FolderFiles(HIS_FIXTURES), make_client(FakeNoaa(), tmp_path))
     wide = Schedule(hour_utc=22, lookback_days=4, max_attempts=3, retry_gap_s=3600.0)
     task = CosmosSkillTask(
         object(),
@@ -163,7 +163,7 @@ def test_a_day_that_runs_past_its_time_limit_is_recorded_as_failed(
             await asyncio.sleep(30)
             raise AssertionError("the day timeout cancels this first")
 
-    ports = Ports(make_k2(HIS_FIXTURES), Slow())
+    ports = Ports(FolderFiles(HIS_FIXTURES), Slow())
     settings = TaskSettings(GAUGES, SCHEDULE, 900.0, 0.2)
     task = CosmosSkillTask(object(), ports, settings, Clock(utc(2026, 11, 29, 22, 5)))
     _ = asyncio.run(task.run_due())
@@ -230,7 +230,7 @@ def test_stop_closes_the_http_client_it_owns(tmp_path: Path, store: MemoryStore)
 def test_the_task_refuses_nonsense_settings(
     tick: float, timeout: float, gauges: tuple[str, ...]
 ) -> None:
-    ports = Ports(make_k2(HIS_FIXTURES), make_client(FakeNoaa(), Path("/unused")))
+    ports = Ports(FolderFiles(HIS_FIXTURES), make_client(FakeNoaa(), Path("/unused")))
     with pytest.raises(ValueError, match="must be above 0"):
         _ = CosmosSkillTask(
             object(),

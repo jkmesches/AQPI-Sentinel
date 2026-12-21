@@ -5,16 +5,15 @@ Run with pytest from the project root:
     python -m pytest validation_tests/test_cosmos_skill_job.py
 
 The station files and NOAA replies are the real ones from `cosmos-skill`'s cache (cut down to the
-CO-OPS stations), served from disk and through an httpx mock transport, so the whole path from
-K2 listing to scores runs offline: the K2 adapter on its storage pool, the HTTP client with its
-cache, and `score_day`.
+CO-OPS stations), served from disk and through an httpx mock transport. The comparison with
+`cosmos-skill` runs the whole path from K2 listing to scores, with a child process per file. The
+other tests read the files in this process, and `test_cosmos_skill_k2.py` covers the child.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ from cosmos_skill_support import (
     HIS_FIXTURES,
     TOLERANCE_M,
     FakeNoaa,
+    FolderFiles,
     copy_day,
     expected,
     make_client,
@@ -35,7 +35,6 @@ from cosmos_skill_support import (
     write_his,
 )
 
-from backend.cosmos_skill import k2 as k2_module
 from backend.cosmos_skill.job import (
     DayResult,
     DayState,
@@ -50,7 +49,7 @@ SCHEDULE = Schedule(hour_utc=22, lookback_days=3, max_attempts=3, retry_gap_s=72
 def run_day(
     day: date, root: Path, cache: Path, noaa: FakeNoaa, gauges: tuple[str, ...] = GAUGES
 ) -> DayResult:
-    return asyncio.run(score_day(day, make_k2(root), make_client(noaa, cache), gauges))
+    return asyncio.run(score_day(day, FolderFiles(root), make_client(noaa, cache), gauges))
 
 
 # --- agreement with cosmos-skill -----------------------------------------------------------
@@ -59,7 +58,8 @@ def run_day(
 @pytest.mark.parametrize("day", ["20261122", "20261128"])
 def test_the_scores_match_cosmos_skill_within_one_millimeter(day: str, tmp_path: Path) -> None:
     when = date(int(day[:4]), int(day[4:6]), int(day[6:]))
-    result = run_day(when, HIS_FIXTURES, tmp_path, FakeNoaa())
+    client = make_client(FakeNoaa(), tmp_path)
+    result = asyncio.run(score_day(when, make_k2(HIS_FIXTURES), client, GAUGES))
     assert result.status == "ok"
     assert result.reason is None
     assert [g.status for g in result.gauges] == ["ok"] * 7
@@ -128,7 +128,7 @@ def test_a_day_with_fewer_cycles_than_the_floor_is_partial_but_still_scored(
     tmp_path: Path,
 ) -> None:
     day = date(2026, 11, 28)
-    files, noaa = make_k2(HIS_FIXTURES), make_client(FakeNoaa(), tmp_path)
+    files, noaa = FolderFiles(HIS_FIXTURES), make_client(FakeNoaa(), tmp_path)
     short = asyncio.run(score_day(day, files, noaa, GAUGES, min_cycles=24))
     assert short.status == "partial"
     assert short.reason == "only 23 cycles read, expected at least 24"
@@ -193,7 +193,7 @@ def test_one_failing_gauge_makes_the_day_partial_and_a_later_run_completes_it(
     assert max_difference_m(second, expected()["20261128"]) < TOLERANCE_M
 
 
-# --- station files: missing, truncated, hung ---------------------------------------------
+# --- station files: missing and truncated -------------------------------------------------
 
 
 def test_a_day_without_a_folder_is_missing(tmp_path: Path) -> None:
@@ -213,8 +213,9 @@ def test_an_archive_root_that_is_not_mounted_fails_the_day(tmp_path: Path) -> No
     noaa = FakeNoaa()
     result = run_day(date(2026, 11, 28), tmp_path / "no-such-mount", tmp_path, noaa)
     assert result.status == "failed"
-    assert result.reason is not None
-    assert "not a folder" in result.reason
+    assert result.reason == (
+        "station files unavailable: the station-file archive is not mounted"  # and no path
+    )
     assert noaa.requests == []
 
 
@@ -254,45 +255,6 @@ def test_a_day_whose_files_are_all_unreadable_fails(tmp_path: Path) -> None:
     result = run_day(date(2026, 11, 22), root, tmp_path / "cache", noaa)
     assert (result.status, result.cycles, result.cycles_unreadable) == ("failed", 0, 2)
     assert noaa.requests == []
-
-
-def test_a_k2_listing_that_hangs_fails_the_day_after_the_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    release = threading.Event()
-    monkeypatch.setattr(k2_module, "list_day_folder", lambda *_a: release.wait(10) and [])
-    try:
-        files = make_k2(HIS_FIXTURES, timeout_s=0.2)
-        result = asyncio.run(
-            score_day(date(2026, 11, 28), files, make_client(FakeNoaa(), tmp_path), GAUGES)
-        )
-    finally:
-        release.set()
-    assert result.status == "failed"
-    assert result.reason is not None
-    assert "did not answer" in result.reason
-
-
-def test_a_k2_read_that_hangs_fails_the_day_and_a_busy_pool_refuses_the_next_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    release = threading.Event()
-    monkeypatch.setattr(k2_module, "read_station_file", lambda *_a: release.wait(10) and None)
-    try:
-        files = make_k2(HIS_FIXTURES, timeout_s=0.2)
-        noaa = FakeNoaa()
-        first = asyncio.run(
-            score_day(date(2026, 11, 28), files, make_client(noaa, tmp_path), GAUGES)
-        )
-        assert first.status == "failed"
-        assert noaa.requests == []  # a hung share stops the day before NOAA is asked
-        # The pool's one thread is still stuck, so the next days queue and then are refused.
-        second = asyncio.run(
-            score_day(date(2026, 11, 28), files, make_client(noaa, tmp_path), GAUGES)
-        )
-        assert second.status == "failed"
-    finally:
-        release.set()
 
 
 # --- the day boundary ---------------------------------------------------------------------

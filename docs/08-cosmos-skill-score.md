@@ -32,7 +32,9 @@ A day takes 14 requests (water level and predictions at seven gauges), sent one 
 
 ## K2 Reads
 
-Listings and file reads run on a one-thread storage pool with a 60 s limit each, as the archive and cold stores do (`backend/storage_io.py`). A hung share fails the day with a reason and holds at most that one thread. A file that is cut short is set aside and counted in `cycles_unreadable`, and its day is `partial`.
+Listings and file reads run in short-lived Python processes, one per call (`backend/cosmos_skill/his_child.py`), because a damaged station file can crash the netCDF library, and a hung share can hold a call for good. Sentinel kills a process that runs past 60 s and fails the day with a reason. If the process is stuck in the kernel and survives that, no other one is started until it ends.
+
+A process may use 1 GB of address space and 10 s of CPU time. A real 1 MB file needs about 133 MB and 0.3 s. A file that crashes its process, runs past those limits, is cut short, or has a time axis that starts more than 10 minutes from the cycle in its name is set aside and counted in `cycles_unreadable`, and its day is `partial`.
 
 ## API
 
