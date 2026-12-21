@@ -174,7 +174,7 @@ class CosmosSkillTask:
         now = self._clock()
         try:
             async with asyncio.timeout(self._settings.db_timeout_s):
-                await record_day(self._pool, result, now)
+                await record_day(self._pool, result, now, attempt)
         except Exception:
             log.exception("cosmos skill: could not record %s", result.utc_day)
             # "failed" whatever the scores were, so the day is tried again.

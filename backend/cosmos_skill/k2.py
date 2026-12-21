@@ -25,7 +25,8 @@ _CHILD_MODULE: Final = "backend.cosmos_skill.his_child"
 _PROJECT_ROOT: Final = Path(__file__).resolve().parents[2]
 # A real file is about 0.2 MB in this encoding.
 _MAX_OUTPUT_BYTES: Final = 8 * 1024 * 1024
-# The child parses files from outside, so it gets none of the backend's secrets.
+# The child parses files from outside, so the backend's secrets stay out of its memory. It runs
+# as the same user, so this is no barrier to code that takes the child over.
 _KEPT_ENV: Final = ("PATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL", "TZ")
 
 

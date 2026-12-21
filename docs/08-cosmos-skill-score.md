@@ -21,12 +21,12 @@ A day that is not `ok` is tried again after 2 hours, and the wait doubles after 
 DELETE FROM cosmos_skill_days WHERE utc_day = '2026-11-28';
 ```
 
-A retry replaces a stored result only when it is at least as full, by status (ok, then partial, missing, failed), then gauges scored, station files read, and pairs. Otherwise, it only counts as an attempt. If the database does not take a result within 30 seconds, the attempt is kept in memory, and the day is tried again after the same wait. Rows have these statuses:
+A retry replaces a stored result only when it is at least as full, by status (ok, then partial, missing, failed), then pairs, gauges scored, and station files read. Otherwise, it only counts as an attempt. If the database does not take a result within 30 seconds, the attempt is kept in memory, and the day is tried again after the same wait. Rows have these statuses:
 
 | Day status | Meaning |
 |---|---|
 | `ok` | every gauge got a verdict and every station file was read |
-| `partial` | scored, but a gauge failed or had no data, a station file was unreadable, or fewer than 20 station files were read (see `reason`) |
+| `partial` | scored, but a gauge failed, had no data, or had under half the observations its forecasts could meet, a station file was unreadable, or fewer than 20 station files were read (see `reason`) |
 | `missing` | no station files for the day |
 | `failed` | nothing could be scored, for example K2 did not answer or NOAA was down |
 
@@ -34,13 +34,13 @@ A failed or missing day keeps its row with a reason and null scores. It is never
 
 ## CO-OPS Requests
 
-A day takes 14 requests (water level and predictions at seven gauges), sent one at a time with a 0.5 s pause. A request has a 10 s connect timeout, a 30 s read timeout, and a 60 s limit overall. It is tried up to 3 times, with waits of 2 s and 4 s, for a transport error, HTTP 429, or a 5xx reply. Replies with data, and replies that say the station has no NAVD88 datum, are cached under `<SENTINEL_DATA_DIR>/cosmos_skill/coops/`, so a rerun of a day sends no request. A "no data" reply is not cached, because NOAA's gap may fill. Delete a cache file to force a fresh request. The container needs outbound HTTPS to `api.tidesandcurrents.noaa.gov`.
+A day takes 14 requests (water level and predictions at seven gauges), sent one at a time with a 0.5 s pause. A request has a 10 s connect timeout, a 30 s read timeout, and a 60 s limit overall. It is tried up to 3 times, with waits of 2 s and 4 s, for a transport error, HTTP 429, or the usual server errors (500 and 502 to 504). Replies with data, and replies that say the station has no NAVD88 datum, are cached under `<SENTINEL_DATA_DIR>/cosmos_skill/coops/`, so a rerun of a day sends no request. NOAA may still revise the data afterward, and the cached reply stays as it was. Delete a cache file to force a fresh request. A "no data" reply is not cached, because NOAA's gap may fill. For the same reason, the cached replies of a gauge with under half its observations are deleted before the retry. A reply that is compressed or over 5 MB is refused (a normal one is about 40 KB). The container needs outbound HTTPS to `api.tidesandcurrents.noaa.gov`.
 
 ## K2 Reads
 
 Listings and file reads run in short-lived Python processes, one per call (`backend/cosmos_skill/his_child.py`), because a damaged station file can crash the netCDF library, and a hung share can hold a call for good. Sentinel kills a process that runs past 60 s and fails the day with a reason. If the process is stuck in the kernel and survives that, no other one is started until it ends.
 
-A process may use 1 GB of address space and 10 s of CPU time. A real 1 MB file needs about 133 MB and 0.3 s. A file that crashes its process, runs past those limits, is cut short, or has a time axis that starts more than 10 minutes from the cycle in its name is set aside and counted in `cycles_unreadable`, and its day is `partial`.
+A process may use 1 GB of address space and 10 s of CPU time. A real 1 MB file needs about 133 MB and 0.3 s. A file that crashes its process, runs past those limits, is cut short, declares its water level in anything but meters, or has a time axis that starts more than 10 minutes from the cycle in its name is set aside and counted in `cycles_unreadable`, and its day is `partial`.
 
 ## API
 

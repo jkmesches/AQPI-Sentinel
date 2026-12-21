@@ -52,6 +52,12 @@ def _iso(yyyymmdd: str) -> str:
     return f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:]}"
 
 
+def reply(status: int, body: bytes, encoding: str | None = None) -> httpx.Response:
+    """A reply whose body is still unread, as one from a socket is."""
+    headers = {} if encoding is None else {"content-encoding": encoding}
+    return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
+
+
 @dataclass
 class FakeNoaa:
     """An httpx transport answering from the fixture replies, and logging each request.
@@ -75,9 +81,9 @@ class FakeNoaa:
             if isinstance(step, Exception):
                 raise step
             if isinstance(step, int):
-                return httpx.Response(step, content=b"")
+                return reply(step, b"")
             if isinstance(step, tuple):
-                return httpx.Response(step[0], content=step[1])
+                return reply(step[0], step[1])
         return self.fixture_reply(params)
 
     def fixture_reply(self, params: dict[str, str]) -> httpx.Response:
@@ -85,13 +91,13 @@ class FakeNoaa:
         name = f"{params['station']}_{params['product']}_20261122_20261129.json"
         path = self.noaa_dir / name
         if not path.exists():
-            return httpx.Response(404, content=b"")
+            return reply(404, b"")
         doc = json.loads(path.read_text())
         low, high = _iso(params["begin_date"]), _iso(params["end_date"])
         for key in ("data", "predictions"):
             if key in doc:
                 doc[key] = [r for r in doc[key] if low <= r["t"][:10] <= high]
-        return httpx.Response(200, content=json.dumps(doc).encode())
+        return reply(200, json.dumps(doc).encode())
 
     def client(self) -> httpx.AsyncClient:
         """An httpx client that sends to this fake."""
@@ -158,6 +164,7 @@ def write_his(
     level: np.ndarray,
     names: list[str],
     epoch: str = "2026-11-23 00:00:00 +00:00",
+    units: str = "m",
 ) -> None:
     """Write a small classic station file with the variables the reader uses.
 
@@ -167,6 +174,7 @@ def write_his(
         level: Water levels, shape (steps, stations). NaN and -999.0 are kept as written.
         names: The station names.
         epoch: The time origin.
+        units: The units the water level declares.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with netCDF4.Dataset(path, "w", format="NETCDF3_CLASSIC") as out:
@@ -179,6 +187,7 @@ def write_his(
         n_out = out.createVariable("station_name", "S1", ("stations", "name_len"))
         n_out[:] = netCDF4.stringtochar(np.array(names, dtype="S32"))
         w_out = out.createVariable("waterlevel", "f8", ("time", "stations"), fill_value=-999.0)
+        w_out.units = units
         w_out[:] = level
 
 

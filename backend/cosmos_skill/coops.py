@@ -32,6 +32,8 @@ STATION_RE: Final = re.compile(r"^\d{4,10}$")
 # NOAA answers 400 with a JSON error when a station lacks a product or datum.
 _ACCEPTED_STATUS: Final = (200, 400)
 _RETRY_STATUS: Final = (429, 500, 502, 503, 504)
+# A two-day reply is about 40 KB, and the limit holds for the cache files too.
+MAX_REPLY_BYTES: Final = 5 * 1024 * 1024
 Sleep = Callable[[float], Awaitable[None]]
 
 
@@ -84,7 +86,11 @@ class CoopsReply:
 
     @property
     def cacheable(self) -> bool:
-        """True for a reply that will not change: data, or a missing datum."""
+        """True for a reply worth keeping: data, or a missing datum.
+
+        NOAA may still revise preliminary data. The first reply stands, so a day's retries all
+        score against the same observations.
+        """
         return self.series.minutes.size > 0 or self.datum_missing
 
 
@@ -137,13 +143,19 @@ def _parse_row(row: object, max_abs_m: float) -> tuple[int, float | None] | None
     minute = int(when.timestamp()) // 60
     if raw is None or raw == "":
         return minute, None
+    value = _believable(raw, max_abs_m)
+    return None if value is None else (minute, value)
+
+
+def _believable(raw: object, max_abs_m: float) -> float | None:
+    """Return a raw value in meters, or None unless it is a finite number within the limit."""
+    if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):  # float(True) is 1.0
+        return None
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (ValueError, OverflowError):
         return None
-    if not math.isfinite(value) or abs(value) > max_abs_m:
-        return None
-    return minute, value
+    return value if math.isfinite(value) and abs(value) <= max_abs_m else None
 
 
 def _station_name(doc: dict[str, object]) -> str | None:
@@ -209,7 +221,7 @@ class CoopsClient:
         """
         if STATION_RE.match(station) is None or product not in PRODUCTS or end < begin:
             raise ValueError(f"bad CO-OPS request: {station!r} {product!r} {begin}..{end}")
-        path = self._cache_dir / f"{station}_{product}_{begin:%Y%m%d}_{end:%Y%m%d}.json"
+        path = self._cache_path(station, product, begin, end)
         cached = await asyncio.to_thread(self._read_cache, path)
         if cached is not None:
             return cached
@@ -222,10 +234,28 @@ class CoopsClient:
         await self._sleep(self._config.pace_s)
         return reply
 
+    async def forget(self, station: str, begin: date, end: date) -> None:
+        """Delete a station's cached replies for a range, so the next fetch asks NOAA again.
+
+        Args:
+            station: The CO-OPS station id.
+            begin: First UTC day.
+            end: Last UTC day.
+        """
+        for product in PRODUCTS:
+            path = self._cache_path(station, product, begin, end)
+            try:
+                await asyncio.to_thread(path.unlink, missing_ok=True)
+            except OSError as err:
+                log.warning("cosmos skill: cannot delete %s: %s", path.name, err)
+
+    def _cache_path(self, station: str, product: str, begin: date, end: date) -> Path:
+        return self._cache_dir / f"{station}_{product}_{begin:%Y%m%d}_{end:%Y%m%d}.json"
+
     def _read_cache(self, path: Path) -> CoopsReply | None:
-        """Blocking. Return the cached reply, or None when absent or damaged."""
+        """Blocking. Return the cached reply, or None when absent, damaged or oversized."""
         try:
-            return parse_reply(path.read_bytes(), self._config.max_abs_m)
+            return parse_reply(_read_limited(path), self._config.max_abs_m)
         except FileNotFoundError:
             return None
         except (OSError, CoopsError) as err:
@@ -266,18 +296,51 @@ class CoopsClient:
     ) -> tuple[bytes, CoopsReply]:
         label = f"CO-OPS {station} {product}"
         try:
-            async with asyncio.timeout(self._config.request_timeout_s):
-                response = await self._http.get(self._config.url, params=params)
+            async with (
+                asyncio.timeout(self._config.request_timeout_s),
+                self._http.stream(
+                    "GET", self._config.url, params=params, headers={"Accept-Encoding": "identity"}
+                ) as response,
+            ):
+                if response.status_code in _RETRY_STATUS:
+                    raise _RetryableError(f"{label} answered HTTP {response.status_code}")
+                if response.status_code not in _ACCEPTED_STATUS:
+                    raise CoopsError(f"{label} answered HTTP {response.status_code}")
+                if response.headers.get("content-encoding", "identity") != "identity":
+                    raise CoopsError(f"{label} sent a compressed reply")
+                body = await _read_body(response)
         except (httpx.TransportError, TimeoutError) as err:
             raise _RetryableError(f"{label} failed: {type(err).__name__} {err}") from err
-        if response.status_code in _RETRY_STATUS:
-            raise _RetryableError(f"{label} answered HTTP {response.status_code}")
-        if response.status_code not in _ACCEPTED_STATUS:
-            raise CoopsError(f"{label} answered HTTP {response.status_code}")
+        if body is None:
+            raise CoopsError(f"{label} sent more than {MAX_REPLY_BYTES} bytes")
         try:
-            return response.content, parse_reply(response.content, self._config.max_abs_m)
+            # In a thread, since a reply near the limit takes most of a second to parse.
+            return body, await asyncio.to_thread(parse_reply, body, self._config.max_abs_m)
         except CoopsError as err:
             raise _RetryableError(f"{label} sent a damaged reply: {err}") from err
+
+
+async def _read_body(response: httpx.Response) -> bytes | None:
+    """Read a streamed body, or return None once it passes `MAX_REPLY_BYTES`.
+
+    The body is read as sent. httpx expands a compressed chunk whole, so a reply of a few KB
+    could take gigabytes before its size is seen.
+    """
+    body = bytearray()
+    async for chunk in response.aiter_raw():
+        body += chunk
+        if len(body) > MAX_REPLY_BYTES:
+            return None
+    return bytes(body)
+
+
+def _read_limited(path: Path) -> bytes:
+    """Blocking. Read a cache file, raising CoopsError when it is over `MAX_REPLY_BYTES`."""
+    with path.open("rb") as file:
+        body = file.read(MAX_REPLY_BYTES + 1)
+    if len(body) > MAX_REPLY_BYTES:
+        raise CoopsError(f"larger than {MAX_REPLY_BYTES} bytes")
+    return body
 
 
 def _write_cache(path: Path, body: bytes) -> None:

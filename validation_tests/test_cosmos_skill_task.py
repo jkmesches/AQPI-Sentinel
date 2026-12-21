@@ -32,6 +32,7 @@ from cosmos_skill_support import (
     make_client,
     utc,
 )
+from typing_extensions import override
 
 import backend.checks  # noqa: F401  # registers the checks first, avoiding a circular import
 from backend import config
@@ -60,10 +61,13 @@ class MemoryStore:
     async def day_states(self, _pool: object, days: list[date]) -> dict[date, DayState]:
         return {d: self.states[d] for d in days if d in self.states}
 
-    async def record_day(self, _pool: object, result: DayResult, now: datetime) -> None:
+    async def record_day(
+        self, _pool: object, result: DayResult, now: datetime, attempt: int
+    ) -> None:
         if self.fail_record:
             raise ConnectionError("the database is down")
-        attempts = self.states[result.utc_day].attempts + 1 if result.utc_day in self.states else 1
+        known = self.states.get(result.utc_day)
+        attempts = max(attempt, known.attempts + 1 if known else 1)
         self.rows[result.utc_day] = result
         self.states[result.utc_day] = DayState(result.status, attempts, now)
 
@@ -172,6 +176,9 @@ def test_a_day_that_runs_past_its_time_limit_is_recorded_as_failed(
             await asyncio.sleep(30)
             raise AssertionError("the day timeout cancels this first")
 
+        async def forget(self, *_a: object) -> None:
+            raise AssertionError("not reached")
+
     ports = Ports(FolderFiles(HIS_FIXTURES), Slow())
     settings = TaskSettings(GAUGES, SCHEDULE, 900.0, 0.2)
     task = CosmosSkillTask(object(), ports, settings, Clock(utc(2026, 11, 29, 22, 5)))
@@ -267,6 +274,7 @@ def test_a_day_is_scored_and_recorded_once_the_database_is_back(
     clock.now += timedelta(hours=2)
     _ = asyncio.run(task.run_due())
     assert store.rows[date(2026, 11, 28)].status == "ok"
+    assert store.states[date(2026, 11, 28)].attempts == 2  # the lost one counts
     clock.now += timedelta(hours=100)
     assert date(2026, 11, 28) not in asyncio.run(task.run_due())  # the lost attempt is forgotten
 
@@ -317,6 +325,52 @@ def test_the_timer_survives_a_failing_tick_and_stop_can_be_called_twice(
         asyncio.run(scenario())
     assert len(calls) >= 3
     assert "tick failed" in caplog.text
+
+
+def test_the_timer_waits_a_tick_between_looks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks: list[int] = []
+
+    async def count(_pool: object, _days: list[date]) -> dict[date, DayState]:
+        looks.append(1)
+        await asyncio.sleep(0)
+        raise ConnectionError("no database")
+
+    monkeypatch.setattr(task_module, "day_states", count)
+    task = make_task(tmp_path, Clock(utc(2026, 11, 29, 22, 5)), tick_s=60.0)
+
+    async def scenario() -> None:
+        await task.start()
+        await asyncio.sleep(0.3)
+        await task.stop()
+
+    asyncio.run(scenario())
+    assert len(looks) == 1
+
+
+def test_stop_in_the_middle_of_a_day_ends_the_timer_before_it_returns(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    class Slow(FolderFiles):
+        @override
+        async def list_cycles(self, day: date) -> list[str]:
+            reached.set()
+            await asyncio.sleep(3600)
+            return []
+
+    async def scenario() -> None:
+        task = make_task(tmp_path, Clock(utc(2026, 11, 29, 22, 5)), files=Slow(tmp_path))
+        await task.start()
+        await asyncio.wait_for(reached.wait(), 10)
+        timer = task._task  # noqa: SLF001  # the timer that must be over
+        assert timer is not None
+        await asyncio.wait_for(task.stop(), 10)
+        assert timer.cancelled()
+
+    reached = asyncio.Event()
+    asyncio.run(scenario())
+    assert store.rows == {}
 
 
 def test_stop_closes_the_http_client_it_owns(tmp_path: Path, store: MemoryStore) -> None:

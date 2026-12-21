@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Protocol
 
+import numpy as np
+
 from .coops import CoopsError, CoopsReply
 from .his import CycleFile, HisFileError
 from .scoring import (
@@ -39,6 +41,12 @@ GAUGE_NO_DATA: Final = "no_data"
 GAUGE_NO_PAIRS: Final = "no_pairs"
 GAUGE_FAILED: Final = "failed"
 _REASON_MAX: Final = 300
+# NOAA is asked for one value each 6 minutes, on the hour.
+_OBSERVED_EVERY_MIN: Final = 6
+# A gauge scored on a smaller share of the forecast minutes NOAA could have observed leaves its
+# day partial. Of 49 gauge-days from 2026-11-22 to 11-28, 42 had all of them, and the 7 of the
+# last day, fetched before its forecasts had ended, had 75%.
+MIN_COVERAGE: Final = 0.5
 
 
 class ArchiveUnavailableError(RuntimeError):
@@ -77,10 +85,17 @@ class Observations(Protocol):
         """
         ...
 
+    async def forget(self, station: str, begin: date, end: date) -> None:
+        """Drop any kept series of a station and range, so the next fetch asks NOAA again."""
+        ...
+
 
 @dataclass(frozen=True)
 class GaugeResult:
-    """One gauge's verdict for the day, with scores only when its status is "ok"."""
+    """One gauge's verdict for the day, with scores only when its status is "ok".
+
+    An "ok" gauge carries a reason when its observations fell short of `MIN_COVERAGE`.
+    """
 
     station: str
     station_name: str | None
@@ -189,7 +204,8 @@ def result_rank(status: str, gauges_scored: int, cycles: int, pairs: int) -> tup
     Returns:
         A tuple that compares higher for the better result.
     """
-    return (_STATUS_RANK[status], gauges_scored, cycles, pairs)
+    # Pairs first: one cycle at seven gauges is a thinner score than 23 cycles at six.
+    return (_STATUS_RANK[status], pairs, gauges_scored, cycles)
 
 
 async def score_day(
@@ -291,28 +307,36 @@ async def _score_gauge(
     name = wl.station_name or pred.station_name
     missing = next((r for r in (wl, pred) if r.datum_missing), None)
     if missing is not None:
-        return GaugeResult(station, name, GAUGE_NO_NAVD88, missing.error, None), none
+        why = (missing.error or "")[:_REASON_MAX]
+        return GaugeResult(station, name, GAUGE_NO_NAVD88, why, None), none
     empty = next((r for r in (wl, pred) if r.series.minutes.size == 0), None)
     if empty is not None:
         why = empty.error or "NOAA sent no values"
         return GaugeResult(station, name, GAUGE_NO_DATA, why[:_REASON_MAX], None), none
     column_name = f"coops_{station}"
     blocks: list[PairBlock] = []
+    possible = 0
     for file in loaded:
         column = file.column(column_name)
         if column is not None:
+            level = file.level[:, column]
+            possible += int(
+                np.count_nonzero(np.isfinite(level) & (file.minutes % _OBSERVED_EVERY_MIN == 0))
+            )
             blocks.append(
-                pair_cycle(
-                    file.cycle_minute, file.minutes, file.level[:, column], wl.series, pred.series
-                )
+                pair_cycle(file.cycle_minute, file.minutes, level, wl.series, pred.series)
             )
     block = join_blocks(blocks)
+    short = block.size < MIN_COVERAGE * possible
+    if short:
+        await observations.forget(station, begin, end)
     scores = score_block(block)
     if scores is None:
         return GaugeResult(
             station, name, GAUGE_NO_PAIRS, "no forecast value met an observation", None
         ), none
-    return GaugeResult(station, name, GAUGE_OK, None, scores), block
+    why_short = f"only {block.size} of {possible} forecast values had observations"
+    return GaugeResult(station, name, GAUGE_OK, why_short if short else None, scores), block
 
 
 def _verdict(
@@ -327,6 +351,7 @@ def _verdict(
         detail = "; ".join(f"{r.station} {r.status}" for r in results)
         return DAY_FAILED, f"no gauge could be scored: {detail}"[:_REASON_MAX]
     problems = [f"{r.station} {r.status}" for r in results if r.status != GAUGE_OK]
+    problems += [f"{r.station} {r.reason}" for r in results if r.status == GAUGE_OK and r.reason]
     if unreadable:
         problems.append(f"unreadable files {_names(unreadable)}")
     if cycles < min_cycles:

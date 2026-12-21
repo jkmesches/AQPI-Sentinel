@@ -15,10 +15,10 @@ INSERT INTO cosmos_skill_days (
   utc_day, status, reason, attempts, attempted_at, cycles, cycles_unreadable, n,
   model_bias_m, model_rmse_m, model_sd_m, model_p95_m,
   tide_bias_m, tide_rmse_m, tide_sd_m, tide_p95_m, by_lead)
-VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+VALUES ($1, $2, $3, $17, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (utc_day) DO UPDATE SET
   status = EXCLUDED.status, reason = EXCLUDED.reason,
-  attempts = cosmos_skill_days.attempts + 1,
+  attempts = GREATEST(cosmos_skill_days.attempts + 1, EXCLUDED.attempts),
   attempted_at = EXCLUDED.attempted_at, cycles = EXCLUDED.cycles,
   cycles_unreadable = EXCLUDED.cycles_unreadable, n = EXCLUDED.n,
   model_bias_m = EXCLUDED.model_bias_m, model_rmse_m = EXCLUDED.model_rmse_m,
@@ -28,8 +28,10 @@ ON CONFLICT (utc_day) DO UPDATE SET
   by_lead = EXCLUDED.by_lead
 """
 _COUNT_ATTEMPT = """
-UPDATE cosmos_skill_days SET attempts = attempts + 1, attempted_at = $2 WHERE utc_day = $1
+UPDATE cosmos_skill_days SET attempts = GREATEST(attempts + 1, $3), attempted_at = $2
+WHERE utc_day = $1
 """
+_TEXT_MAX = 300
 _LOCK_STORED = """
 SELECT status, cycles, COALESCE(n, 0) AS pairs,
   (SELECT count(*) FROM cosmos_skill_gauges AS g
@@ -114,34 +116,38 @@ async def day_states(pool: asyncpg.Pool, days: Sequence[date]) -> dict[date, Day
     return {r["utc_day"]: DayState(r["status"], r["attempts"], r["attempted_at"]) for r in rows}
 
 
-async def record_day(pool: asyncpg.Pool, result: DayResult, now: datetime) -> None:
+async def record_day(
+    pool: asyncpg.Pool, result: DayResult, now: datetime, attempt: int = 1
+) -> None:
     """Write a day's result and its gauges in one transaction, replacing an earlier attempt.
 
-    An earlier result that ranks higher (`result_rank`: the status, then the gauges scored, the
-    cycles read, and the pairs) is kept, and only the attempt is counted.
+    An earlier result that ranks higher (`result_rank`: the status, then the pairs, the gauges
+    scored, and the cycles read) is kept, and only the attempt is counted.
 
     Args:
         pool: The database pool.
         result: The day's result.
         now: The time of this attempt.
+        attempt: The attempt's number, which counts earlier ones that could not be recorded.
     """
     async with pool.acquire() as conn, conn.transaction():
         old = await conn.fetchrow(_LOCK_STORED, result.utc_day)
         if old is not None and _rank(result) < result_rank(
             old["status"], old["gauges_scored"], old["cycles"], old["pairs"]
         ):
-            _ = await conn.execute(_COUNT_ATTEMPT, result.utc_day, now)
+            _ = await conn.execute(_COUNT_ATTEMPT, result.utc_day, now, attempt)
             return
         await conn.execute(
             _UPSERT_DAY,
             result.utc_day,
             result.status,
-            result.reason,
+            _text(result.reason),
             now,
             result.cycles,
             result.cycles_unreadable,
             *score_columns(result.overall),
             lead_json(result.by_lead),
+            attempt,
         )
         await conn.execute("DELETE FROM cosmos_skill_gauges WHERE utc_day = $1", result.utc_day)
         await conn.executemany(
@@ -155,13 +161,23 @@ def _rank(result: DayResult) -> tuple[int, ...]:
     return result_rank(result.status, scored, result.cycles, pairs)
 
 
+def _text(value: str | None) -> str | None:
+    """Return text from outside as Postgres takes it: at most 300 printable characters.
+
+    A NUL or half of a surrogate pair would make the whole write fail, on each try.
+    """
+    if value is None:
+        return None
+    return "".join(c if c.isprintable() else " " for c in value[:_TEXT_MAX])
+
+
 def _gauge_row(day: date, gauge: GaugeResult) -> tuple[Any, ...]:
     return (
         day,
         gauge.station,
-        gauge.station_name,
+        _text(gauge.station_name),
         gauge.status,
-        gauge.reason,
+        _text(gauge.reason),
         *score_columns(gauge.scores),
     )
 

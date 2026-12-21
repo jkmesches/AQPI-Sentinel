@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import resource
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import date
@@ -26,10 +27,14 @@ EXIT_NO_ARCHIVE: Final = 4
 # included. A hung share uses no CPU time, so running out of it means a damaged file.
 MEMORY_LIMIT_BYTES: Final = 1 << 30
 CPU_LIMIT_S: Final = 10
+# Past the parent's own limit (COSMOS_SKILL_FILE_TIMEOUT_S), so it ends only a child whose
+# parent died before it could kill it.
+ORPHAN_LIMIT_S: Final = 180
 
 
 def limit_resources() -> None:
-    """Cap this process's memory and CPU time, and turn off core dumps."""
+    """Cap this process's memory, CPU time and lifetime, and turn off core dumps."""
+    _ = signal.alarm(ORPHAN_LIMIT_S)
     _lower(resource.RLIMIT_AS, MEMORY_LIMIT_BYTES)
     _lower(resource.RLIMIT_CPU, CPU_LIMIT_S)
     _lower(resource.RLIMIT_CORE, 0)

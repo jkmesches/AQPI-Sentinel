@@ -15,6 +15,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -202,11 +203,12 @@ def partial(day: date, scored: int, cycles: int, pairs: int) -> DayResult:
 @pytest.mark.parametrize(
     ("offset", "retry", "kept"),
     [
-        (0, (2, 22, 900), True),  # fewer gauges
-        (1, (6, 19, 900), True),  # fewer station files
-        (2, (6, 22, 699), True),  # fewer pairs
-        (3, (6, 22, 700), False),  # as full, so the newer one stands
-        (4, (7, 3, 10), False),  # one more gauge
+        (0, (7, 1, 60), True),  # one cycle at each gauge, against 22 at six
+        (1, (6, 22, 699), True),  # fewer pairs
+        (2, (5, 22, 700), True),  # fewer gauges
+        (3, (6, 21, 700), True),  # fewer station files
+        (4, (6, 22, 700), False),  # as full, so the newer one stands
+        (5, (2, 3, 701), False),  # more pairs
     ],
 )
 def test_a_retry_of_the_same_status_replaces_only_a_result_that_is_no_fuller(
@@ -216,12 +218,46 @@ def test_a_retry_of_the_same_status_replaces_only_a_result_that_is_no_fuller(
 
     async def scenario(pool: asyncpg.Pool) -> None:
         await record_day(pool, partial(day, 6, 22, 700), utc(2001, 2, 20, 22))
-        await record_day(pool, partial(day, *retry), utc(2001, 2, 21))
+        newer = replace(partial(day, *retry), reason="the retry")
+        await record_day(pool, newer, utc(2001, 2, 21))
         (row,) = await list_days(pool, day, day)
+        assert row["reason"] == ("some failed" if kept else "the retry")
         stored = await list_gauges(pool, day, day, None)
         scored = sum(1 for g in stored if g["status"] == "ok")
         assert (scored, row["cycles"], row["n"]) == ((6, 22, 700) if kept else retry)
         assert (row["attempts"], row["attempted_at"]) == (2, utc(2001, 2, 21))
+
+    with_store(scenario, day, day)
+
+
+def test_attempts_that_could_not_be_recorded_count_once_one_can() -> None:
+    day = date(2001, 1, 16)
+
+    async def scenario(pool: asyncpg.Pool) -> None:
+        for attempt, bad, count in ((4, False, 4), (5, True, 5), (2, True, 6), (9, False, 9)):
+            got = (
+                DayResult(day, "failed", "x", 0, 0, None, (), ()) if bad else partial(day, 6, 9, 9)
+            )
+            await record_day(pool, got, utc(2001, 1, 17), attempt)
+            (row,) = await list_days(pool, day, day)
+            assert (row["status"], row["attempts"]) == ("partial", count)
+
+    with_store(scenario, day, day)
+
+
+def test_text_that_postgres_refuses_is_cleaned_and_cut() -> None:
+    day = date(2001, 1, 18)
+
+    async def scenario(pool: asyncpg.Pool) -> None:
+        gauge = GaugeResult("9414290", "San\x00 Fran\ud800cisco", "no_navd88", "y" * 4000, None)
+        await record_day(
+            pool, DayResult(day, "failed", "a\x00b", 0, 0, None, (), (gauge,)), utc(2001, 1, 19)
+        )
+        (row,) = await list_days(pool, day, day)
+        (stored,) = await list_gauges(pool, day, day, None)
+        assert row["reason"] == "a b"
+        assert stored["station_name"] == "San  Fran cisco"
+        assert stored["reason"] == "y" * 300
 
     with_store(scenario, day, day)
 
@@ -274,7 +310,7 @@ def test_a_day_locked_by_another_session_costs_the_time_limit_and_is_retried(
         now["value"] = utc(2001, 1, 16, 2, 2)
         assert day in await task.run_due()
         (row,) = await list_days(pool, day, day)
-        assert (row["status"], row["attempts"]) == ("partial", 2)
+        assert (row["status"], row["attempts"]) == ("partial", 3)  # the blocked one counts
 
     with_store(scenario, day, day + timedelta(days=1))
 

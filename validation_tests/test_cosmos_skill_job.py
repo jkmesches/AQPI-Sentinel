@@ -147,6 +147,40 @@ def test_a_gauge_with_no_data_makes_the_day_partial_with_no_score_for_it(tmp_pat
     assert "9414688 no_data" in result.reason
 
 
+@pytest.mark.parametrize(("observed", "status"), [(14, "partial"), (15, "ok")])
+def test_a_gauge_under_half_its_observations_is_partial_and_asked_for_again(
+    tmp_path: Path, observed: int, status: str
+) -> None:
+    root = tmp_path / "his"
+    write_his(
+        root / "2026" / "1123" / "forecast_20261123_0000_his.nc",
+        [360.0 * k for k in range(30)],
+        np.ones((30, 1)),
+        ["coops_9414290"],
+    )
+    start = utc(2026, 11, 23)
+    short = coops_body(start, observed, lambda _w: 0.0)
+    full = coops_body(start, 30, lambda _w: 0.0)
+    noaa = FakeNoaa(script=[(200, short), (200, full), (200, full), (200, full)])
+    day = date(2026, 11, 23)
+    first = run_day(day, root, tmp_path / "cache", noaa, ("9414290",))
+    assert first.status == status
+    assert first.overall is not None
+    assert first.overall.n == observed
+    if status == "partial":
+        assert first.reason == "9414290 only 14 of 30 forecast values had observations"
+        assert first.gauges[0].reason == "only 14 of 30 forecast values had observations"
+    again = run_day(day, root, tmp_path / "cache", noaa, ("9414290",))
+    assert (again.status, len(noaa.requests)) == ("ok", 4 if status == "partial" else 2)
+
+
+def test_an_empty_reply_is_no_data_with_a_reason_of_its_own(tmp_path: Path) -> None:
+    noaa = FakeNoaa(script=[(200, b'{"data": []}'), (200, b'{"predictions": []}')])
+    result = run_day(date(2026, 11, 28), HIS_FIXTURES, tmp_path, noaa, ("9414290",))
+    assert result.gauges[0].status == "no_data"
+    assert result.gauges[0].reason == "NOAA sent no values"
+
+
 def test_a_gauge_that_is_not_in_the_station_files_has_no_pairs(tmp_path: Path) -> None:
     noaa = FakeNoaa()
     result = run_day(date(2026, 11, 28), HIS_FIXTURES, tmp_path, noaa, ("9414290", "9414458"))
@@ -437,10 +471,11 @@ def test_a_fuller_result_ranks_higher() -> None:
     worst_to_best = [
         result_rank("failed", 0, 0, 0),
         result_rank("missing", 0, 0, 0),
-        result_rank("partial", 2, 23, 9000),
-        result_rank("partial", 6, 19, 8000),
-        result_rank("partial", 6, 22, 7000),
-        result_rank("partial", 6, 22, 7001),
+        result_rank("partial", 7, 1, 200),
+        result_rank("partial", 5, 23, 4000),
+        result_rank("partial", 6, 21, 4000),
+        result_rank("partial", 6, 22, 4000),
+        result_rank("partial", 2, 9, 4001),
         result_rank("ok", 1, 20, 1),
     ]
     assert worst_to_best == sorted(worst_to_best)

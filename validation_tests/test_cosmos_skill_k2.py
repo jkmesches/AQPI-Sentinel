@@ -33,7 +33,9 @@ from cosmos_skill_support import (
     make_k2,
     write_his,
 )
+from typing_extensions import override
 
+from backend import config
 from backend.cosmos_skill import child as child_module
 from backend.cosmos_skill import his as his_module
 from backend.cosmos_skill import his_child
@@ -63,15 +65,15 @@ def python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
 
 
-class StubRunner:
+class StubRunner(ChildRunner):
     """A runner that reports one scripted ending and runs nothing."""
 
     def __init__(self, ending: ChildResult | Exception) -> None:
+        super().__init__(1.0, 1, ROOT, {})
         self.ending = ending
-        self.commands: list[Sequence[str]] = []
 
+    @override
     async def run(self, command: Sequence[str]) -> ChildResult:
-        self.commands.append(command)
         if isinstance(self.ending, Exception):
             raise self.ending
         return self.ending
@@ -139,6 +141,7 @@ def test_a_read_that_hangs_is_killed_and_the_next_read_works(tmp_path: Path) -> 
             _ = await files.read(CYCLE)
         (folder / NAME).unlink()
         _ = (folder / NAME).write_bytes(FIXTURE.read_bytes())
+        files._runner._timeout_s = 30.0  # noqa: SLF001  # time for a real read on a busy machine
         return await files.read(CYCLE)
 
     assert asyncio.run(scenario()).cycle == CYCLE
@@ -148,9 +151,8 @@ def test_a_missing_netcdf_library_is_the_readers_fault_and_not_the_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _ = (tmp_path / "netCDF4.py").write_text("raise ImportError('no netCDF4 here')")
-    monkeypatch.setattr(
-        k2_module, "_child_env", lambda: {**os.environ, "PYTHONPATH": str(tmp_path)}
-    )
+    env = {**k2_module._child_env(), "PYTHONPATH": str(tmp_path)}  # noqa: SLF001  # the real one
+    monkeypatch.setattr(k2_module, "_child_env", lambda: env)
     with pytest.raises(ReaderError, match="no netCDF4 here"):
         _ = asyncio.run(make_k2(HIS_FIXTURES).read(CYCLE))
 
@@ -239,6 +241,11 @@ def test_output_past_the_limit_is_dropped_and_the_child_still_ends(
     assert (result.returncode, len(result.stdout), result.truncated) == (0, 1000, truncated)
 
 
+def sleeper(note: Path) -> list[str]:
+    """A command that writes its process id to `note` within milliseconds and then sleeps."""
+    return ["/bin/sh", "-c", 'echo $$ > "$0"; exec sleep 60', str(note)]
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -248,21 +255,18 @@ def alive(pid: int) -> bool:
 
 
 def test_a_child_past_its_time_limit_is_killed(tmp_path: Path) -> None:
-    note = tmp_path / "pid"
-    code = f"import os, time; open({str(note)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
     began = time.monotonic()
     with pytest.raises(TimeoutError):
-        _ = asyncio.run(runner(timeout_s=1.5).run(python(code)))
+        _ = asyncio.run(runner(timeout_s=1.5).run(sleeper(tmp_path / "pid")))
     assert time.monotonic() - began < 10
-    assert not alive(int(note.read_text()))
+    assert not alive(int((tmp_path / "pid").read_text()))
 
 
 def test_a_cancelled_run_kills_its_child(tmp_path: Path) -> None:
     note = tmp_path / "pid"
-    code = f"import os, time; open({str(note)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
 
     async def scenario() -> None:
-        task = asyncio.create_task(runner(timeout_s=50).run(python(code)))
+        task = asyncio.create_task(runner(timeout_s=50).run(sleeper(note)))
         for _ in range(1000):
             if note.exists() and note.read_text():
                 break
@@ -311,9 +315,12 @@ def test_the_runner_refuses_a_limit_of_zero() -> None:
 
 def test_the_child_limits_its_memory_cpu_time_and_core_dumps() -> None:
     code = (
-        "import resource as r\n"
+        "import resource as r, signal\n"
         "from backend.cosmos_skill.his_child import limit_resources\n"
+        "hard = r.getrlimit(r.RLIMIT_CORE)[1]\n"
+        "r.setrlimit(r.RLIMIT_CORE, (hard, hard))\n"  # many shells start with cores already off
         "limit_resources()\n"
+        "print(signal.alarm(0))\n"
         "print([r.getrlimit(k)[0] for k in (r.RLIMIT_AS, r.RLIMIT_CPU, r.RLIMIT_CORE)])\n"
         "try:\n"
         "    bytearray(2 << 30)\n"
@@ -323,7 +330,17 @@ def test_the_child_limits_its_memory_cpu_time_and_core_dumps() -> None:
     done = subprocess.run(
         python(code), cwd=ROOT, capture_output=True, text=True, timeout=60, check=True
     )
-    assert done.stdout.splitlines() == [f"[{1 << 30}, 10, 0]", "refused"]
+    alarm_s, *rest = done.stdout.splitlines()
+    assert rest == [f"[{1 << 30}, 10, 0]", "refused"]
+    assert config.COSMOS_SKILL_FILE_TIMEOUT_S < int(alarm_s) <= his_child.ORPHAN_LIMIT_S
+
+
+@pytest.mark.parametrize("units", ["cm", "ft", ""])
+def test_a_water_level_in_other_units_is_refused(tmp_path: Path, units: str) -> None:
+    path = tmp_path / "forecast_20261123_0000_his.nc"
+    write_his(path, [0.0, 600.0], np.ones((2, 1)), ["coops_1"], units=units)
+    with pytest.raises(HisFileError, match="not in meters"):
+        _ = read_station_file(path, 100.0)
 
 
 def test_a_lower_hard_limit_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:

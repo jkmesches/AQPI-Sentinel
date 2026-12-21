@@ -185,7 +185,10 @@ def _read_arrays(path: Path) -> tuple[IntArray, tuple[str, ...], FloatArray]:
         )
         raw = np.ma.asarray(data.variables["station_name"][...])
         names = tuple(b"".join(row.compressed()).decode().strip() for row in raw)
-        level = np.ma.filled(data.variables["waterlevel"][...].astype(np.float64), np.nan)
+        water = data.variables["waterlevel"]
+        if water.units != "m":
+            raise ValueError("the water level is not in meters")
+        level = np.ma.filled(water[...].astype(np.float64), np.nan)
     return minutes, names, np.asarray(level, dtype=np.float64)
 
 
