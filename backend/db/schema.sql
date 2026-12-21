@@ -340,3 +340,61 @@ CREATE TABLE IF NOT EXISTS group_members (
   PRIMARY KEY (group_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+
+-- =========================================================================
+-- COSMOS FORECAST SKILL (backend/cosmos_skill/)
+-- =========================================================================
+--
+-- One row per UTC day of CoSMoS cycles, and one per gauge per day, scored
+-- against NOAA CO-OPS observations. Errors are forecast minus observed, in
+-- meters. A day or gauge that could not be scored keeps its row with a
+-- status and a reason and NULL scores, never zeros. `tide_*` is NOAA's
+-- harmonic prediction scored the same way, the baseline a forecast must beat.
+--
+-- day status:   ok       every gauge got a verdict and every file was read
+--               partial  scored, but a gauge failed or had no data, or a file was unreadable
+--               missing  no station files for the day
+--               failed   nothing could be scored (K2 unreachable, CO-OPS down)
+-- gauge status: ok, no_navd88 (NOAA has no NAVD88 datum there), no_data,
+--               no_pairs (no forecast value matched an observation), failed
+-- Rollback: DROP TABLE cosmos_skill_gauges; DROP TABLE cosmos_skill_days;
+CREATE TABLE IF NOT EXISTS cosmos_skill_days (
+  utc_day           DATE PRIMARY KEY,
+  status            TEXT NOT NULL
+                    CHECK (status IN ('ok', 'partial', 'missing', 'failed')),
+  reason            TEXT,
+  attempts          INTEGER NOT NULL DEFAULT 1,
+  attempted_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  cycles            INTEGER NOT NULL DEFAULT 0,
+  cycles_unreadable INTEGER NOT NULL DEFAULT 0,
+  n                 INTEGER,
+  model_bias_m      DOUBLE PRECISION,
+  model_rmse_m      DOUBLE PRECISION,
+  model_sd_m        DOUBLE PRECISION,
+  model_p95_m       DOUBLE PRECISION,
+  tide_bias_m       DOUBLE PRECISION,
+  tide_rmse_m       DOUBLE PRECISION,
+  tide_sd_m         DOUBLE PRECISION,
+  tide_p95_m        DOUBLE PRECISION,
+  by_lead           JSONB NOT NULL DEFAULT '[]'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_cosmos_skill_days_status ON cosmos_skill_days(status);
+
+CREATE TABLE IF NOT EXISTS cosmos_skill_gauges (
+  utc_day       DATE NOT NULL REFERENCES cosmos_skill_days(utc_day) ON DELETE CASCADE,
+  station       TEXT NOT NULL,
+  station_name  TEXT,
+  status        TEXT NOT NULL
+                CHECK (status IN ('ok', 'no_navd88', 'no_data', 'no_pairs', 'failed')),
+  reason        TEXT,
+  n             INTEGER,
+  model_bias_m  DOUBLE PRECISION,
+  model_rmse_m  DOUBLE PRECISION,
+  model_sd_m    DOUBLE PRECISION,
+  model_p95_m   DOUBLE PRECISION,
+  tide_bias_m   DOUBLE PRECISION,
+  tide_rmse_m   DOUBLE PRECISION,
+  tide_sd_m     DOUBLE PRECISION,
+  tide_p95_m    DOUBLE PRECISION,
+  PRIMARY KEY (utc_day, station)
+);

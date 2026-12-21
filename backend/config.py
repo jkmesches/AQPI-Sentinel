@@ -981,6 +981,62 @@ COSMOS_MANIFEST_FAIL_S: float = 240 * 60
 # the schedule does not explain. Joseph's decision of 2026-11-23.
 COSMOS_GAP_CEILING_S: float = 240 * 60
 
+# === The daily CoSMoS skill score ===
+#
+# Scores yesterday's CoSMoS cycles (UTC day) against NOAA CO-OPS observations
+# at the gauges below, from the station-file copies the model host's archiver
+# puts on K2 (backend/cosmos_skill/). Registered only where the cycle manifest
+# checks are, see COSMOS_SKILL_ENABLED at the end of this file.
+#
+# Station files, relative to backend_root: YYYY/MMDD/forecast_<cycle>_his.nc.
+COSMOS_HIS_REL: tuple[str, ...] = ("realtime", "cosmos_archive", "his")
+# The CO-OPS gauges scored, by station id. These are the seven that publish
+# water level and tide predictions on NAVD88 (cosmos-skill, 2026-11-29); the
+# other ten `coops_` stations in the station files have no NAVD88 datum at NOAA.
+COSMOS_SKILL_GAUGES: tuple[str, ...] = (
+    "9414290",
+    "9414523",
+    "9414750",
+    "9414863",
+    "9415020",
+    "9415102",
+    "9415144",
+)
+COOPS_API_URL: str = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
+# Seconds on each phase of a CO-OPS request, and on the whole request. The
+# whole-request limit is the one that bounds a server that trickles bytes.
+COOPS_CONNECT_TIMEOUT_S: float = 10.0
+COOPS_READ_TIMEOUT_S: float = 30.0
+COOPS_REQUEST_TIMEOUT_S: float = 60.0
+# Attempts per request (the first included), and the wait before the second,
+# doubled for each later one. Only transport errors, 429 and 5xx are retried.
+COOPS_ATTEMPTS: int = 3
+COOPS_BACKOFF_S: float = 2.0
+# Pause after each request that reached NOAA, as cosmos-skill does. A day's
+# 14 requests then take about 10 s and a rerun sends none.
+COOPS_PACE_S: float = 0.5
+# A day is scored from this UTC hour of the next day. The last cycle of a day
+# forecasts about 20 h ahead, so its observations are in by about 20:00Z.
+COSMOS_SKILL_HOUR_UTC: int = 22
+# The newest days checked on each tick for one never scored or one to retry.
+COSMOS_SKILL_LOOKBACK_DAYS: int = 3
+# A day that came out partial, missing or failed is tried again after this
+# long, at most this many times in all.
+COSMOS_SKILL_RETRY_GAP_S: float = 2 * 3600
+COSMOS_SKILL_MAX_ATTEMPTS: int = 6
+COSMOS_SKILL_TICK_S: float = 900.0
+# The cycles run hourly and a normal day has 22 to 23 station files (cosmos-skill, 2026-11-22
+# to 11-28). A day with fewer read is "partial" and retried, since the archiver may still be
+# copying.
+COSMOS_SKILL_MIN_CYCLES: int = 20
+# Seconds one station-file read or listing may take on K2, and one whole day.
+COSMOS_SKILL_FILE_TIMEOUT_S: float = 60.0
+COSMOS_SKILL_DAY_TIMEOUT_S: float = 900.0
+# Station-file and CO-OPS values beyond this many meters are fill, not water.
+COSMOS_SKILL_MAX_ABS_M: float = 100.0
+# Under SETTINGS.data_dir, so a rerun of a day sends no request.
+COSMOS_SKILL_CACHE_REL: tuple[str, ...] = ("cosmos_skill", "coops")
+
 # How often the LB1 checks STAT the filesystem. Not the publish cadence, and
 # deliberately unrelated to it.
 #
@@ -1817,3 +1873,13 @@ if _disagree:
         f"{_disagree} — one radar, two directory names"
     )
 del _in_dupes, _disagree
+
+# On where the cycle manifest checks are registered: a deployment that mounts
+# the main archive and runs CoSMoS (not XQPI, whose COSMOS_PRODUCTS is empty).
+# SENTINEL_COSMOS_SKILL_ENABLED=0 is the operator's switch for it.
+COSMOS_SKILL_ENABLED: bool = bool(
+    SETTINGS.backend_root
+    and COSMOS_PRODUCTS
+    and os.environ.get("SENTINEL_COSMOS_SKILL_ENABLED", "1").strip().lower()
+    not in ("0", "false", "no", "off")
+)

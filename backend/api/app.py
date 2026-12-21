@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 import asyncpg
 from fastapi import FastAPI
@@ -15,7 +16,7 @@ from ..checks.network import NetworkMonitor
 from ..checks.transports import CheckContext
 from ..checks.transports.browser import BrowserClient
 from ..checks.transports.http import HttpClient
-from ..config import SETTINGS
+from ..config import COSMOS_SKILL_ENABLED, SETTINGS
 from ..db.store import Store
 from ..registry import CHECKS, all_stages
 from ..scheduler import Scheduler
@@ -25,6 +26,7 @@ from .routes import ack as ack_routes
 from .routes import alarms as alarms_routes
 from .routes import auth as auth_routes
 from .routes import checks as checks_routes
+from .routes import cosmos_skill as cosmos_skill_routes
 from .routes import users as users_routes
 from .routes import debug as debug_routes
 from .routes import history as history_routes
@@ -34,6 +36,9 @@ from .routes import silences as silences_routes
 from .routes import status as status_routes
 from .routes import upstream as upstream_routes
 from .ws import ConnectionManager, router as ws_router
+
+if TYPE_CHECKING:
+    from ..cosmos_skill.task import CosmosSkillTask
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +57,29 @@ async def _backfill_observations(pool: Pool) -> None:
             # The explorer then lacks the older frames until the next start,
             # which tries again; the live capture is unaffected.
             log.warning("observation backfill for %s failed: %s", product_id, e)
+
+
+async def _start_cosmos_skill(pool: Pool | None) -> CosmosSkillTask | None:
+    """Arm the daily CoSMoS skill score, or return None when it is off or cannot start.
+
+    Args:
+        pool: The store's connection pool, None before the store connects.
+
+    Returns:
+        The running task, or None.
+    """
+    if pool is None or not COSMOS_SKILL_ENABLED or SETTINGS.backend_root is None:
+        return None
+    try:
+        # Imported here: netCDF4 loads only on a deployment that runs CoSMoS.
+        from ..cosmos_skill.task import build_task  # noqa: PLC0415  # see above
+
+        task = build_task(pool, SETTINGS.data_dir, SETTINGS.backend_root)
+        await task.start()
+    except Exception:
+        log.exception("cosmos skill: not started, the rest of sentinel runs without it")
+        return None
+    return task
 
 
 @asynccontextmanager
@@ -194,9 +222,19 @@ async def lifespan(app: FastAPI):
     digest = DigestTask(app, await _digest_cfg(store.pool))
     await digest.start()
     app.state.digest = digest
+
+    # Daily CoSMoS skill score. Off where the cycle manifest checks are off, and
+    # nothing it does can stop the app: a failure to arm it is logged and the
+    # rest of Sentinel runs without it.
+    cosmos_skill = await _start_cosmos_skill(store.pool)
     try:
         yield
     finally:
+        if cosmos_skill is not None:
+            try:
+                await cosmos_skill.stop()
+            except Exception:
+                log.exception("cosmos skill: stopping failed")
         await digest.stop()
         await prewarm.stop()
         await retention.stop()
@@ -331,6 +369,7 @@ def create_app() -> FastAPI:
     app.include_router(alarms_routes.router)
     app.include_router(silences_routes.router)
     app.include_router(history_routes.router)
+    app.include_router(cosmos_skill_routes.router)
     app.include_router(radars_routes.router)
     app.include_router(upstream_routes.router)
     app.include_router(debug_routes.router)
