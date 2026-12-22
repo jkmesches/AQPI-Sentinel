@@ -364,6 +364,26 @@ def main() -> int:
           len(aqpi["radar_meta"]) == 9, str(sorted(aqpi["radar_meta"])))
     check("...and does not leak FLOW into the AQPI map",
           "FLOW" not in aqpi["radar_meta"])
+    # The C-band plotter's axes end at the last gate, so the frame has to be
+    # placed over that distance. At 100 km each echo sat at 59% of its range.
+    cband = aqpi["radar_meta"].get("CBAND", {})
+    last_gate_m = (2269 - 0.5) * 75.0
+    check(
+        "CBAND's range is its last gate's",
+        abs(cband.get("range_m", 0) - last_gate_m) <= 1.0,
+        str(cband.get("range_m")),
+    )
+    check(
+        "...and so is its frame's half width",
+        abs(cband.get("frame_half_m", 0) - last_gate_m) <= 1.0,
+        str(cband.get("frame_half_m")),
+    )
+    check(
+        "CBAND sits where its volumes say it does",
+        abs(cband.get("lat", 0) - 38.026951) < 1e-5
+        and abs(cband.get("lon", 0) + 122.716316) < 1e-5,
+        f"{cband.get('lat')},{cband.get('lon')}",
+    )
     check("xqpi serves FLOW and nothing else",
           sorted(xqpi["radar_meta"]) == ["FLOW"], str(sorted(xqpi["radar_meta"])))
     flow = xqpi["radar_meta"].get("FLOW", {})

@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **C-band echoes were drawn at 59% of their distance from the radar.** The map placed the C-band frame over 100 km, a range taken from press coverage, while the plotter draws out to the last gate at 170.1 km. The range, frame size, and position now come from the radar's own volume headers. The phone map places frames with the same `frameExtent` as the desktop map. The C-band ring now shows only while its imagery is on, like the NEXRAD rings, because at 170 km it covers the X-band rings.
+
 ## [0.17.0] - 2026-12-21
 
 ### Added

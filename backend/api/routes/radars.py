@@ -24,9 +24,10 @@ router = APIRouter(prefix="/api/radars")
 # (Sawyer Ridge, San Mateo County, SFPUC) came only from this source.
 #
 # CBAND (Mt Barnabe, Marin County, FCC-licensed Mar 2026) is NOT in
-# the radar-display directory — its coords are the GNIS topo centroid
-# for the named peak (~100-200 m of the antenna) and its 100 km range
-# is from Marin County press coverage ("detects out to 62 miles").
+# the radar-display directory. Its position and range come from its own
+# volume headers: 2269 gates of 75 m, the last centered at 170,137.5 m. The
+# C-band plotter ends its axes at that gate, so `frame_half_m` is the same
+# distance.
 # elevations=None marks the entries we couldn't source authoritatively.
 #
 # The NEXRAD positions are the ones in each site's Level II volume header,
@@ -44,7 +45,8 @@ RADAR_META = {
     "XSCR":  {"lat": 36.9847, "lon": -121.9786, "range_m":  40_000, "kind": "xband", "name": "Santa Cruz", "elevations": [2.0, 3.0, 4.0, 5.0]},
     "XEBY":  {"lat": 37.8156, "lon": -122.0620, "range_m":  40_000, "kind": "xband", "name": "East Bay", "elevations": [0.0, 1.0, 2.0, 3.0]},
     "XSWR":  {"lat": 37.5742867, "lon": -122.4229867, "range_m":  40_000, "kind": "xband", "name": "Sawyer Ridge", "elevations": [2.5, 3.5, 4.5, 5.5]},
-    "CBAND": {"lat": 38.0277, "lon": -122.7161, "range_m": 100_000, "kind": "cband", "name": "Mt Barnabe", "elevations": None},
+    "CBAND": {"lat": 38.02695, "lon": -122.71632, "range_m": 170_138,
+              "frame_half_m": 170_138, "kind": "cband", "name": "Mt Barnabe", "elevations": None},
     "KBBX":  {"lat": 39.49564, "lon": -121.63161, "range_m": 200_000,
               "frame_half_m": 200_000, "kind": "nexrad", "name": "KBBX", "elevations": None},
     "KDAX":  {"lat": 38.50111, "lon": -121.67783, "range_m": 200_000,

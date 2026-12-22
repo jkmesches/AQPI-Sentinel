@@ -16,13 +16,17 @@
 	import { resolveHomeView, type HomeView } from '$lib/site';
 	import { buildSharedTimeline } from '$lib/radarTimeline';
 	import { radarStatusByTarget, radarStatusOf } from '$lib/radarStatus';
+	import { frameExtent } from '$lib/radarGeo';
 
 	// Stadia styles — same as desktop MapView. Theme-locked at mount.
 	const STYLE_LIGHT = 'https://tiles.stadiamaps.com/styles/alidade_smooth.json';
 	const STYLE_DARK = 'https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json';
 
 
-	interface RadarMeta { id: string; lat: number; lon: number; range_m: number; kind: string; name: string }
+	interface RadarMeta {
+		id: string; lat: number; lon: number; range_m: number;
+		frame_half_m?: number; kind: string; name: string;
+	}
 	interface Step { i: number; ts: string | null; imageName: string; day: string; date: string; time: string }
 
 	// Same regional extent the desktop composite uses for X-band + forecast
@@ -54,13 +58,6 @@
 	// correct; the update just needs to be idempotent.
 	const _appliedUrl = new Map<string, string>();
 
-	// Same extent math as the desktop map — km offsets from the radar center.
-	function radarExtent(r: RadarMeta) {
-		const km = r.range_m / 1000;
-		const dLat = km / 111;
-		const dLon = km / (111 * Math.cos((r.lat * Math.PI) / 180));
-		return { west: r.lon - dLon, east: r.lon + dLon, south: r.lat - dLat, north: r.lat + dLat };
-	}
 	const radarSrcId = (id: string) => `radar-img-${id}`;
 	const radarLayerId = (id: string) => `radar-img-layer-${id}`;
 
@@ -100,7 +97,7 @@
 		for (const id of active) {
 			const r = radars.find((x) => x.id === id);
 			if (!r) continue;
-			const e = radarExtent(r);
+			const e = frameExtent(r);
 			const coords: [number, number][] = [
 				[e.west, e.north], [e.east, e.north],
 				[e.east, e.south], [e.west, e.south]

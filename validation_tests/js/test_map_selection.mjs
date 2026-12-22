@@ -22,7 +22,8 @@ export function runTests(mod) {
   const RADARS = [
     { id: 'XSCV', lat: 37.1831, lon: -121.7063, range_m: 40000, kind: 'xband' },
     { id: 'XEBY', lat: 37.8156, lon: -122.062, range_m: 40000, kind: 'xband' },
-    { id: 'CBAND', lat: 38.0119, lon: -122.6778, range_m: 100000, kind: 'cband' },
+    { id: 'CBAND', lat: 38.02695, lon: -122.71632, range_m: 170138, frame_half_m: 170138,
+      kind: 'cband' },
     { id: 'KDAX', lat: 38.501, lon: -121.677, range_m: 100000, kind: 'nexrad' },
     { id: 'FLOW', lat: 34.2048, lon: -118.17081, range_m: 40346, kind: 'xband' }
   ];
@@ -106,10 +107,10 @@ export function runTests(mod) {
 
   console.log('\nrange is respected, not just position:');
   {
-    // CBAND reaches 100 km against XEBY's 40, and sits north-west of it.
+    // CBAND reaches 170 km against XEBY's 40, and sits north-west of it.
     const wide = selectionBounds(RADARS, ['CBAND']);
     const narrow = selectionBounds(RADARS, ['XEBY']);
-    check('a 100 km radar gives a wider box',
+    check('a 170 km radar gives a wider box',
       (wide.north - wide.south) > (narrow.north - narrow.south) * 2,
       `${(wide.north - wide.south).toFixed(3)} vs ${(narrow.north - narrow.south).toFixed(3)}`);
     const pair = selectionBounds(RADARS, ['CBAND', 'XEBY']);

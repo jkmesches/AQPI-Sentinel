@@ -55,15 +55,16 @@ export function isSelectable(site: RadarSite): boolean {
 /**
  * Whether a radar's range ring is drawn.
  *
- * A NEXRAD ring is 200 km across the whole network and buries the X-band
- * rings under it, so it is drawn only while that radar's imagery is on.
+ * The NEXRAD rings (200 km) and the C-band ring (170 km) reach across the
+ * whole network and bury the 40 km X-band rings, so each is drawn only
+ * while that radar's imagery is on.
  *
  * @param site The radar.
  * @param active Whether its overlay is on.
  * @returns True to draw the ring.
  */
 export function ringShown(site: RadarSite, active: boolean): boolean {
-	return site.kind !== 'nexrad' || active;
+	return site.kind === 'xband' || active;
 }
 
 /**
@@ -199,8 +200,8 @@ export function radarExtent(site: RadarSite): {
  * The box a radar's frame is placed in.
  *
  * The X-band frames take their range box, as they always have. A frame that
- * names its own size (the NEXRAD plotter's 400 km square) is centered in Web
- * Mercator instead. MapLibre interpolates an image linearly in Mercator, and
+ * names its own size (400 km across for NEXRAD, 340 km for the C-band) is
+ * centered in Web Mercator instead. MapLibre interpolates an image linearly in Mercator, and
  * Mercator stretches toward the pole, so a box centered in latitude puts
  * the frame's middle pixel north of the radar: by 2.5 km for a 200 km half
  * width at KDAX. Centered in Mercator, the middle pixel sits on the radar and
@@ -278,7 +279,7 @@ export function radarPointsGeo(
  * @param radars The sites to draw.
  * @param statusFor One radar's collapsed status, by id.
  * @param paintFor Colors for a status.
- * @param isActive Whether a radar's overlay is on. A NEXRAD ring needs it.
+ * @param isActive Whether a radar's overlay is on. NEXRAD and C-band rings need it.
  * @returns A FeatureCollection ready for a GeoJSON source.
  */
 export function radarRangesGeo(

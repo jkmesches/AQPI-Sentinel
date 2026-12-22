@@ -192,6 +192,24 @@ export function runTests(mod) {
 	check('...and half as wide for a 100 km range in the same frame',
 	      Math.abs((inner.east - inner.west) * 2 - (half.east - half.west)) < 1e-9);
 
+	// --- 9. the C-band ---------------------------------------------------
+	const CBAND = { id: 'CBAND', lat: 38.02695, lon: -122.71632, range_m: 170138,
+	                frame_half_m: 170138, kind: 'cband' };
+	check('a C-band ring shows only while its imagery is on',
+	      !ringShown(CBAND, false) && ringShown(CBAND, true));
+	const ce = frameExtent(CBAND);
+	// An echo 100 km west of the radar is this fraction of the frame from its
+	// middle, because the plotter's axes end at the last gate.
+	const midLon = (ce.west + ce.east) / 2;
+	const echoLon = midLon - ((100000 / 170137.5) * (ce.east - ce.west)) / 2;
+	const echoKm = (CBAND.lon - echoLon) * (Math.PI / 180) * 6371
+	               * Math.cos((CBAND.lat * Math.PI) / 180);
+	check('an echo 100 km west of the C-band is drawn 100 km west',
+	      Math.abs(echoKm - 100) < 0.01, `${echoKm.toFixed(3)} km`);
+	const cMid = y2lat((lat2y(ce.north) + lat2y(ce.south)) / 2);
+	check('...and the middle of its frame lands on the radar',
+	      Math.abs(cMid - CBAND.lat) * 111.19 < 0.001);
+
 	const xe = frameExtent(XEBY);
 	const re = radarExtent(XEBY);
 	check('an X-band frame keeps its range box',
