@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# Stand in for df in the upgrade.sh tests: with flags/df_fake set, print its
-# "size used avail" line under a header, else run the real df.
+# Stand in for df in the upgrade.sh tests: print the "size used avail" line in
+# flags/df_fake under a header. A world without one is an error, because the
+# real df would tie the result to the disk of the machine running the tests.
 set -euo pipefail
 : "${FAKE_STATE:?the tests set FAKE_STATE}"
-if [[ -e $FAKE_STATE/flags/df_fake ]]; then
-    echo "1B-blocks Used Avail"
-    cat "$FAKE_STATE/flags/df_fake"
-    echo
-    exit 0
-fi
-exec /usr/bin/df "$@"
+line=$(<"$FAKE_STATE/flags/df_fake")
+echo "1B-blocks Used Avail"
+echo "$line"

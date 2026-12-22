@@ -203,6 +203,9 @@ def build_world(sandbox: Path) -> World:
                           encoding="utf-8")
     backup = w.checkout / "ops" / "backup.sh"
     w.flag("image_rev", w.c2)
+    # Size, used and available bytes: 40% used, so only a case that sets its own
+    # figures reaches the preflight's disk limits.
+    w.flag("df_fake", f"{10**12} {4 * 10**11} {6 * 10**11}")
     (w.state / "crontab").write_text(
         f"# m h dom mon dow command\n"
         f"FAKE_STATE={w.state}\n"
@@ -852,9 +855,9 @@ def case_disk_line(c: Checks, w: World) -> None:
         c: the checks to record into.
         w: a fresh world.
     """
-    st = os.statvfs(w.root / "dockerroot")
-    total, avail = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
-    w.flag("image_size", str(avail - total // 50))
+    # The images fit in what is available, and take the disk to exactly 88% used.
+    w.flag("df_fake", "1000000 400000 600000")
+    w.flag("image_size", "480000")
     r = run(w)
     c.ok("names the fail line", "layer0.self.disk fails at 88%, which would stop the run"
          in r.text, r.text[-400:])

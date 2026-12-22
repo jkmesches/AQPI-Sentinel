@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -38,6 +39,9 @@ from backend.storage_io import STORAGE_IO, StorageBusyError, StorageIO
 MARKER = ".sentinel-storage"
 # The disk check reads no transport, so it is given none.
 NO_CONTEXT = cast(CheckContext, None)
+# (total, used, free) bytes, 40% used. The real disk could sit past the check's
+# warn or fail line and hide the store status under test.
+DISK = (10**12, 4 * 10**11, 6 * 10**11)
 failures: list[str] = []
 
 
@@ -566,7 +570,8 @@ async def store_write_probe(root: Path) -> None:
         r = await disk.run(NO_CONTEXT)
         left = sorted(p.name for d in (arch, cold) for p in d.glob(".sentinel-write-probe*"))
         check("two writable stores pass, and the probe leaves no file",
-              "NOT WRITABLE" not in r.summary and not left, f"{r.summary}; left {left}")
+              r.status == "pass" and "NOT WRITABLE" not in r.summary and not left,
+              f"{r.status}: {r.summary}; left {left}")
         if os.geteuid() == 0:
             print("  skip  a read-only folder does not stop root; run as a normal user")
         else:
@@ -601,7 +606,10 @@ async def main() -> int:
     Returns:
         1 when an assertion failed.
     """
-    with tempfile.TemporaryDirectory() as td:
+    with (
+        tempfile.TemporaryDirectory() as td,
+        mock.patch.object(shutil, "disk_usage", return_value=DISK),
+    ):
         await pool_rules()
         await archive_on_a_stall(Path(td) / "archive")
         await retention_export(Path(td))
