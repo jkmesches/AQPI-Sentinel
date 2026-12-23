@@ -73,11 +73,14 @@ export interface RadarVerdict {
  * Two kinds of row share these stages without being about one radar:
  * the fleet correlation verdicts (`isFleetCheck`), which describe the fleet
  * and would render as a phantom radar, and `layer3.backend.drops`, which is
- * the DROPS producer.
+ * the DROPS producer. The echo checks are about one radar and are left out
+ * too, because an `LB3` reading is shown as the composite's, and a radar that
+ * sees no rain says nothing about whether the composite takes its files.
  */
 function radarRows(stages: Record<string, RadarReading[]>, stage: string): RadarReading[] {
 	return (stages[stage] ?? []).filter(
 		(r) => !isFleetCheck(r.check_id) && r.check_id !== 'layer3.backend.drops'
+			&& !r.check_id.startsWith('layer3.echo.')
 	);
 }
 

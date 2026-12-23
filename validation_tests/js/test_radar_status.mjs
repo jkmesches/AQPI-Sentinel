@@ -191,6 +191,23 @@ export function runTests(mod) {
       statusOf(stages, 'XSCR'));
   }
   {
+    // An echo check shares LB3 with the composite's checks. Its warning shown
+    // as "composite: warn" would send an operator to the wrong place.
+    const stages = {
+      LB2: [R('layer2.backend.XSWR', 'XSWR', 'pass')],
+      LB3: [R('layer3.composite.XSWR', 'XSWR', 'pass'),
+            R('layer3.echo.XSWR', 'XSWR', 'warn'),
+            R('layer3.echo.fleet', 'echo-fleet', 'warn')]
+    };
+    const rows = radarStageReadings(stages, 'XSWR');
+    check('an echo warning is not the composite\'s',
+      rows.map((x) => `${x.subject} ${x.status}`).join(',') === 'arrival pass,composite pass',
+      rows.map((x) => `${x.subject} ${x.status}`).join(','));
+    check('the echo group is not a radar',
+      Object.keys(radarStatusByTarget(stages)).join(',') === 'XSWR',
+      Object.keys(radarStatusByTarget(stages)).join(','));
+  }
+  {
     // A stage with no row is left out rather than listed as `skip`: a check
     // the profile never registered is not a reading.
     const stages = { LB2: [R('layer2.backend.FLOW', 'FLOW', 'pass')] };
