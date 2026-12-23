@@ -11,11 +11,14 @@ which are deleted afterward.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import os
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -31,6 +34,7 @@ from backend.checks.base import Check, CheckResult, Status, utcnow
 from backend.checks.layer3_echo import _STATE_SQL, UNDECIDED, on_trial
 from backend.db.store import Store
 from backend.no_echo import tracker
+from backend.retention import _export_query
 
 DSN = os.environ.get("SENTINEL_TEST_DB_URL", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="SENTINEL_TEST_DB_URL is not set")
@@ -176,6 +180,12 @@ class Live:
         found = {name: await alarms(self.store, t) for name, t in self.targets.items()}
         return {name: flags for name, flags in found.items() if flags}
 
+    async def query(self, sql: str) -> dict[str, dict[str, object]]:
+        """Run a query that has a target column, and keep this test's rows by check."""
+        assert self.store.pool is not None
+        rows = {row["target"]: dict(row) for row in await self.store.pool.fetch(sql)}
+        return {name: rows[t] for name, t in self.targets.items() if t in rows}
+
 
 class Raises(Check):
     """A check with no guard, which shows what the engine does with an error."""
@@ -316,5 +326,100 @@ def test_an_open_alarm_waits_for_its_state_after_a_restart() -> None:
         live.rig.step()
         await live.cycle(XSWR, own=frame())
         assert await live.open() == {XSWR: [False]}
+
+    with_store(scenario)
+
+
+# --- the query in the docs ------------------------------------------------
+
+
+def documented_query() -> str:
+    """The trial's query, as docs/09-radar-no-echo.md gives it."""
+    text = (ROOT / "docs/09-radar-no-echo.md").read_text()
+    found = re.findall(r"```sql\n(.*?)```", text, re.DOTALL)
+    assert len(found) == 1
+    return str(found[0])
+
+
+def test_the_documented_query_counts_a_shared_outage() -> None:
+    """Three hours of two silent radars, with the last two of them in alarm."""
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target)
+        for _ in range(36):
+            await live.cycle(XSWR, XEBY)
+        got = await live.query(documented_query())
+        radar = {"judged_h": Decimal("3.0"), "lowest_seeing_pct": None, "failed_runs": 0}
+        for name in (XSWR, XEBY):
+            assert got[name] == {
+                "target": live.targets[name],
+                **radar,
+                "alarm_h": Decimal("2.0"),
+            }
+        assert (got["fleet"]["judged_h"], got["fleet"]["alarm_h"]) == (0, Decimal("2.0"))
+
+    with_store(scenario)
+
+
+def test_the_documented_query_counts_each_set_of_pictures_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object) -> None:
+        raise MemoryError("injected")
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target)
+        for _ in range(6):
+            # KMUX publishes nothing newer, so the second run judges the same set again.
+            await live.rig.publish(frame())
+            await live.run(XSWR)
+            live.rig.step(timedelta(minutes=6))
+            await live.rig.watch.take(XSWR, live.rig.now, frame())
+            again = await live.run(XSWR)
+            assert again.payload["verdict"] == "seeing"
+            live.rig.step()
+        monkeypatch.setattr(tracker, "shared", boom)
+        await live.run(XSWR)
+        row = (await live.query(documented_query()))[XSWR]
+        assert row["judged_h"] == Decimal("0.5")
+        assert row["lowest_seeing_pct"] == 100
+        assert row["failed_runs"] == 1
+
+    with_store(scenario)
+
+
+def test_exported_rows_can_join_the_documented_query(tmp_path: Path) -> None:
+    """The steps in the docs, on a file in the format the retention sweep writes."""
+
+    async def scenario(store: Store, target: str) -> None:
+        assert store.pool is not None
+        live = Live(store, target)
+        for _ in range(12):
+            await live.cycle(XSWR)
+        await store.write_check_run(replace(result(target, "pass", 5), check_id="layer2.radar.X"))
+        path = tmp_path / "rows.csv.gz"
+        columns = (
+            "id, check_id, target, stage, status, started_at, finished_at, summary, payload, "
+            "artifacts"
+        )
+        rows = f"SELECT {columns} FROM check_runs WHERE target LIKE $1"  # noqa: S608  fixed names
+        assert await _export_query(store.pool, rows, [f"{target}%"], path) == 25
+        _ = await store.pool.execute("DELETE FROM check_runs WHERE target LIKE $1", f"{target}%")
+        both = "(SELECT * FROM check_runs UNION ALL SELECT * FROM echo_history) AS runs"
+        async with store.pool.acquire() as conn:
+            _ = await conn.execute("CREATE TEMP TABLE echo_history (LIKE check_runs)")
+            with gzip.open(path) as unpacked:
+                status = await conn.copy_to_table(
+                    "echo_history",
+                    source=unpacked,
+                    columns=columns.split(", "),
+                    format="csv",
+                    header=True,
+                    where="check_id LIKE 'layer3.echo.%'",
+                )
+            assert status == "COPY 24"
+            found = await conn.fetch(documented_query().replace("FROM check_runs", f"FROM {both}"))
+        judged = {row["target"]: row["judged_h"] for row in found}
+        assert judged[target] == Decimal("1.0")
 
     with_store(scenario)

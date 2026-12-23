@@ -11,7 +11,9 @@ radar moves or its scan angles change, on at least one rainy month of frames:
 FRAMES is searched for reflectivity frames under their published names, in any
 folders. The first frame of each radar in each 10 minutes is used. The outage
 file lists the stretches to leave out, and a person must have checked it, since
-an outage left in teaches the map that the radar can't see that ground.
+an outage left in teaches the map that the radar can't see that ground. So does
+a day when the C-band alone paints rain, so leave the frames of those days out
+of FRAMES. docs/09-radar-no-echo.md lists the known ones.
 """
 
 from __future__ import annotations

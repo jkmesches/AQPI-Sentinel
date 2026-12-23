@@ -40,23 +40,50 @@ A check on trial always returns `skip` with the reason `echo_on_trial`, which op
 | `verdict_at_100_cells` | the same with a limit of 100 cells, for comparison only |
 | `rain_cells`, `echo_pct` | cells where both witnesses show rain, and the share where the radar has echo |
 | `cband_rain_cells`, `kmux_rain_cells` | rain in the radar's view by each witness alone |
-| `alarm` | whether an alarm would be open |
+| `alarm` | whether an alarm would be open, and for `layer3.echo.fleet`, whether two radars are silent together |
 | `silent_with` | the radars that fell silent together with this one |
+| `silent` | on `layer3.echo.fleet` only, the radars that fell silent together |
 | `scans` | the scan times of the three pictures |
 | `state` | what the check takes up again after a restart |
+| `internal_error` | the type of an unexpected error, on a run that failed |
 
-This query gives the judged hours, the lowest share, and the alarm hours of the trial for each radar. A run stands for 5 minutes.
+This query gives the judged hours, the lowest share, the alarm hours, and the failed runs for each radar, with a row for the group check (`echo-fleet`).
 
 ```sql
 SELECT target,
-       round(count(*) FILTER (WHERE payload->>'verdict' <> 'unjudged') / 12.0, 1) AS judged_h,
+       round(count(DISTINCT payload->'scans')
+             FILTER (WHERE payload->>'verdict' IN ('silent', 'seeing')) / 12.0, 1) AS judged_h,
        min((payload->>'echo_pct')::numeric)
            FILTER (WHERE payload->>'verdict' = 'seeing') AS lowest_seeing_pct,
-       round(count(*) FILTER (WHERE payload->>'would_return' = 'warn') / 12.0, 1) AS alarm_h
+       round(count(*) FILTER (WHERE payload->>'alarm' = 'true') / 12.0, 1) AS alarm_h,
+       count(payload->>'internal_error') AS failed_runs
   FROM check_runs
- WHERE check_id LIKE 'layer3.echo.X%'
+ WHERE check_id LIKE 'layer3.echo.%'
  GROUP BY target ORDER BY target;
 ```
+
+A judged set of pictures counts once and stands for 5 minutes, since the check judges the same set again when no newer one has arrived. An alarm hour is 12 runs with the alarm open. Those hours include dry weather, because an alarm stays open until the radar shows echo again.
+
+### Rows Past the Retention Window
+
+The query sees only the rows still in the database. With `SENTINEL_DB_RETENTION_DAYS` set to 60, a trial that lasts a winter loses its first weeks from the result. The retention sweep moves older rows to `check_runs/check_runs_FROM_TO.csv.gz` in the cold store and deletes none before the export is verified, so they can be read back.
+
+1. Make a table for them, apart from the live one: `CREATE TABLE echo_history (LIKE check_runs);`
+2. Load the echo rows of each exported file:
+
+    ```bash
+    gunzip < check_runs_FROM_TO.csv.gz \
+      | docker exec -i sentinel-postgres psql -U sentinel -d sentinel \
+          -c "COPY echo_history (id, check_id, target, stage, status, started_at,
+                                 finished_at, summary, payload, artifacts)
+              FROM STDIN WITH (FORMAT csv, HEADER true)
+              WHERE check_id LIKE 'layer3.echo.%'"
+    ```
+
+3. Run the query above with `FROM (SELECT * FROM check_runs UNION ALL SELECT * FROM echo_history) AS runs` in place of `FROM check_runs`.
+4. Drop the table with `DROP TABLE echo_history;`.
+
+Saving the query's result once a month also works, and it needs no import. Add a condition on `started_at` for the month, and the saved hours can then be added up.
 
 The rows count as skips in the dashboard's Backend Processing and radar totals, so those totals stay below full while the trial lasts. The daily report doesn't cover these checks, and a retroactive reprocess leaves them as they are.
 
@@ -74,7 +101,7 @@ Taking a radar's name out puts it back on trial. An alarm that was open then sta
 
 ## Usual View
 
-`backend/no_echo/views.json` holds each radar's usual view, its clutter, and the radar positions it was learned with. It was learned from about 48,000 pictures between May and December 2026. A cell is in the view when the radar had echo there in at least half of the pictures where the C-band showed rain.
+`backend/no_echo/views.json` holds each radar's usual view, its clutter, and the radar positions it was learned with. It was learned from about 45,000 pictures between May and December 2026. A cell is in the view when the radar had echo there in at least half of the pictures where the C-band showed rain.
 
 Learn it again when a radar moves, its scan angles change, or its plotter does:
 
@@ -85,6 +112,8 @@ python scripts/learn_echo_views.py FRAMES \
 
 `FRAMES` is a folder of published reflectivity pictures under their own names, covering at least one rainy month. Add any known outage to `backend/no_echo/outages.json` first. An outage that is left in teaches the map that the radar can't see that ground, and the check then stops judging it there.
 
+Days when the C-band alone paints rain do the same harm, because the script takes the C-band's word for where it rained. The archive it learns from has no KMUX pictures to check that against. Leave the pictures of those days out of `FRAMES`. In 2026 they are July 11, August 24, September 11, September 20, and November 27. With them included, XEBY's view shrinks from 2,768 cells to about 2,300. Compare the cell counts the script prints with the last ones before replacing the file, and look for such days if a view has shrunk.
+
 ## Cost
 
 The X-band and C-band pictures come from the image quality checks, which have read them already. The one new read is KMUX's newest picture, at most once in 4 minutes, with one listing of its day folder (two in the first hour of a UTC day).
@@ -94,5 +123,7 @@ Reducing a C-band picture for all five radars takes about 40 ms, and an X-band p
 ## Limits
 
 The check can't see a radar that goes silent in dry weather until it rains. The C-band and the NEXRAD sites are witnesses and are not judged. The checks need the mount, because KMUX's pictures exist nowhere else, and they register only on the `aqpi` profile.
+
+A radar that is blind in one sector can close its own alarm. If the rain over the blind sector pauses for three pictures while the radar shows 200 cells of echo elsewhere, the check takes that echo as a recovery. The alarm opens again after another hour of rain there. How much echo a real recovery shows has not been measured, and the trial's record should settle a stricter rule before any radar is named.
 
 The rule was tested on two outages confirmed in the radar data and one seen in the pictures alone, all on two radars. It has not been tested on a real outage of XSCV or XSCW.
