@@ -85,7 +85,7 @@ The query sees only the rows still in the database. With `SENTINEL_DB_RETENTION_
 
 Saving the query's result once a month also works, and it needs no import. Add a condition on `started_at` for the month, and the saved hours can then be added up.
 
-The rows count as skips in the dashboard's Backend Processing and radar totals, so those totals stay below full while the trial lasts. The daily report doesn't cover these checks, and a retroactive reprocess leaves them as they are.
+The rows count as skips in the dashboard's Backend Processing and radar totals, so those totals stay below full while the trial lasts. The daily report leaves these checks out, and its run totals don't count them. A retroactive reprocess leaves their rows as they are.
 
 ## Ending the Trial
 

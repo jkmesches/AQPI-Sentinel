@@ -26,7 +26,7 @@ from no_echo_rig import XEBY, XSWR, Rig, odd_picture, scheduler, turn
 from no_echo_support import ROOT, blank, frame
 from typing_extensions import override
 
-from backend import fs_products
+from backend import digest, fs_products
 from backend.alarms.engine import AlarmEngine
 from backend.alarms.models import AlertsConfig
 from backend.checks import layer2_backend_radar as lb2
@@ -89,6 +89,23 @@ def test_a_check_on_trial_opens_no_alarm() -> None:
         runs = [on_trial(result(target, "warn", 60 - 5 * i)) for i in range(12)]
         await play(store, engine, *runs)
         assert await alarms(store, target) == []
+
+    with_store(scenario)
+
+
+def test_the_daily_report_leaves_out_the_echo_checks() -> None:
+    async def scenario(store: Store, target: str) -> None:
+        since = NOW - timedelta(minutes=30)
+        before = await digest.compute(store.pool, since=since, until=NOW)
+        await store.write_check_run(on_trial(result(target, "warn", 10)))
+        await store.write_check_run(result(target, "warn", 5))
+        assert await digest.compute(store.pool, since=since, until=NOW) == before
+        # Another check's skip is counted, so the window does hold these runs.
+        other = replace(result(target, "skip", 5), check_id="layer3.input.XSWR")
+        await store.write_check_run(other)
+        after = await digest.compute(store.pool, since=since, until=NOW)
+        assert after["runs"] == before["runs"] + 1
+        assert after["excluded"] == before["excluded"] + 1
 
     with_store(scenario)
 

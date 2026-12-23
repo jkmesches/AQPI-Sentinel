@@ -117,6 +117,10 @@ _FAMILIES: dict[str, dict[str, tuple[str, ...]]] = {
 # its own availability row. The home rail excludes it for the same reason.
 _NOT_SUBJECTS = frozenset({"layer2.backend.fleet", "layer2.xband.fleet"})
 
+# Left out of the report's run totals too. No subject is built from these
+# checks, and their trial skips would lower the conclusive share.
+_UNREPORTED_PREFIX = "layer3.echo."
+
 # Timestep for the combined view, in seconds.
 #
 # The two tiers do not share a clock: L2 runs at 120 s, LB2 at 60 s, and the
@@ -972,8 +976,12 @@ async def compute(pool, *, since: datetime, until: datetime,
         SELECT count(*) AS runs,
                count(*) FILTER (WHERE status = ANY($3::text[])) AS excluded
         FROM check_runs WHERE finished_at > $1 AND finished_at <= $2
+          AND NOT starts_with(check_id, $4)
         """,
-        since, until, list(EXCLUDED_STATUSES),
+        since,
+        until,
+        list(EXCLUDED_STATUSES),
+        _UNREPORTED_PREFIX,
     )
     runs = int(totals["runs"] or 0)
     incon = int(totals["excluded"] or 0)
