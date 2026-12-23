@@ -26,6 +26,7 @@ _ALWAYS = (
     "layer3_backend_processing",  # LB3 (gated)
     "layer0_episode",          # attach_episode_suppression (+1 radarca-gated)
     "layer4_image",            # image QC, off the mount when there is one
+    "layer3_echo",             # rain a radar should see and doesn't (gated, and AQPI only)
 )
 
 # The radarca-only module list is config.RADARCA_ONLY_MODULES — one canonical

@@ -189,6 +189,12 @@ export const FLEET_CHECK_ID = 'layer2.xband.fleet';
 export const BACKEND_FLEET_CHECK_ID = 'layer2.backend.fleet';
 
 /**
+ * Two or more radars that stopped showing echo together, in stage LB3 with
+ * the radars' own echo checks. See backend/checks/layer3_echo.py.
+ */
+export const ECHO_FLEET_CHECK_ID = 'layer3.echo.fleet';
+
+/**
  * True for a correlation verdict that must NOT be rendered as a radar row.
  *
  * Both ids, because both share a stage with the radars they describe. Missing
@@ -197,7 +203,8 @@ export const BACKEND_FLEET_CHECK_ID = 'layer2.backend.fleet';
  * rail's "5/7" count would come back with it.
  */
 export function isFleetCheck(checkId: string): boolean {
-	return checkId === FLEET_CHECK_ID || checkId === BACKEND_FLEET_CHECK_ID;
+	return checkId === FLEET_CHECK_ID || checkId === BACKEND_FLEET_CHECK_ID
+		|| checkId === ECHO_FLEET_CHECK_ID;
 }
 
 export function sparklineMetric(checkId: string): string | null {
@@ -259,7 +266,8 @@ export function arrivalRowOf<T extends { stage: string }>(rows: readonly T[]): T
  * displacing the arrival row at the top.
  */
 const RADAR_STAGE_ORDER = ['LB2', 'LB3', 'L2'];
-const LB3_FAMILY_ORDER = ['layer3.input.', 'layer3.composite.'];
+// The echo check judges the pictures the radar has just sent, before staging.
+const LB3_FAMILY_ORDER = ['layer3.echo.', 'layer3.input.', 'layer3.composite.'];
 
 export function radarRowRank(row: { stage: string; check_id: string }): number {
 	const stage = RADAR_STAGE_ORDER.indexOf(row.stage);
@@ -689,6 +697,8 @@ export function prettyCheckLabel(checkId: string, target: string): string {
 	// composite then used. A reader has to tell them apart at a glance, so
 	// they do not share a noun.
 	if (checkId.startsWith('layer3.input.'))         return `${target} · staged for composite`;
+	if (checkId === 'layer3.echo.fleet')             return 'Radars · echo in rain';
+	if (checkId.startsWith('layer3.echo.'))          return `${target} · echo in rain`;
 	// "QPE producer", not "DROPS producer": DROPS is the directory name and
 	// QPE is what the script produces. Also the string the Site rail already
 	// used, so the same check no longer has two names in one app.

@@ -70,6 +70,8 @@ INCONCLUSIVE_SKIP_REASONS = frozenset({
     "local_dns_error",        # our resolver, not their server
     "local_network_offline",  # Sentinel's own uplink is down
     "source_out_of_window",   # the check's input is too old, or dated ahead of this host
+    "echo_undecided",         # too little rain over the radar, or too short a silence, to judge
+    "echo_on_trial",          # the check judges, but may not open or close an alarm yet
 })
 
 

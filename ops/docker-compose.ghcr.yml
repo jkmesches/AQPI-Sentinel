@@ -83,6 +83,9 @@ services:
       # Unset = no layer0.radome checks. See docs/91-env-vars.md.
       SENTINEL_RADOME_URL:         ${SENTINEL_RADOME_URL:-}
       SENTINEL_RADOME_TOKEN:       ${SENTINEL_RADOME_TOKEN:-}
+      # The X-bands whose echo check may alert. Unset = all on trial, which
+      # alerts nobody. See docs/09-radar-no-echo.md.
+      SENTINEL_NO_ECHO_ALERT_RADARS: ${SENTINEL_NO_ECHO_ALERT_RADARS:-}
       # Continuous capture of every moment + tilt. Off unless set to 1; see
       # docs/91-env-vars.md for the measured cost before enabling.
       SENTINEL_PREWARM_ENABLED:     ${SENTINEL_PREWARM_ENABLED:-0}

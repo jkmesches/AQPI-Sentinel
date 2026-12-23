@@ -70,6 +70,8 @@ class Settings:
     # of stopping the stack.
     radome_url: str = ""
     radome_token: str = field(default="", repr=False)
+    # The X-bands whose layer3.echo check may alert. The rest are on trial.
+    no_echo_alert_radars: frozenset[str] = frozenset()
 
 
 def _opt_path(var: str) -> Path | None:
@@ -183,6 +185,9 @@ def _load() -> Settings:
         public_url=os.environ.get("SENTINEL_PUBLIC_URL", "").rstrip("/"),
         radome_url=os.environ.get("SENTINEL_RADOME_URL", "").strip(),
         radome_token=os.environ.get("SENTINEL_RADOME_TOKEN", "").strip(),
+        no_echo_alert_radars=frozenset(
+            os.environ.get("SENTINEL_NO_ECHO_ALERT_RADARS", "").upper().replace(",", " ").split()
+        ),
     )
 
 

@@ -55,6 +55,18 @@ export function runTests(mod) {
 				radarRowRank(row('L2', 'layer2.radar.XEBY'))
 	);
 
+	check(
+		'the echo check comes after arrival and before staging',
+		radarRowRank(row('LB2', 'layer2.backend.XEBY')) <
+			radarRowRank(row('LB3', 'layer3.echo.XEBY')) &&
+			radarRowRank(row('LB3', 'layer3.echo.XEBY')) <
+				radarRowRank(row('LB3', 'layer3.input.XEBY'))
+	);
+	check(
+		'radars silent together are not a radar row',
+		mod.isFleetCheck('layer3.echo.fleet') && !mod.isFleetCheck('layer3.echo.XEBY')
+	);
+
 	console.log('\nan unplaced row is visible, not promoted');
 	// A stage nobody ranked must not land at the top, where it would displace
 	// the arrival reading — the row an operator looks at first.

@@ -720,8 +720,8 @@
 			recipe.push('If declared=UP and the newest filename is older than the threshold above, GHOST_UP is correct.');
 		}
 
-		// L3 — overlay parity
-		if (run.check_id.startsWith('layer3.')) {
+		// L3 — overlay parity. The echo checks share the prefix and read no page.
+		if (run.check_id.startsWith('layer3.') && !run.check_id.startsWith('layer3.echo.')) {
 			urls.push({ label: 'GET /public (rendered HTML)', url: `${UPSTREAM}/public` });
 			urls.push({ label: 'GET /api/productDetail (default product)',
 				url: `${UPSTREAM}/api/productDetail?file=total_precip%2Fdetails_in.json` });
@@ -784,6 +784,7 @@
 		if (c.id.startsWith('layer1.stream.'))      return 'Calls the streaming API used by the live dashboard and verifies it returns sane data.';
 		if (c.id.startsWith('layer1.vector.'))      return 'Fetches a vector overlay (watersheds, flow lines, station markers).';
 		if (c.id.startsWith('layer2.radar.'))       return `Aggregates all per-product checks for radar ${c.target} into a single "is this radar healthy" verdict.`;
+		if (c.id.startsWith('layer3.echo.'))        return 'Compares this radar\'s pictures with the C-band and KMUX, and looks for rain they both show that it doesn\'t. Gray means there was too little rain to judge, or that the check is still on trial.';
 		if (c.id.startsWith('layer3.'))             return 'Cross-radar / cross-source reconciliation — catches when one feed disagrees with the rest.';
 		if (c.id.startsWith('layer4.xband.'))       return 'Image quality control: looks at the actual pixels (coverage, noise, frozen-frame, range-ring artifacts) for this radar.';
 		if (c.id.startsWith('layer4.'))             return 'Layer 4 image-based quality check.';

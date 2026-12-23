@@ -14,6 +14,7 @@ Each cycle:
 """
 from __future__ import annotations
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -57,7 +58,8 @@ class Frame:
     Attributes:
         content: The PNG bytes, or None when the frame matched the last read.
         source: The source path or file name it came from.
-        scan_ts: The valid time of the step it draws, for a product frame.
+        scan_ts: The valid time of the step it draws, or the scan time of a
+            radar frame off the mount.
         published_at: The file's mtime on the mount, UTC.
         key: The file's stat key on the mount, for the unchanged-frame skip.
     """
@@ -163,6 +165,13 @@ def _step_closest_to_now(steps: list[dict]) -> dict | None:
     return steps[-1]
 
 
+# Called with each radar frame this module reads off the mount: the radar's id,
+# the scan time and the PNG. The echo checks (layer3_echo) use the same frames,
+# and this spares the mount a second read. A taker must not raise.
+FrameTaker = Callable[[str, datetime, bytes], Awaitable[None]]
+FRAME_TAKERS: list[FrameTaker] = []
+
+
 class Layer4ImageCheck(Check):
     """Either an X-band scan check (kind=xband) or a mosaic-product check."""
 
@@ -206,7 +215,7 @@ class Layer4ImageCheck(Check):
         fr = await _fs.read_moment_image(self.identifier, L4_MOMENT, name, ts)
         if fr.status_code != 200:
             return f"frame unreadable on the mount (HTTP {fr.status_code})"
-        return Frame(fr.content, name)
+        return Frame(fr.content, name, scan_ts=ts)
 
     async def _fs_product_image(self, knobs: Knobs) -> Frame | str:
         """The frame nearest now for this product, off the mount.
@@ -444,6 +453,9 @@ class Layer4ImageCheck(Check):
         t2 = await asyncio.to_thread(
             tier2_heuristics, png_bytes, self.kind, extreme_threshold
         )
+        if self.kind == "xband" and frame.scan_ts is not None:
+            for take in FRAME_TAKERS:
+                await take(self.identifier, frame.scan_ts, png_bytes)
 
         # Per-radar opt-out of range-ring detection. CBAND's image geometry
         # (1800×1800, wider FOV, different physics) doesn't match the

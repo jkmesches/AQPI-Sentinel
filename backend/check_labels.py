@@ -135,6 +135,10 @@ def pretty_check_label(check_id: str | None, target: str = "") -> str:
     # radar group. Those two watch adjacent stages and a reader has to be able
     # to tell them apart at a glance.
     if cid.startswith("layer3.input."):         return f"{t or cid} — staged for composite"
+    if cid == "layer3.echo.fleet":
+        return "Radars — echo in rain"
+    if cid.startswith("layer3.echo."):
+        return f"{t or cid} — echo in rain"
     # QPE is what the script produces; DROPS is only where it lands.
     if cid == "layer3.backend.drops":            return "QPE producer"
     if cid.startswith("layer3."):               return f"Overlay reconcile — {_product(t)}" if t else "Overlay reconcile"
