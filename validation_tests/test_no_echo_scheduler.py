@@ -79,6 +79,7 @@ def test_an_unexpected_error_is_an_inconclusive_skip(
         assert got.payload["internal_error"] == type(error).__name__
         assert got.payload["on_trial"] is not bool(named)
         assert got.payload["reason"] == (echo.UNDECIDED if named else echo.ON_TRIAL)
+        assert got.payload.get("would_return") == (None if named else "skip")
         assert got.summary.startswith("on trial, alerts nobody: ") is not bool(named)
         assert "internal error" in got.summary
 
