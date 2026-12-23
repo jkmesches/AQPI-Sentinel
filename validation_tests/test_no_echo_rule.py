@@ -166,6 +166,7 @@ def broken(**changes: object) -> str:
         broken(sites={}),
         broken(sites={"XSWR": [37.5]}),
         broken(sites={"XSWR": ["north", -122, 40000]}),
+        broken(sites={"XSWR": [10**400, -122, 40000]}),
         broken(radars={"XSWR": {"typical": 0.9, "usual": "AAAA", "clutter": "AAAA"}}),
         broken(radars={"XSWR": {"typical": 0.9, "usual": "?", "clutter": "?"}}),
         broken(radars={"XSWR": {"typical": 0.9, "usual": 5, "clutter": 5}}),

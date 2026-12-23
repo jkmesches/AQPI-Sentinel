@@ -26,6 +26,7 @@ import asyncio
 import json
 import logging
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Final, TypeAlias
@@ -62,6 +63,7 @@ FLEET_ID: Final = "layer3.echo.fleet"
 # closes an alarm.
 UNDECIDED: Final = "echo_undecided"
 ON_TRIAL: Final = "echo_on_trial"
+_TRIAL_PREFIX: Final = "on trial, alerts nobody: "
 
 CADENCE_S: Final = 300
 # KMUX publishes a frame about every 5 minutes.
@@ -124,6 +126,11 @@ class KmuxReader:
             except (OSError, ValueError, KeyError) as e:
                 self.problem = f"KMUX read failed: {type(e).__name__}"
                 log.warning("echo: KMUX read failed: %s", e)
+            except Exception as e:
+                # The decoder raises more than it documents, struct.error and
+                # IndexError among them, on a file with a malformed chunk.
+                self.problem = f"KMUX read failed: {type(e).__name__}"
+                log.exception("echo: KMUX read failed")
 
     async def _read(self) -> str | None:
         """Read the newest frame, or say why there is none."""
@@ -177,19 +184,23 @@ class Watch:
         self.kmux = KmuxReader(self.frames, clock, ticks)
 
     async def take(self, radar: str, scan: datetime, content: bytes) -> None:
-        """Keep a frame another check has read. A bad one is logged, not raised.
+        """Keep a frame another check has read.
+
+        This runs inside the image checks, whose results must not depend on
+        it, so any error is logged here and none is raised.
 
         Args:
             radar: The radar's id. One that is not watched is ignored.
             scan: The frame's scan time.
             content: The PNG.
         """
-        if radar == KMUX or dated_ahead(scan, self.now()):
-            return
         try:
-            await self.frames.offer(radar, scan, content)
+            if radar != KMUX and not dated_ahead(scan, self.now()):
+                await self.frames.offer(radar, scan, content)
         except ValueError as e:
-            log.warning("echo: %s frame of %s left out: %s", radar, scan.isoformat(), e)
+            log.warning("echo: %s frame of %s left out: %s", radar, scan, e)
+        except Exception:
+            log.exception("echo: %s frame of %s left out", radar, scan)
 
     def usable(self, state: tracker.State) -> bool:
         """Tell whether a stored state has no time ahead of now."""
@@ -197,11 +208,47 @@ class Watch:
         return not any(t is not None and dated_ahead(t, self.now()) for t in times)
 
 
-class EchoCheck(Check):
-    """Does this radar show echo where the C-band and KMUX both show rain?"""
+class _TrialCheck(Check, ABC):
+    """A check that may not alert while its trial lasts, whatever happens in it.
+
+    The scheduler records an error for a check that raises, and the alarm
+    engine opens an alarm on it. No later run of a check on trial could close
+    that alarm, since its skips close none. So no exception leaves `run`.
+    """
 
     stage = "LB3"
     cadence_s = CADENCE_S
+
+    @property
+    @abstractmethod
+    def _may_alert(self) -> bool:
+        """Whether a result may be returned as it is."""
+
+    @abstractmethod
+    async def _judge(self, ctx: Any) -> CheckResult:  # noqa: ANN401  the scheduler's context
+        """Do the work, and return what the check would say with no trial."""
+
+    @override
+    async def run(self, ctx: Any) -> CheckResult:
+        """Judge, and say so only when the trial is over.
+
+        Args:
+            ctx: The scheduler's context, for the pool.
+
+        Returns:
+            The result, or an inconclusive skip when judging failed.
+        """
+        t0, trial = utcnow(), not self._may_alert
+        try:
+            result = await self._judge(ctx)
+            return on_trial(result) if trial else result
+        except Exception as err:
+            log.exception("echo: %s failed", self.id)
+            return _failed(self, t0, err, trial=trial)
+
+
+class EchoCheck(_TrialCheck):
+    """Does this radar show echo where the C-band and KMUX both show rain?"""
 
     def __init__(self, radar_id: str, watch: Watch) -> None:
         """Watch one radar.
@@ -217,6 +264,11 @@ class EchoCheck(Check):
         # A radar that has stopped sending belongs to its arrival check.
         self.depends_on = [f"layer2.backend.{radar_id}"]
         self._watch = watch
+
+    @property
+    @override
+    def _may_alert(self) -> bool:
+        return self.radar_id in self._watch.alerting
 
     async def _restore(self, pool: Any | None) -> None:  # noqa: ANN401  asyncpg's pool
         """Take up the state the last run stored, once after a restart.
@@ -289,15 +341,7 @@ class EchoCheck(Check):
         return reading, times, why
 
     @override
-    async def run(self, ctx: Any) -> CheckResult:
-        """Judge the radar, and say so only when its trial is over.
-
-        Args:
-            ctx: The scheduler's context, for the pool.
-
-        Returns:
-            The result.
-        """
+    async def _judge(self, ctx: Any) -> CheckResult:
         t0, watch, radar = utcnow(), self._watch, self.radar_id
         await self._restore(getattr(ctx, "pool", None))
         await watch.kmux.refresh()
@@ -321,32 +365,27 @@ class EchoCheck(Check):
         result = _result(self, t0, found, payload)
         if reading is not None and reading.share is not None and reading.verdict != "unjudged":
             result.metrics["echo_share"] = reading.share
-        return result if radar in watch.alerting else on_trial(result)
+        return result
 
 
-class EchoFleetCheck(Check):
+class EchoFleetCheck(_TrialCheck):
     """Did two or more radars go silent together, which points at processing?"""
 
     id = FLEET_ID
-    stage = "LB3"
     target = "echo-fleet"
-    cadence_s = CADENCE_S
 
     def __init__(self, watch: Watch) -> None:
         """Watch the radars of `watch`."""
         self.source_tag, self.source_label = BACKEND_SOURCE
         self._watch = watch
 
+    @property
     @override
-    async def run(self, ctx: Any) -> CheckResult:
-        """Report the radars that fell silent together.
+    def _may_alert(self) -> bool:
+        return bool(self._watch.alerting)
 
-        Args:
-            ctx: The scheduler's context, unused.
-
-        Returns:
-            The result, which can only alert once the trial of some radar is over.
-        """
+    @override
+    async def _judge(self, ctx: Any) -> CheckResult:
         _ = ctx
         watch, now = self._watch, self._watch.now()
         together = tracker.shared(watch.states)
@@ -362,8 +401,7 @@ class EchoFleetCheck(Check):
             # A pass here would close an alarm that was open before a restart.
             found = Finding("skip", "waiting for the radars' stored states")
         payload = {"silent": sorted(together), "alarm": bool(together)}
-        result = _result(self, utcnow(), found, payload)
-        return result if watch.alerting else on_trial(result)
+        return _result(self, utcnow(), found, payload)
 
 
 def _describe(reading: Reading | None, scans: Scans | None) -> dict[str, Any]:
@@ -416,7 +454,7 @@ def on_trial(result: CheckResult) -> CheckResult:
         status="skip",
         started_at=result.started_at,
         finished_at=result.finished_at,
-        summary=f"on trial, alerts nobody: {result.summary}",
+        summary=f"{_TRIAL_PREFIX}{result.summary}",
         payload={
             **result.payload,
             "on_trial": True,
@@ -424,6 +462,32 @@ def on_trial(result: CheckResult) -> CheckResult:
             "reason": ON_TRIAL,
         },
         metrics=result.metrics,
+    )
+
+
+def _failed(check: Check, t0: datetime, err: Exception, *, trial: bool) -> CheckResult:
+    """Build the skip for a run that raised.
+
+    It is built from nothing the run made, and without `on_trial`, since
+    either may be what failed.
+    """
+    kind = type(err).__name__
+    payload: dict[str, Any] = {
+        "internal_error": kind,
+        "on_trial": trial,
+        "reason": ON_TRIAL if trial else UNDECIDED,
+    }
+    if trial:
+        payload["would_return"] = "skip"
+    return CheckResult(
+        check_id=check.id,
+        target=check.target,
+        stage=check.stage,
+        status="skip",
+        started_at=t0,
+        finished_at=utcnow(),
+        summary=f"{_TRIAL_PREFIX if trial else ''}can't judge: internal error ({kind})",
+        payload=payload,
     )
 
 

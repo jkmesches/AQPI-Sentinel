@@ -27,7 +27,7 @@ It closes after two seeing readings in a row. It also closes after three picture
 
 A radar whose files have stopped, or whose newest picture is over 20 minutes old, is not judged, since that fault belongs to the arrival checks. If two or more radars fall silent within an hour of each other, `layer3.echo.fleet` raises one alarm that points at the processing they share, and the radars' own checks hold back. That alarm can only open while one of the silent radars may alert, and it closes when none of them may.
 
-After a restart, a radar is not judged until its stored state has been read from the database, because an alarm may be open there.
+After a restart, a radar is not judged until its stored state has been read from the database, because an alarm may be open there. If a check fails with an unexpected error, it logs the error and returns a skip that opens and closes no alarm.
 
 ## Results on Trial
 

@@ -140,7 +140,14 @@ def parse_views(text: str) -> Views:
         )
     except ViewsError:
         raise
-    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ) as err:
         raise ViewsError(f"view file is malformed: {type(err).__name__}: {err}") from err
     if version != VERSION:
         raise ViewsError(f"view file version {version!r}, expected {VERSION}")

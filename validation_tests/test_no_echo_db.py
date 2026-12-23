@@ -16,13 +16,18 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
-from no_echo_support import ROOT
+from no_echo_rig import XEBY, XSWR, Rig, odd_picture, scheduler, turn
+from no_echo_support import ROOT, blank, frame
+from typing_extensions import override
 
-import backend.checks  # noqa: F401  registers the checks first, avoiding a circular import
+from backend import fs_products
 from backend.alarms.engine import AlarmEngine
-from backend.checks.base import CheckResult, Status, utcnow
+from backend.alarms.models import AlertsConfig
+from backend.checks import layer2_backend_radar as lb2
+from backend.checks.base import Check, CheckResult, Status, utcnow
 from backend.checks.layer3_echo import _STATE_SQL, UNDECIDED, on_trial
 from backend.db.store import Store
 from backend.no_echo import tracker
@@ -46,7 +51,7 @@ def with_store(scenario: Callable[[Store, str], Awaitable[None]]) -> None:
             await scenario(store, target)
         finally:
             for table in ("alarms", "check_runs", "metric_samples"):
-                _ = await pool.execute(f"DELETE FROM {table} WHERE target = $1", target)  # noqa: S608  fixed names
+                _ = await pool.execute(f"DELETE FROM {table} WHERE target LIKE $1", f"{target}%")  # noqa: S608  fixed names
             await store.close()
 
     asyncio.run(main())
@@ -115,5 +120,201 @@ def test_the_newest_stored_state_is_read_back() -> None:
         await store.write_check_run(result(target, "error", 1, exception="ValueError"))
         got = await store.pool.fetchval(_STATE_SQL, CHECK_ID, target)
         assert tracker.load_state(got) == new
+
+    with_store(scenario)
+
+
+# --- through the scheduler, the engine and the database -------------------
+
+
+class Down:
+    """A pool whose database is gone."""
+
+    async def fetchval(self, *_args: object) -> None:
+        raise ConnectionError("down")
+
+
+class Live:
+    """The checks of a rig, run by the scheduler into the alarm engine and Postgres."""
+
+    def __init__(self, store: Store, target: str, *named: str) -> None:
+        # With no hold-down, one bad result is enough to open an alarm.
+        self.engine = AlarmEngine(store, AlertsConfig(hold_down="0s"))
+        self.store, self.target = store, target
+        self.targets = {XSWR: target, XEBY: f"{target}-b", "fleet": f"{target}-fleet"}
+        self.rig = Rig(named)
+        self.checks = self._aimed()
+
+    def _aimed(self) -> dict[str, Check]:
+        """The rig's checks, writing under this test's own targets."""
+        checks: dict[str, Check] = {**self.rig.checks, "fleet": self.rig.fleet}
+        for name, check in checks.items():
+            check.target = self.targets[name]
+        return checks
+
+    def restart(self, *named: str) -> None:
+        """Start a new process, which may have other radars named."""
+        self.rig.alerting = frozenset(named)
+        self.rig.restart()
+        self.checks = self._aimed()
+
+    async def run(self, name: str, pool: object = None) -> CheckResult:
+        """One turn of a check."""
+        loop = scheduler(self.store, self.engine, pool=pool or self.store.pool)
+        return await turn(loop, self.checks[name])
+
+    async def cycle(self, *radars: str, own: bytes | None = None) -> list[CheckResult]:
+        """Publish frames in rain for some radars, blank by default, and run them and the group."""
+        for radar in radars:
+            await self.rig.publish(blank() if own is None else own, radar=radar)
+        got = [await self.run(name) for name in (*radars, "fleet")]
+        self.rig.step()
+        return got
+
+    async def open(self) -> dict[str, list[bool]]:
+        """Whether each alarm of each check is still open, for the checks with one."""
+        found = {name: await alarms(self.store, t) for name, t in self.targets.items()}
+        return {name: flags for name, flags in found.items() if flags}
+
+
+class Raises(Check):
+    """A check with no guard, which shows what the engine does with an error."""
+
+    id = "layer3.echo.XSWR"
+    stage = "LB3"
+
+    @override
+    async def run(self, ctx: object) -> CheckResult:
+        raise MemoryError("injected")
+
+
+@pytest.fixture(autouse=True)
+def _mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fs_products, "_backend_root", lambda: str(tmp_path))
+    monkeypatch.setattr(lb2, "_lb_last_verdict", {})
+
+
+def test_an_error_result_would_open_an_alarm() -> None:
+    """The control for the tests below: without the guard, one exception is an alarm."""
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target)
+        bare = Raises()
+        bare.target = target
+        live.checks[XSWR] = bare
+        assert (await live.run(XSWR)).status == "error"
+        assert await live.open() == {XSWR: [True]}
+
+    with_store(scenario)
+
+
+@pytest.mark.parametrize("fault", ["cHRM", "iCCP", "shared", "on_trial"])
+def test_no_fault_on_trial_opens_an_alarm(monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    def boom(*_args: object) -> None:
+        raise MemoryError("injected")
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target)
+        for name in live.checks:
+            await live.run(name)
+        with monkeypatch.context() as broken:
+            if fault == "shared":
+                broken.setattr(tracker, "shared", boom)
+            elif fault == "on_trial":
+                broken.setattr("backend.checks.layer3_echo.on_trial", boom)
+            else:
+                live.rig.step()
+                picture = odd_picture(fault.encode(), b"," if fault == "cHRM" else b"")
+                live.rig.put_kmux(live.rig.now, picture)
+            for name in live.checks:
+                got = await live.run(name)
+                assert (got.status, got.payload["on_trial"]) == ("skip", True)
+        assert await live.open() == {}
+
+    with_store(scenario)
+
+
+def test_a_fault_leaves_a_named_radars_open_alarm_as_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object) -> None:
+        raise MemoryError("injected")
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target, XSWR)
+        for _ in range(14):
+            await live.cycle(XSWR)
+        assert await live.open() == {XSWR: [True]}
+        with monkeypatch.context() as broken:
+            broken.setattr(tracker, "shared", boom)
+            await live.cycle(XSWR, own=frame())
+        assert await live.open() == {XSWR: [True]}
+        # The check works again, and two seeing readings end the alarm.
+        await live.cycle(XSWR, own=frame())
+        assert await live.open() == {XSWR: [False]}
+
+    with_store(scenario)
+
+
+def test_radars_silent_from_the_same_minute_raise_one_alarm() -> None:
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target, XSWR, XEBY)
+        for _ in range(16):
+            await live.cycle(XSWR, XEBY)
+        assert await live.open() == {"fleet": [True]}
+
+    with_store(scenario)
+
+
+def test_the_group_alarm_ends_with_its_last_named_radar() -> None:
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target, XSWR)
+        for _ in range(14):
+            await live.cycle(XSWR, XEBY)
+        assert await live.open() == {"fleet": [True]}
+        # A third radar is silent too when the only named one recovers.
+        states = live.rig.watch.states
+        live.rig.watch.states = {**states, "XSCR": states[XEBY], XSWR: tracker.State()}
+        assert (await live.run("fleet")).status == "pass"
+        assert await live.open() == {"fleet": [False]}
+
+    with_store(scenario)
+
+
+def test_one_reading_after_the_trial_opens_no_alarm() -> None:
+    """The storm that opened the alarm on trial was weeks ago."""
+
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target)
+        for _ in range(14):
+            await live.cycle(XSWR, XEBY)
+        live.rig.step(timedelta(days=20))
+        live.restart(XSWR, XEBY)
+        # The group must not speak up in dry weather either, on the old states alone.
+        for name in live.checks:
+            await live.run(name)
+        got = await live.cycle(XSWR, XEBY)
+        assert [r.status for r in got] == ["skip"] * 3
+        assert got[0].payload["alarm"] is True
+        assert await live.open() == {}
+
+    with_store(scenario)
+
+
+def test_an_open_alarm_waits_for_its_state_after_a_restart() -> None:
+    async def scenario(store: Store, target: str) -> None:
+        live = Live(store, target, XSWR)
+        for _ in range(14):
+            await live.cycle(XSWR)
+        live.restart(XSWR)
+        await live.rig.publish(frame())
+        for pool in (Down(), None):
+            # The second run reads the state, and one seeing reading still ends nothing.
+            assert (await live.run(XSWR, pool)).status == "skip"
+            assert await live.open() == {XSWR: [True]}
+        await live.cycle(XSWR, own=frame())
+        live.rig.step()
+        await live.cycle(XSWR, own=frame())
+        assert await live.open() == {XSWR: [False]}
 
     with_store(scenario)
