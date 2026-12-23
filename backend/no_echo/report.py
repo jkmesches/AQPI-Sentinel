@@ -78,6 +78,12 @@ def _alarm_text(case: Case) -> str:
     )
 
 
+def _so_far(state: State) -> str:
+    """How much of the hour a spell has reached."""
+    so_far, needed = (round(t.total_seconds() / 60) for t in (state.silence, OPEN_AFTER))
+    return f"{so_far} of {needed} minutes"
+
+
 def _with_alarm(case: Case) -> Finding:
     """The finding while an alarm is open."""
     if case.radar in case.together:
@@ -87,6 +93,13 @@ def _with_alarm(case: Case) -> Finding:
         return Finding("skip", f"no echo, waiting for rain to confirm ({case.undecided})")
     if case.reading is not None and case.reading.verdict == "seeing":
         return Finding("skip", "echo is back in one reading, waiting for a second")
+    state = case.state
+    if state.silence < OPEN_AFTER:
+        return Finding("skip", f"no echo again, {_so_far(state)}")
+    if state.last_silent == state.opened:
+        # A radar that fell silent with this one may reach the hour a few
+        # minutes later, and the two then belong in one alarm.
+        return Finding("skip", "no echo for an hour, waiting for one more reading")
     return Finding("warn", _alarm_text(case))
 
 
@@ -108,28 +121,30 @@ def find(case: Case) -> Finding:
             return Finding("pass", f"echo is back since {closed:%H:%M}Z")
         return Finding("skip", f"can't judge: {case.undecided}")
     if reading.verdict == "silent":
-        so_far, needed = (round(t.total_seconds() / 60) for t in (case.state.silence, OPEN_AFTER))
-        return Finding(
-            "skip", f"no echo in {reading.cells} km² of rain, {so_far} of {needed} minutes"
-        )
+        return Finding("skip", f"no echo in {reading.cells} km² of rain, {_so_far(case.state)}")
     return Finding(
         "pass", f"sees {reading.share or 0:.0%} of {reading.cells} km² of rain in its view"
     )
 
 
-def find_together(together: frozenset[str]) -> Finding:
+def find_together(together: frozenset[str], *, lasting: bool) -> Finding:
     """Decide what to report for the radars as a group.
 
     Args:
         together: The radars that fell silent within an hour of another.
+        lasting: Whether at least two of them are still silent in rain.
 
     Returns:
-        A warning that points at what they share, or a pass.
+        A warning that points at what they share, a skip while there is no
+        rain to confirm it, or a pass with no such radars.
     """
     if not together:
         return Finding("pass", "no two radars silent together")
+    names = " and ".join(sorted(together))
+    if not lasting:
+        return Finding("skip", f"{names} fell silent together, waiting for rain to confirm")
     return Finding(
         "warn",
-        f"{' and '.join(sorted(together))} stopped showing echo within an hour of each other, "
+        f"{names} stopped showing echo within an hour of each other, "
         "while it rains over them. Check the processing and plotting they share before the radars.",
     )

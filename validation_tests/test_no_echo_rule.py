@@ -5,7 +5,8 @@ Run with pytest from the project root:
     python -m pytest validation_tests/test_no_echo_rule.py
 
 The replay cases are the outages and false alarms the rule was built on, so a change that loses
-one of them, or that starts to alarm on healthy rain, fails here.
+one of them fails here. The healthy cases come from the period the views were learned from, so they
+guard against a regression and are no independent test of the rule.
 """
 
 from __future__ import annotations
@@ -285,14 +286,14 @@ def replay(name: str) -> tuple[list[Reading], tracker.State, list[tuple[str, str
 
 def test_the_december_outage_alarms_and_ends() -> None:
     readings, _, changes = replay("xswr_outage")
-    assert changes == [("opened", "08:30"), ("closed", "19:10")]
+    assert changes == [("opened", "08:40"), ("closed", "19:10")]
     assert sum(r.verdict == "silent" for r in readings) == 52
     assert max(r.share or 0 for r in readings if r.verdict == "silent") < 0.01
 
 
 def test_the_november_outage_alarms_and_ends() -> None:
     readings, _, changes = replay("xeby_outage")
-    assert changes == [("opened", "13:20"), ("closed", "16:50")]
+    assert changes == [("opened", "13:30"), ("closed", "16:50")]
     assert sum(r.verdict == "silent" for r in readings) == 24
 
 
@@ -323,7 +324,12 @@ def test_false_rain_from_the_c_band_alone_is_not_judged() -> None:
 
 
 @pytest.mark.parametrize("name", ["xswr", "xeby", "xscr", "xscv", "xscw"])
-def test_healthy_rain_never_reads_silent(name: str) -> None:
+def test_rain_the_views_were_learned_from_reads_as_seen(name: str) -> None:
+    """A change to the rule or the views must not lose rain it once saw.
+
+    These days are part of what `views.json` was learned from, so this says
+    nothing about how the rule does on rain it has not met.
+    """
     readings, state, changes = replay(f"rain_{name}")
     judged = [r for r in readings if r.verdict != "unjudged"]
     assert len(judged) >= 10

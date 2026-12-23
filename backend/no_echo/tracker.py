@@ -38,7 +38,8 @@ class State:
         framed: Scan of the last of the radar's own frames counted.
         began: First scan of the current silent spell.
         last_silent: Last silent scan of that spell.
-        silence: How much silence the spell has added up.
+        silence: How much silence the current spell has added up. With an alarm
+            open, this can be a later spell than the one `began` belongs to.
         seeing_run: Seeing readings in a row.
         own_run: Frames in a row with echo of the radar's own.
         opened: Scan that opened the alarm, or None with no alarm open.
@@ -64,10 +65,14 @@ def _close(state: State, scan: datetime) -> State:
 
 
 def _silent(state: State, scan: datetime, spacing: timedelta) -> State:
-    """Add one silent reading."""
+    """Add one silent reading.
+
+    The first of a spell adds nothing, so an hour of silence also spans an
+    hour from the first silent scan to the last.
+    """
     began, silence = state.began, state.silence
     if state.last_silent is None or scan - state.last_silent > SPELL_GAP:
-        began, silence = scan, spacing
+        began, silence = scan, timedelta(0)
     else:
         silence += min(scan - state.last_silent, spacing)
     # An open alarm keeps the start of the spell that opened it.
@@ -136,6 +141,28 @@ def add_frame(state: State, scan: datetime, echo_cells: int) -> State:
     if state.opened is not None and run >= OWN_FRAMES_TO_CLOSE:
         return _close(counted, scan)
     return counted
+
+
+def lasting(state: State, now: datetime) -> bool:
+    """Tell whether an open alarm's silence is still going on.
+
+    An alarm stays open through dry weather, for weeks if need be, and until
+    the rain is back nothing shows that the radar is still blind.
+
+    Args:
+        state: The radar's state.
+        now: The time now.
+
+    Returns:
+        True when the current spell has lasted OPEN_AFTER and had a silent
+        reading within SPELL_GAP.
+    """
+    return (
+        state.opened is not None
+        and state.last_silent is not None
+        and state.silence >= OPEN_AFTER
+        and now - state.last_silent <= SPELL_GAP
+    )
 
 
 def shared(states: Mapping[str, State]) -> frozenset[str]:

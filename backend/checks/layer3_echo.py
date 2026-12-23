@@ -221,8 +221,8 @@ class EchoCheck(Check):
     async def _restore(self, pool: Any | None) -> None:  # noqa: ANN401  asyncpg's pool
         """Take up the state the last run stored, once after a restart.
 
-        Fails open: with no usable state the radar starts fresh, which can
-        only delay an alarm by the hour it takes to open.
+        A failed read is tried again at the next run. A state that was read
+        and can't be used is dropped, and the radar then starts fresh.
         """
         if self.radar_id in self._watch.restored:
             return
@@ -308,14 +308,16 @@ class EchoCheck(Check):
         payload = {
             **_describe(reading, scans),
             "typical_pct": round(100 * typical, 1),
-            "alarm": state.opened is not None,
             "silent_with": sorted(together - {radar}) if radar in together else [],
         }
         if radar in watch.restored:
             # Stored only once the old state was read, or a failed read after
             # a restart would write a fresh state over an open alarm.
-            payload["state"] = tracker.dump_state(state)
-        found = find(Case(radar, state, reading, why, together, typical, now))
+            payload |= {"alarm": state.opened is not None, "state": tracker.dump_state(state)}
+            found = find(Case(radar, state, reading, why, together, typical, now))
+        else:
+            # An alarm may be open, and a fresh state would close it too soon.
+            found = Finding("skip", "can't judge: its stored state has not been read yet")
         result = _result(self, t0, found, payload)
         if reading is not None and reading.share is not None and reading.verdict != "unjudged":
             result.metrics["echo_share"] = reading.share
@@ -343,18 +345,25 @@ class EchoFleetCheck(Check):
             ctx: The scheduler's context, unused.
 
         Returns:
-            The result, which can only alert while one of them may.
+            The result, which can only alert once the trial of some radar is over.
         """
         _ = ctx
-        watch = self._watch
+        watch, now = self._watch, self._watch.now()
         together = tracker.shared(watch.states)
-        found = find_together(together)
-        if not together and watch.restored != watch.radars:
+        still = [r for r in together if tracker.lasting(watch.states[r], now)]
+        found = find_together(together, lasting=len(still) > 1)
+        if together and watch.alerting and not watch.alerting & together:
+            # A skip would keep an alarm open that no longer holds a radar
+            # that may alert.
+            found = Finding(
+                "pass", f"{' and '.join(sorted(together))} fell silent together, all on trial"
+            )
+        if found.status == "pass" and watch.restored != watch.radars:
             # A pass here would close an alarm that was open before a restart.
             found = Finding("skip", "waiting for the radars' stored states")
-        result = _result(self, utcnow(), found, {"silent": sorted(together)})
-        may_alert = watch.alerting & together if together else watch.alerting
-        return result if may_alert else on_trial(result)
+        payload = {"silent": sorted(together), "alarm": bool(together)}
+        result = _result(self, utcnow(), found, payload)
+        return result if watch.alerting else on_trial(result)
 
 
 def _describe(reading: Reading | None, scans: Scans | None) -> dict[str, Any]:

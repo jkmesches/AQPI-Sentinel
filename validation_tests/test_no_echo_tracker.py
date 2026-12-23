@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import random
+from dataclasses import replace
 from datetime import timedelta
 from typing import cast
 
@@ -28,13 +29,15 @@ from backend.no_echo.tracker import (
     add_frame,
     add_reading,
     dump_state,
+    lasting,
     load_state,
     shared,
 )
 
 NOON = utc("2026-12-21 12:00")
 MINUTE = timedelta(minutes=1)
-SILENT_RUNS = OPEN_AFTER // SPACING
+# The first reading of a spell adds no silence, so an hour of it takes one more.
+SILENT_RUNS = OPEN_AFTER // SPACING + 1
 
 
 def silence(count: int, state: State = State(), start: int = 0) -> State:  # noqa: B008  a State is frozen
@@ -60,22 +63,28 @@ def test_an_hour_of_silence_opens_an_alarm() -> None:
     assert almost.opened is None
     assert almost.silence == OPEN_AFTER - SPACING
     state = alarmed()
-    assert state.opened == NOON + (SILENT_RUNS - 1) * SPACING
+    assert state.opened == NOON + OPEN_AFTER
     assert state.began == NOON
+
+
+def test_an_alarm_takes_an_hour_from_the_first_silent_scan_to_the_last() -> None:
+    """Twelve readings 5 minutes apart span 55 minutes, which is not the hour agreed."""
+    assert silence(12).opened is None
+    assert silence(13).opened == NOON + timedelta(minutes=60)
 
 
 def test_unjudged_readings_neither_count_nor_reset() -> None:
     state = silence(6)
     for i in range(6, 12):
         assert add_reading(state, NOON + i * SPACING, "unjudged") == state
-    assert silence(5, state, start=12).opened is None
-    assert silence(6, state, start=12).opened == NOON + 17 * SPACING
+    assert silence(6, state, start=12).opened is None
+    assert silence(7, state, start=12).opened == NOON + 18 * SPACING
 
 
 def test_time_that_was_not_judged_is_not_silence() -> None:
-    """Two readings two hours apart are two readings, and not two hours."""
+    """Two readings two hours apart stand for one step between runs, and not two hours."""
     state = add_reading(silence(1), NOON + SPELL_GAP, "silent")
-    assert state.silence == 2 * SPACING
+    assert state.silence == SPACING
 
 
 @pytest.mark.parametrize(("extra", "kept"), [(timedelta(0), True), (timedelta(seconds=1), False)])
@@ -83,7 +92,17 @@ def test_a_gap_over_two_hours_starts_again(extra: timedelta, kept: bool) -> None
     late = NOON + 5 * SPACING + SPELL_GAP + extra
     state = add_reading(silence(6), late, "silent")
     assert (state.began == NOON) == kept
-    assert state.silence == (7 * SPACING if kept else SPACING)
+    assert state.silence == (6 * SPACING if kept else timedelta(0))
+
+
+def test_an_open_alarm_keeps_its_start_through_a_gap() -> None:
+    """The alarm's text and the group both go by the start of the spell that opened it."""
+    late = NOON + timedelta(days=20)
+    state = add_reading(alarmed(), late, "silent")
+    assert (state.began, state.opened) == (NOON, alarmed().opened)
+    assert (state.last_silent, state.silence) == (late, timedelta(0))
+    other = replace(alarmed(), began=NOON + SPACING)
+    assert shared({"XSWR": state, "XEBY": other}) == {"XSWR", "XEBY"}
 
 
 def test_one_seeing_reading_starts_again() -> None:
@@ -102,7 +121,7 @@ def test_close_readings_count_for_the_time_between_them() -> None:
     state = State()
     for i in range(13):
         state = add_reading(state, NOON + i * MINUTE, "silent")
-    assert state.silence == SPACING + 12 * MINUTE
+    assert state.silence == 12 * MINUTE
 
 
 # --- closing --------------------------------------------------------------
@@ -185,6 +204,21 @@ def test_one_radar_is_not_together_with_itself() -> None:
     assert shared({"XSWR": alarmed()}) == frozenset()
 
 
+@pytest.mark.parametrize(
+    ("state", "after", "still"),
+    [
+        (alarmed(), timedelta(0), True),
+        (alarmed(), SPELL_GAP, True),
+        (alarmed(), SPELL_GAP + timedelta(seconds=1), False),
+        (replace(alarmed(), silence=OPEN_AFTER - SPACING), timedelta(0), False),
+        (replace(alarmed(), opened=None), timedelta(0), False),
+        (State(), timedelta(0), False),
+    ],
+)
+def test_an_alarm_lasts_while_its_spell_does(state: State, after: timedelta, still: bool) -> None:
+    assert lasting(state, NOON + OPEN_AFTER + after) == still
+
+
 # --- random traces --------------------------------------------------------
 
 
@@ -209,9 +243,11 @@ def test_invariants_hold_over_random_traces(seed: int) -> None:
         if state.began is not None and state.last_silent is not None:
             # Silence is never more than was watched.
             watched = state.last_silent - (state.began if state.opened is None else NOON)
-            assert state.silence <= watched + SPACING
+            assert state.silence <= watched
         if state.opened is not None and was.opened is None:
             assert state.silence >= OPEN_AFTER
+            assert state.began is not None
+            assert state.opened - state.began >= OPEN_AFTER
             silent = 0
             for _, kind in reversed(judged):
                 if kind != "silent":
@@ -275,8 +311,24 @@ def say(
     return found.status, found.summary
 
 
+def test_the_reading_that_opens_an_alarm_does_not_warn_yet() -> None:
+    """The other radars of a shared fault get one run to reach the hour too."""
+    assert say(alarmed(), SILENT) == ("skip", "no echo for an hour, waiting for one more reading")
+
+
+def test_an_old_alarm_takes_a_new_hour_to_warn() -> None:
+    """Weeks after a storm, one blank frame in rain is one reading and no alarm."""
+    days = 20 * timedelta(days=1)
+    state = add_reading(alarmed(), NOON + days, "silent")
+    assert say(state, SILENT) == ("skip", "no echo again, 0 of 60 minutes")
+    for i in range(1, SILENT_RUNS):
+        assert say(state, SILENT)[0] == "skip"
+        state = add_reading(state, NOON + days + i * SPACING, "silent")
+    assert say(state, SILENT)[0] == "warn"
+
+
 def test_only_a_confirmed_open_alarm_warns() -> None:
-    status, text = say(alarmed(), SILENT)
+    status, text = say(silence(SILENT_RUNS + 1), SILENT)
     assert status == "warn"
     assert "XSWR shows no echo while it is raining over it since 2026-12-21 12:00Z." in text
     assert "1% of the area" in text
@@ -304,14 +356,17 @@ def test_an_open_alarm_waits_without_closing(got: Reading | None, why: str, part
 def test_silent_together_leaves_the_alarm_to_the_group() -> None:
     both = frozenset({"XSWR", "XEBY"})
     assert say(alarmed(), SILENT, together=both) == ("skip", "no echo, silent together with XEBY")
-    found = find_together(both)
+    found = find_together(both, lasting=True)
     assert found.status == "warn"
     assert "XEBY and XSWR stopped showing echo within an hour" in found.summary
-    assert find_together(frozenset()).status == "pass"
+    waiting = find_together(both, lasting=False)
+    assert waiting.status == "skip"
+    assert "XEBY and XSWR fell silent together, waiting for rain" in waiting.summary
+    assert find_together(frozenset(), lasting=False).status == "pass"
 
 
 def test_silence_short_of_an_hour_is_no_verdict() -> None:
-    assert say(silence(6), SILENT) == ("skip", "no echo in 400 km² of rain, 30 of 60 minutes")
+    assert say(silence(7), SILENT) == ("skip", "no echo in 400 km² of rain, 30 of 60 minutes")
 
 
 def test_a_radar_that_sees_rain_passes() -> None:

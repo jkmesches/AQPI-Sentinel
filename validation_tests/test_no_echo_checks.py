@@ -24,79 +24,23 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from no_echo_support import CBAND_SIZE, ROOT, blank, every, frame, none
+from no_echo_rig import KMUX_SIZE, STEP, XSWR, Rig
+from no_echo_support import CBAND_SIZE, ROOT, blank, frame
 
-import backend.checks  # noqa: F401  registers the checks first, avoiding a circular import
 from backend import fs_products
 from backend.alarms.suppression import is_inconclusive
 from backend.checks import layer2_backend_radar as lb2
 from backend.checks import layer3_echo as echo
 from backend.checks import layer4_image as l4
-from backend.checks.base import CheckResult, utcnow
 from backend.no_echo import tracker
-from backend.no_echo.views import View, Views, ViewsError, load_views
-
-KMUX_SIZE = (693, 693)
-XSWR = "XSWR"
-STEP = timedelta(minutes=5)
-SITES = load_views().sites
-
-
-def open_views() -> Views:
-    """Views with no blocked ground, so a few painted frames decide."""
-    view = View(every(), none(), 0.97)
-    return Views(SITES, {XSWR: view, "XEBY": view}, {})
-
-
-class Rig:
-    """A watch on a temp mount, with hands on its clocks."""
-
-    def __init__(self, root: Path, alerting: tuple[str, ...] = ()) -> None:
-        self.root = root
-        self.now = utcnow().replace(second=0, microsecond=0)
-        self.tick = 1000.0
-        self.watch = echo.Watch(
-            open_views(),
-            frozenset({XSWR, "XEBY"}),
-            frozenset(alerting),
-            clock=lambda: self.now,
-            ticks=lambda: self.tick,
-        )
-        self.checks = {name: echo.EchoCheck(name, self.watch) for name in (XSWR, "XEBY")}
-        self.fleet = echo.EchoFleetCheck(self.watch)
-
-    def put_kmux(self, scan: datetime, content: bytes) -> Path:
-        """Publish a KMUX frame."""
-        folder = Path(fs_products.plots_dir(echo.KMUX, "Reflectivity", scan))
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"KMUX_Reflectivity_0.5_{scan:%Y%m%d-%H%M%S}.png"
-        path.write_bytes(content)
-        return path
-
-    def step(self) -> datetime:
-        """Move five minutes on."""
-        self.now += STEP
-        self.tick += STEP.total_seconds()
-        return self.now
-
-    async def feed(self, own: bytes, *, rain: bool = True, radar: str = XSWR) -> CheckResult:
-        """Publish one set of frames for now, and run one radar's check."""
-        await self.watch.take(radar, self.now, own)
-        size = CBAND_SIZE if rain else (60, 60)
-        await self.watch.take("CBAND", self.now, frame(size) if rain else blank(size))
-        # Straight into the store, since the mount reader has tests of its own.
-        if self.watch.frames.wants(echo.KMUX, self.now):
-            await self.watch.frames.offer(
-                echo.KMUX, self.now, frame(KMUX_SIZE) if rain else blank(KMUX_SIZE)
-            )
-        return await self.checks[radar].run(SimpleNamespace(pool=None))
+from backend.no_echo.views import ViewsError
 
 
 @pytest.fixture(name="rig")
 def _rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Rig]:
     monkeypatch.setattr(fs_products, "_backend_root", lambda: str(tmp_path))
     monkeypatch.setattr(lb2, "_lb_last_verdict", {})
-    return lambda *alerting: Rig(tmp_path, alerting)
+    return lambda *alerting: Rig(alerting)
 
 
 # --- the trial ------------------------------------------------------------
@@ -107,7 +51,7 @@ def test_on_trial_every_result_is_a_quiet_skip(rig: Callable[..., Rig]) -> None:
 
     async def run() -> None:
         it, returned = rig(), []
-        for _ in range(14):
+        for _ in range(16):
             returned.append(await it.feed(blank()))
             it.step()
         for _ in range(3):
@@ -119,8 +63,10 @@ def test_on_trial_every_result_is_a_quiet_skip(rig: Callable[..., Rig]) -> None:
         assert all(r.summary.startswith("on trial, alerts nobody: ") for r in returned)
         assert all(r.payload["on_trial"] for r in returned)
         would = [r.payload["would_return"] for r in returned[:-1]]
-        # Silent for 60 minutes, an alarm for three runs, one doubtful run, and back.
-        assert would == ["skip"] * 11 + ["warn"] * 3 + ["skip"] + ["pass"] * 2
+        # An hour of silence and one more run, a warning in three, one doubtful run, and back.
+        assert would == ["skip"] * 13 + ["warn"] * 3 + ["skip"] + ["pass"] * 2
+        alarm = [r.payload["alarm"] for r in returned[:-1]]
+        assert alarm == [False] * 12 + [True] * 5 + [False] * 2
 
     asyncio.run(run())
 
@@ -128,8 +74,8 @@ def test_on_trial_every_result_is_a_quiet_skip(rig: Callable[..., Rig]) -> None:
 def test_a_named_radar_alerts_and_the_other_stays_on_trial(rig: Callable[..., Rig]) -> None:
     async def run() -> None:
         it = rig(XSWR)
-        for _ in range(11):
-            await it.feed(blank())
+        for _ in range(13):
+            assert (await it.feed(blank())).status == "skip"
             it.step()
         named = await it.feed(blank())
         other = await it.feed(frame(), radar="XEBY")
@@ -181,21 +127,26 @@ def test_the_payload_holds_what_a_reader_needs(rig: Callable[..., Rig]) -> None:
 
 def test_two_silent_radars_raise_one_alarm(rig: Callable[..., Rig]) -> None:
     async def run() -> None:
-        it = rig(XSWR)
+        it = rig(XSWR, "XEBY")
         assert (await it.fleet.run(None)).status == "skip"
-        for _ in range(12):
-            await it.feed(blank())
-            await it.feed(blank(), radar="XEBY")
+        # Each check's results in the order of a real cycle, with no warning of a radar's own.
+        cycles = []
+        for _ in range(14):
+            own = [await it.feed(blank()), await it.feed(blank(), radar="XEBY")]
+            cycles.append([*own, await it.fleet.run(None)])
+            assert [r.status for r in own] == ["skip", "skip"]
             it.step()
-        # The first of the two to run can't know of the second until now.
-        one = await it.feed(blank())
-        two = await it.feed(blank(), radar="XEBY")
-        fleet = await it.fleet.run(None)
+        one, two, fleet = cycles[-1]
         assert (one.status, one.payload["reason"]) == ("skip", echo.UNDECIDED)
         assert one.payload["silent_with"] == ["XEBY"]
         assert two.status == "skip"
         assert fleet.status == "warn"
         assert fleet.payload["silent"] == ["XEBY", XSWR]
+        assert fleet.payload["alarm"] is True
+        # In dry weather nothing shows that they are still silent.
+        it.step(tracker.SPELL_GAP)
+        dry = await it.fleet.run(None)
+        assert is_inconclusive(dry.status, dry.payload)
 
     asyncio.run(run())
 
@@ -212,11 +163,32 @@ def test_the_group_check_waits_for_stored_states(rig: Callable[..., Rig]) -> Non
     asyncio.run(run())
 
 
-def test_a_group_still_on_trial_alerts_nobody(rig: Callable[..., Rig]) -> None:
-    """Another radar's trial being over must not make this group's alarm heard."""
+def silent_now(it: Rig) -> tracker.State:
+    """A radar whose alarm has just opened."""
+    began = it.now - tracker.OPEN_AFTER
+    return tracker.State(opened=it.now, began=began, last_silent=it.now, silence=tracker.OPEN_AFTER)
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_a_group_with_no_named_radar_ends_the_alarm(
+    rig: Callable[..., Rig], restored: bool
+) -> None:
+    """The named radar has left the group, so its alarm has nobody left to hold it open."""
     it = rig(XSWR)
-    silent = tracker.State(opened=it.now, began=it.now, last_silent=it.now)
-    it.watch.states = {"XEBY": silent, "XSCR": silent, XSWR: tracker.State()}
+    it.watch.states = {"XEBY": silent_now(it), "XSCR": silent_now(it), XSWR: tracker.State()}
+    if restored:
+        it.watch.restored = set(it.watch.radars)
+    got = asyncio.run(it.fleet.run(None))
+    assert got.payload["silent"] == ["XEBY", "XSCR"]
+    if restored:
+        assert (got.status, got.payload["on_trial"]) == ("pass", False)
+    else:
+        assert is_inconclusive(got.status, got.payload)
+
+
+def test_a_group_on_trial_alerts_nobody(rig: Callable[..., Rig]) -> None:
+    it = rig()
+    it.watch.states = {"XEBY": silent_now(it), XSWR: silent_now(it)}
     got = asyncio.run(it.fleet.run(None))
     assert (got.status, got.payload["would_return"]) == ("skip", "warn")
 
@@ -230,6 +202,44 @@ def test_the_limits_are_the_ones_agreed() -> None:
 
 
 # --- frames and arrival ---------------------------------------------------
+
+
+def test_own_pictures_close_an_alarm_through_the_check(rig: Callable[..., Rig]) -> None:
+    """The rain is over when the radar comes back, so its own echo has to say so."""
+
+    async def run() -> None:
+        it = rig(XSWR)
+        statuses = []
+        for _ in range(14):
+            statuses.append((await it.feed(blank())).status)
+            it.step()
+        assert statuses.pop() == "warn"
+        statuses.clear()
+        for _ in range(3):
+            statuses.append((await it.feed(frame(), rain=False)).status)
+            it.step()
+        assert statuses == ["skip", "skip", "pass"]
+        assert it.watch.states[XSWR].opened is None
+
+    asyncio.run(run())
+
+
+def test_readings_are_dated_by_the_radars_own_scan(rig: Callable[..., Rig]) -> None:
+    """The witnesses' scans lie minutes to either side, and must not move the hour."""
+
+    async def run() -> None:
+        it = rig()
+        own, minute = it.now, timedelta(minutes=1)
+        await it.watch.take(XSWR, own, blank())
+        await it.watch.take("CBAND", own - 2 * minute, frame(CBAND_SIZE))
+        await it.watch.frames.offer(echo.KMUX, own + 2 * minute, frame(KMUX_SIZE))
+        it.step(2 * minute)
+        got = await it.checks[XSWR].run(SimpleNamespace(pool=None))
+        assert got.payload["verdict"] == "silent"
+        state = it.watch.states[XSWR]
+        assert (state.judged, state.began, state.last_silent) == (own, own, own)
+
+    asyncio.run(run())
 
 
 def test_a_picture_is_used_up_to_the_age_limit(rig: Callable[..., Rig]) -> None:
@@ -499,8 +509,13 @@ def test_a_failed_state_read_is_tried_again_and_stores_nothing(rig: Callable[...
     async def run() -> None:
         it = rig(XSWR)
         ctx = SimpleNamespace(pool=Pool(ConnectionError("down"), stored(it.now)))
+        # One reading with echo closes no alarm, and here an open one can't be known of.
+        await it.publish(frame())
         first = await it.checks[XSWR].run(ctx)
-        assert "state" not in first.payload
+        assert is_inconclusive(first.status, first.payload)
+        assert "stored state has not been read" in first.summary
+        assert first.payload["verdict"] == "seeing"
+        assert not {"state", "alarm"} & set(first.payload)
         second = await it.checks[XSWR].run(ctx)
         assert second.payload["alarm"] is True
         assert "state" in second.payload

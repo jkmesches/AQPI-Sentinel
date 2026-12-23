@@ -19,11 +19,15 @@ The C-band alone is not enough. It sometimes paints 20 dBZ in dry weather, and o
 
 ## Alarm
 
-An alarm opens after 60 minutes of silent readings. A reading that can't be judged neither counts nor resets the hour, one seeing reading resets it, and so does a gap of more than 2 hours. A reading stands for 5 minutes at most, which keeps time that nobody watched out of the count.
+An alarm opens after 60 minutes of silence, counted from the first silent scan. A silent reading after the first adds the time since the one before it, up to 5 minutes, which keeps time that nobody watched out of the count. With pictures 5 minutes apart, that takes 13 silent readings. A reading that can't be judged neither counts nor resets the hour, one seeing reading resets it, and so does a gap of more than 2 hours.
+
+The radar's own check then waits for one more silent reading before it warns. Radars that fell silent at the same time reach the hour within a few minutes of each other, and the wait lets the check see that before it blames one of them. An alarm can also stay open through weeks of dry weather. When rain returns and the radar is still silent, the check warns after another 60 minutes of silence.
 
 It closes after two seeing readings in a row. It also closes after three pictures in a row where the radar has echo in 200 or more cells outside its clutter, in any weather, because the rain is often over by the time a radar comes back. If a radar comes back in dry weather there may be nothing to see, and the open alarm then says it is waiting for rain to confirm.
 
-A radar whose files have stopped, or whose newest picture is over 20 minutes old, is not judged, since that fault belongs to the arrival checks. If two or more radars fall silent within an hour of each other, `layer3.echo.fleet` raises one alarm that points at the processing they share, and the radars' own checks hold back.
+A radar whose files have stopped, or whose newest picture is over 20 minutes old, is not judged, since that fault belongs to the arrival checks. If two or more radars fall silent within an hour of each other, `layer3.echo.fleet` raises one alarm that points at the processing they share, and the radars' own checks hold back. That alarm can only open while one of the silent radars may alert, and it closes when none of them may.
+
+After a restart, a radar is not judged until its stored state has been read from the database, because an alarm may be open there.
 
 ## Results on Trial
 
@@ -64,7 +68,7 @@ Name the radars that may alert, and restart the backend:
 SENTINEL_NO_ECHO_ALERT_RADARS=XSWR,XEBY
 ```
 
-A name that has no echo check is logged at startup and ignored. An alarm that is already open for a named radar notifies once the rain confirms it again. The checks alert with a `warn`, which some deployments route to a silent policy. Before naming a radar, add a route for `layer3.echo` checks with the people who should hear about it, since none is set up by default.
+A name that has no echo check is logged at startup and ignored. An alarm that is already open for a named radar notifies once the rain confirms it again, which takes another hour of silence if the last silent reading is more than 2 hours old. The checks alert with a `warn`, which some deployments route to a silent policy. Before naming a radar, add a route for `layer3.echo` checks with the people who should hear about it, since none is set up by default.
 
 Taking a radar's name out puts it back on trial. An alarm that was open then stays open, because a check on trial closes none. Acknowledge it first, which stops its notifications.
 
