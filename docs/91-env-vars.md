@@ -98,6 +98,14 @@ see when an email lands.
 
 ---
 
+## Radar echo check
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SENTINEL_NO_ECHO_ALERT_RADARS` | no | (blank = all on trial) | The X-bands whose `layer3.echo` check may alert, by id, separated by commas (e.g. `XSWR,XEBY`). The others only record what they would have said. See [Radar Echo Check](09-radar-no-echo.md). |
+
+---
+
 ## Radome monitoring
 
 | Variable | Required | Default | Purpose |

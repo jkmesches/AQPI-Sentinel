@@ -356,15 +356,12 @@ them:
 | `upstream_unhealthy` | [Cascade demote](#cascade-demote) — an ancestor was unhealthy at this run's `finished_at`. | **None** — inconclusive |
 | `local_dns_error` | Local DNS resolution flake. Detected via `_is_local_dns_error` or `_summary_looks_like_dns`. | **None** — inconclusive |
 | `local_network_offline` | Network monitor said the host's own internet was down. | **None** — inconclusive |
+| `source_out_of_window` | The check's input is too old, or dated ahead of this host. | **None** — inconclusive |
+| `echo_undecided` | Too little rain over a radar, or too short a silence, for its [echo check](09-radar-no-echo.md) to judge it. | **None** — inconclusive |
+| `echo_on_trial` | An echo check that is still on trial. The payload's `would_return` holds its verdict. | **None** — inconclusive |
 | (not set) | Intrinsic skip — the check legitimately couldn't assess (forecast products skipping step-count sub-checks, etc.). | **Closes it** |
 
-The first three are **inconclusive**: the check declined to judge, so
-the previous verdict still stands and an open alarm is left alone. The
-fourth is a real observation that nothing is wrong. Treating an
-inconclusive skip as recovery makes a permanently-down target
-re-alert every few hours — see
-[Inconclusive skips](16-alarm-engine.md#inconclusive-skips-are-not-recovery).
-The set lives in `alarms.suppression.INCONCLUSIVE_SKIP_REASONS`.
+All but the last are **inconclusive**: the check declined to judge, so the previous verdict still stands and an open alarm is left alone. The last is a real observation that nothing is wrong. Treating an inconclusive skip as recovery makes a permanently-down target re-alert every few hours (see [Inconclusive skips](16-alarm-engine.md#inconclusive-skips-are-not-recovery)). The set lives in `alarms.suppression.INCONCLUSIVE_SKIP_REASONS`.
 
 On `/m/uptime`, cascade-demoted cells get a small `↑` badge to
 distinguish them from intrinsic skips at a glance.
