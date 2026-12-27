@@ -58,6 +58,8 @@
 	const CELL = 20;          // px square
 	const GAP  = 2;           // px between cells
 	const TIME_W = 56;        // px sticky left time-label
+	const LABEL_LINE = 13;    // px line height of a column label
+	const LABEL_CHAR = 7.5;   // px per 12px monospace character, rounded up across the fallbacks
 
 	let bucket  = $state<Bucket>('5m');
 	let subtab  = $state<SubTab>('radar');
@@ -197,12 +199,21 @@
 	const flatCols = $derived(subgroups.flatMap((g) => g.cols));
 	const colCount = $derived(flatCols.length);
 
-	// Grid total width: time column + cells + gaps + subgroup dividers.
-	// 4px divider after each subgroup except the last.
+	// Height of each column's label once turned 45 degrees, which is also how
+	// far it leans out to the right.
+	const labelSpans = $derived(
+		flatCols.map((c) =>
+			Math.ceil((shortLabel(c).length * LABEL_CHAR + LABEL_LINE) * Math.SQRT1_2))
+	);
+	const labelRowH = $derived(Math.max(0, ...labelSpans) + 4);
+
+	// Grid total width: time column + cells + gaps + subgroup dividers, plus
+	// room for the last label. 6px divider after each subgroup except the last.
 	const gridW = $derived(
 		TIME_W + GAP +
 		flatCols.length * (CELL + GAP) +
-		Math.max(0, subgroups.length - 1) * 6
+		Math.max(0, subgroups.length - 1) * 6 +
+		Math.max(0, (labelSpans.at(-1) ?? 0) - CELL / 2)
 	);
 
 	const cellKey = (c: CheckMeta) => `${c.id}|${c.target}`;
@@ -216,8 +227,8 @@
 	}
 
 	// Targets carrying a reading from BOTH sources in the current tab. Only
-	// these need a tag: a lone column is unambiguous, and these headers are
-	// rotated -45deg and truncated at 68px, so every character is costly.
+	// these need a tag: a lone column is unambiguous, and the longest label
+	// sets the height of the whole header.
 	const pairedTargets = $derived.by(() => {
 		const rc = new Set<string>();
 		const bk = new Set<string>();
@@ -543,7 +554,7 @@
 		<div class="grid-wrap flex-1 overflow-auto">
 			<div class="inline-block min-w-full" style="width: {gridW}px;">
 				<!-- COLUMN HEADER (sticky top) -->
-				<div class="sticky top-0 z-10 border-b border-[var(--color-border)] bg-[var(--color-surface)]">
+				<div class="col-head sticky top-0 z-10 border-b border-[var(--color-border)] bg-[var(--color-surface)]">
 					<!-- Subgroup labels row -->
 					<div class="flex items-end" style="height: 18px;">
 						<div style="width: {TIME_W + GAP}px;" class="shrink-0"></div>
@@ -558,16 +569,19 @@
 						{/each}
 					</div>
 					<!-- Per-check column labels -->
-					<div class="flex items-end pb-1" style="height: 56px;">
+					<div class="flex items-end pb-1" style="height: {labelRowH}px;">
 						<div style="width: {TIME_W + GAP}px;" class="shrink-0"></div>
 						{#each subgroups as sg, gi}
 							{#each sg.cols as col}
 								<div
-									class="num text-[12px] text-[var(--color-default)] leading-[1.05] shrink-0 origin-bottom-left -rotate-45 overflow-hidden whitespace-nowrap"
-									style="width: {CELL + GAP}px; transform-origin: 0 100%;"
+									class="relative shrink-0"
+									style="width: {CELL + GAP}px;"
 									title={prettyCheckLabel(col.id, col.target)}
 								>
-									<span class="inline-block max-w-[68px] truncate">{shortLabel(col)}</span>
+									<span
+										class="num absolute bottom-0 origin-bottom-left -rotate-45 whitespace-nowrap text-[12px] text-[var(--color-default)]"
+										style="left: {CELL / 2 + 4}px; line-height: {LABEL_LINE}px;"
+									>{shortLabel(col)}</span>
 								</div>
 							{/each}
 							{#if gi < subgroups.length - 1}
@@ -650,9 +664,6 @@
 			</div>
 		</div>
 	{/if}
-
-	<!-- Bottom-nav clearance -->
-	<div class="shrink-0" style="height: calc(72px + env(safe-area-inset-bottom, 0px));"></div>
 </div>
 
 <MobileDrillDown
@@ -735,6 +746,13 @@
 	}
 	.grid-wrap::-webkit-scrollbar {
 		height: 4px; width: 4px;
+	}
+	/* A phone on its side has less room than the column header takes, so a
+	   sticky one would cover all of the rows. */
+	@media (max-height: 480px) {
+		.col-head {
+			position: static;
+		}
 	}
 	/* Day separator: the inner grid container is wider than the viewport
 	   (horizontal scroll), so a normal full-width div would render its left

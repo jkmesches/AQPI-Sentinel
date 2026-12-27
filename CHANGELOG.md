@@ -36,6 +36,7 @@ unknown`.
 
 - **A restart during a fleet outage closed the fleet alarm and opened a second one.** After a restart, `layer2.backend.fleet` and `layer2.xband.fleet` often run before the radar checks have reported, and they return a skip. The alarm engine took that skip for a recovery. The skip now has the reason `awaiting_verdicts`, which leaves an open alarm and its hold-down as they are.
 - **An open Timeline could slow the whole dashboard.** The live refresh reloaded the full page every 30 seconds, which is 90 days of runs at the 1-day step, and a query kept running after the browser had given up on it. A few of these could hold all 10 database connections. The refresh now asks for the newest 2 columns, and changing the step or closing the page cancels the query. The Timeline and its CSV report share 2 connections, and their queries stop after 15 and 60 seconds. The phone's uptime page has the same fix. A change to older runs, such as a retroactive reprocess, now shows after a reload.
+- **The phone's uptime page cut its column labels to about three letters.** XSCR, XSCV, and XSCW all read "XSC". The labels now show in full, and the header grows to fit the longest one in the tab.
 
 ## [0.18.0] - 2026-12-23
 
