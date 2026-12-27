@@ -5,11 +5,61 @@ Range bounds are ISO-8601 strings. Filter params are all optional.
 from __future__ import annotations
 import csv
 import io
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
+from typing import TypeVar
 
+import asyncpg
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from ..bounded_reads import (  # noqa: TID252  the package imports relatively
+    BoundedReads,
+    ClientGoneError,
+    ReadTimeoutError,
+)
+
 router = APIRouter(prefix="/api/history")
+
+T = TypeVar("T")
+
+# The bucketed queries read up to 90 days of runs, so together they may hold
+# at most 2 of the pool's 10 connections.
+_GRID_READS = BoundedReads(slots=2)
+# The dashboard gives up on the grid after 15 s (timeline() in
+# frontend/src/lib/api.ts), and nobody reads a later answer.
+_GRID_TIMEOUT_S = 15.0
+# The CSV opens in its own tab and has no limit of its own. The largest ones
+# took about 8 s on a 6.6 M row database.
+_REPORT_TIMEOUT_S = 60.0
+
+
+async def _grid_read(
+    request: Request,
+    read: Callable[[asyncpg.Connection], Awaitable[T]],
+    timeout_s: float,
+) -> T:
+    """Run a bucketed query in one of the grid's slots.
+
+    Args:
+        request: The request being answered.
+        read: The query, given a connection.
+        timeout_s: Seconds allowed, including the wait for a slot.
+
+    Returns:
+        What the query returned.
+
+    Raises:
+        HTTPException: 503 when the time runs out, 499 when the client left.
+    """
+    try:
+        return await _GRID_READS.run(
+            request, request.app.state.store.pool, read, timeout_s=timeout_s
+        )
+    except ReadTimeoutError as e:
+        raise HTTPException(503, f"history query: {e}") from e
+    except ClientGoneError as e:
+        raise HTTPException(499, "client closed the request") from e
+
 
 # Bucket strings the timeline endpoint understands.
 _BUCKETS_S: dict[str, int] = {
@@ -203,7 +253,6 @@ async def history_timeline(
         raise HTTPException(400, "requested span exceeds server cap")
     since_dt = until_snapped - timedelta(seconds=span_s)
 
-    pool = request.app.state.store.pool
     where = ["finished_at >= $2", "finished_at < $3"]
     args: list = [bucket_s, since_dt, until_snapped]
     if stage:
@@ -257,7 +306,14 @@ async def history_timeline(
         "GROUP BY bucket_ts, check_id, target, stage "
         "ORDER BY bucket_ts DESC"
     )
-    rows = await pool.fetch(sql, *args)
+
+    async def read(conn: asyncpg.Connection) -> tuple[list[asyncpg.Record], datetime | None]:
+        return (
+            await conn.fetch(sql, *args),
+            await conn.fetchval("SELECT min(finished_at) FROM check_runs"),
+        )
+
+    rows, oldest_row = await _grid_read(request, read, _GRID_TIMEOUT_S)
 
     # Dense bucket grid even when nothing ran — empty buckets are themselves
     # information, and the client's row count stays predictable.
@@ -303,7 +359,6 @@ async def history_timeline(
     # oldest row we actually hold so the client can stop at the real boundary
     # and say something true about why it stopped — "older data has been
     # offloaded to cold storage" reads very differently from "end of data".
-    oldest_row = await pool.fetchval("SELECT min(finished_at) FROM check_runs")
     older_cursor = (until_snapped - timedelta(seconds=span_s)).isoformat()
     has_older = oldest_row is not None and since_dt > oldest_row
     return {
@@ -350,7 +405,6 @@ async def history_report_csv(
     if span_s > _MAX_SPAN_S:
         raise HTTPException(400, "requested span exceeds server cap (90 days)")
 
-    pool = request.app.state.store.pool
     where = ["finished_at >= $2", "finished_at < $3"]
     args: list = [bucket_s, since_snapped, until_snapped]
     stages = _csv_list(stage)
@@ -393,7 +447,7 @@ async def history_report_csv(
         "GROUP BY bucket_ts, check_id, target, stage "
         "ORDER BY bucket_ts ASC, stage, check_id, target"
     )
-    rows = await pool.fetch(sql, *args)
+    rows = await _grid_read(request, lambda conn: conn.fetch(sql, *args), _REPORT_TIMEOUT_S)
     rank_to_status = {4: "error", 3: "warn", 2: "pass", 1: "skip", 0: "unknown"}
 
     buf = io.StringIO()

@@ -2,6 +2,7 @@
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { api, type CheckMeta, type CheckRun, type TimelineBucket, type TimelineCell } from '$lib/api';
 	import { STATUS_BG, STATUS_WORD, cellFill, cellRatioText } from '$lib/timelineFill';
+	import { fetchNewest, mergeNewest } from '$lib/timelineRefresh';
 	import { prettyCheckLabel, stageLabel, stageColor, fmtAge, statusText, productCategory, PRODUCT_CATEGORY_ORDER, PRODUCT_CATEGORY_LABEL, ALL_STAGES, backendStageOf, isBackendStage } from '$lib/format';
 	import { pairByTarget, endsPairGroup, type Paired } from '$lib/pairing';
 	import DisclosureArrow from '$lib/components/DisclosureArrow.svelte';
@@ -270,51 +271,69 @@
 
 	const cellKey = (col: CheckMeta) => `${col.id}|${col.target}`;
 
+	// Cancels the grid's requests when the step changes or the page closes, so
+	// the server stops queries whose answer nobody will see.
+	let view = new AbortController();
+	let refreshing = false;
+
 	async function loadInitial() {
+		view.abort();
+		view = new AbortController();
+		const { signal } = view;
 		loading = true;
+		loadingMore = false;
 		error = null;
 		try {
-			const [cks, page] = await Promise.all([api.checks(), api.timeline(bucket, cfg.pageLimit)]);
+			const [cks, page] = await Promise.all([
+				api.checks(), api.timeline(bucket, cfg.pageLimit, signal)
+			]);
+			if (signal.aborted) return;
 			columns = cks;
 			buckets = page.buckets;
 			olderCursor = page.older_cursor;
 			oldestAvailable = page.oldest_available ?? oldestAvailable;
 		} catch (e) {
-			error = (e as Error).message;
+			if (!signal.aborted) error = (e as Error).message;
 		} finally {
-			loading = false;
+			if (!signal.aborted) loading = false;
 		}
 	}
 
 	async function loadMore() {
 		if (loadingMore || !olderCursor) return;
+		const { signal } = view;
 		loadingMore = true;
 		try {
-			const page = await api.timeline(bucket, cfg.pageLimit, olderCursor);
+			const page = await api.timeline(bucket, cfg.pageLimit, signal, olderCursor);
+			if (signal.aborted) return;
 			let merged = [...buckets, ...page.buckets];
 			if (merged.length > MAX_BUCKETS) merged = merged.slice(0, MAX_BUCKETS);
 			buckets = merged;
 			olderCursor = page.older_cursor;
 			oldestAvailable = page.oldest_available ?? oldestAvailable;
 		} catch (e) {
-			error = (e as Error).message;
+			if (!signal.aborted) error = (e as Error).message;
 		} finally {
-			loadingMore = false;
+			if (!signal.aborted) loadingMore = false;
 		}
 	}
 
 	async function tickLive() {
-		if (!live || loading) return;
+		if (!live || loading || refreshing) return;
+		const { signal } = view;
+		const grain = bucket;
+		refreshing = true;
 		try {
-			const page = await api.timeline(bucket, cfg.pageLimit);
-			const newest = new Map<string, TimelineBucket>();
-			for (const b of page.buckets) newest.set(b.ts, b);
-			buckets = buckets.map((b) => newest.get(b.ts) ?? b);
-			const have = new Set(buckets.map((b) => b.ts));
-			const prepend = page.buckets.filter((b) => !have.has(b.ts));
-			if (prepend.length) buckets = [...prepend, ...buckets];
+			const page = buckets.length
+				? await fetchNewest(buckets[0].ts, cfg.pageLimit, (n) => api.timeline(grain, n, signal))
+				: null;
+			if (signal.aborted) return;
+			if (page) buckets = mergeNewest(buckets, page.buckets);
+			else void loadInitial();
 		} catch {
-			/* swallow */
+			/* the next tick tries again */
+		} finally {
+			refreshing = false;
 		}
 	}
 
@@ -370,6 +389,7 @@
 		document.addEventListener('visibilitychange', visHandler);
 	});
 	onDestroy(() => {
+		view.abort();
 		if (liveTimer) clearInterval(liveTimer);
 		if (visHandler) document.removeEventListener('visibilitychange', visHandler);
 	});

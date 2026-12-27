@@ -502,6 +502,14 @@ at 15 m grain the snap rounded to 23:00 → failures between 23:00 and
 The dense-bucket loop already tolerates a partial in-flight bucket;
 empty cells during a partial fill are normal.
 
+### Limits on the Timeline's queries
+
+`/api/history/timeline` and `/api/history/report.csv` can read up to 90 days of runs, so both go through `backend/api/bounded_reads.py`. Together they hold at most 2 of the pool's 10 connections. A query is canceled in the database when its client disconnects, or when its time runs out (15 s for the grid, the browser's own limit, and 60 s for the CSV), and the request then gets a 503. The time includes the wait for a connection.
+
+A route that needs to notice a disconnect should wait on `request.receive()`. `request.is_disconnected()` always answers no in this app, because it can't see past an `@app.middleware("http")` function.
+
+The page's live refresh asks for the newest 2 buckets, and for more only when it has fallen behind (`frontend/src/lib/timelineRefresh.ts`). A change to older runs, such as a retroactive reprocess, therefore shows after a reload.
+
 ---
 
 ## What's NOT in the codebase (deliberately)

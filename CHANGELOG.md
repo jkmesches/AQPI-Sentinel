@@ -28,6 +28,15 @@ unknown`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The fleet alarm opens after 5 minutes when all of the X-band radars are silent.** `layer2.backend.fleet` waited for its route's hold-down like any other check, which can be long because a partial outage often clears by itself. The check now times unbroken silence across the whole fleet and opens the same alarm at 5 minutes. With a reading every 2 minutes, it opens about 6 minutes after the first one. A partial outage and the single-radar alarms keep their hold-downs, and no routing change is needed. In a replay of the production record from 2026-10-30 to 2026-12-26, three alarms opened 2, 18, and 22 minutes sooner, and none were added.
+
+### Fixed
+
+- **A restart during a fleet outage closed the fleet alarm and opened a second one.** After a restart, `layer2.backend.fleet` often runs before the radar checks have reported, and it returns a skip. The alarm engine took that skip for a recovery. The skip now has the reason `awaiting_verdicts`, which leaves an open alarm and its hold-down as they are.
+- **An open Timeline could slow the whole dashboard.** The live refresh reloaded the full page every 30 seconds, which is 90 days of runs at the 1-day step, and a query kept running after the browser had given up on it. A few of these could hold all 10 database connections. The refresh now asks for the newest 2 columns, and changing the step or closing the page cancels the query. The Timeline and its CSV report share 2 connections, and their queries stop after 15 and 60 seconds. The phone's uptime page has the same fix. A change to older runs, such as a retroactive reprocess, now shows after a reload.
+
 ## [0.18.0] - 2026-12-23
 
 ### Added

@@ -116,9 +116,13 @@ export function mergeSeries(parts: MetricSeries[]): MetricSeries {
 	return out;
 }
 
-async function get<T>(path: string, timeoutMs = 8000): Promise<T> {
+async function get<T>(path: string, timeoutMs = 8000, cancel?: AbortSignal): Promise<T> {
 	const ctl = new AbortController();
-	const t = setTimeout(() => ctl.abort(), timeoutMs);
+	const abort = () => ctl.abort();
+	const t = setTimeout(abort, timeoutMs);
+	// AbortSignal.any would do this, but iOS Safari has it only from 17.4.
+	if (cancel?.aborted) abort();
+	cancel?.addEventListener('abort', abort);
 	try {
 		// No `credentials: 'include'`: auth rides on the Authorization
 		// header (installFetchPrefix attaches the Bearer token). With
@@ -133,6 +137,7 @@ async function get<T>(path: string, timeoutMs = 8000): Promise<T> {
 		return (await r.json()) as T;
 	} finally {
 		clearTimeout(t);
+		cancel?.removeEventListener('abort', abort);
 	}
 }
 
@@ -175,10 +180,10 @@ export interface TimelinePage {
 export const api = {
 	status:        ()                  => get<StatusRollup>('/api/status'),
 	checks:        ()                  => get<CheckMeta[]>('/api/checks'),
-	timeline:      (bucket: string, limit = 120, until?: string) => {
+	timeline:      (bucket: string, limit: number, cancel: AbortSignal, until?: string) => {
 		const p = new URLSearchParams({ bucket, limit: String(limit) });
 		if (until) p.set('until', until);
-		return get<TimelinePage>(`/api/history/timeline?${p}`, 15000);
+		return get<TimelinePage>(`/api/history/timeline?${p}`, 15000, cancel);
 	},
 	historyRuns:   (check_id: string, target: string, since: string, until: string, limit = 50) => {
 		const p = new URLSearchParams({ check_id, target, since, until, limit: String(limit) });
