@@ -398,3 +398,22 @@ CREATE TABLE IF NOT EXISTS cosmos_skill_gauges (
   tide_p95_m    DOUBLE PRECISION,
   PRIMARY KEY (utc_day, station)
 );
+
+-- =========================================================================
+-- COMPOSITE FILE COUNTS (backend/composite_files/)
+-- =========================================================================
+--
+-- One row per UTC day and composite, for the daily report. `missing` holds the
+-- nominal times with no file. A folder that could not be listed keeps its row
+-- with a `reason` and an empty `missing`, which means unknown, never none.
+-- Rollback: DROP TABLE composite_file_counts;
+CREATE TABLE IF NOT EXISTS composite_file_counts (
+  utc_day       DATE NOT NULL,
+  product       TEXT NOT NULL,
+  expected      INTEGER NOT NULL,
+  missing       TIMESTAMPTZ[] NOT NULL,
+  reason        TEXT,
+  attempts      INTEGER NOT NULL,
+  attempted_at  TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (utc_day, product)
+);

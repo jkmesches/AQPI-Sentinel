@@ -1155,6 +1155,19 @@ COMPOSITE_PRODUCT: str = "comp_ref"
 # positive evidence, since the block appears for every radar that was ingested.
 COMPOSITE_RUN_LOG_DIR: str = "PRODUCTS/Composite_QPE/log_SRI"
 
+# The composites whose files are counted once a day for the daily report
+# (backend/composite_files/): the id a count is stored under, the report's name
+# for it, and its folder relative to backend_root, which holds YYYY/MM/DD
+# folders. The rain-rate composite also feeds the 15-minute and 1-hour totals.
+COMPOSITE_FILE_SETS: dict[str, tuple[str, str]] = {
+    "rain_rate": ("Rain rate", "PRODUCTS/Composite_QPE/composite_SRI"),
+    "reflectivity": ("Reflectivity", "PRODUCTS/Composite_QPE/composite_MAX"),
+}
+# One file per run, named for its nominal time in UTC. On 2026-12-26 the two
+# folders held 701 and 716 of 720, and no other files.
+COMPOSITE_FILE_TS_RE: str = r"^COMP_(\d{8})_(\d{6})\.nc$"
+COMPOSITE_FILE_CADENCE_S: int = 120
+
 # Bound on the per-run log listing. ~720/day x 7 days retained is ~5,000, so
 # this is headroom rather than a limit in normal operation.
 #
@@ -1721,6 +1734,7 @@ if SETTINGS.profile == "xqpi":
     COMPOSITE_RECEIPT_ALT = _xqpi.COMPOSITE_RECEIPT_ALT
     COMPOSITE_RUN_LOG_DIR = _xqpi.COMPOSITE_RUN_LOG_DIR
     COMPOSITE_PRODUCT = _xqpi.COMPOSITE_PRODUCT
+    COMPOSITE_FILE_SETS = _xqpi.COMPOSITE_FILE_SETS
     DROPS_TREE = _xqpi.DROPS_TREE
     COMPOSITE_INPUT_DIR = _xqpi.COMPOSITE_INPUT_DIR
     SITE_NAME = _xqpi.SITE_NAME
@@ -1892,3 +1906,6 @@ COSMOS_SKILL_ENABLED: bool = bool(
     and os.environ.get("SENTINEL_COSMOS_SKILL_ENABLED", "1").strip().lower()
     not in ("0", "false", "no", "off")
 )
+
+# Needs the main archive mounted, and a profile that names composites to count.
+COMPOSITE_COUNT_ENABLED: bool = bool(SETTINGS.backend_root and COMPOSITE_FILE_SETS)

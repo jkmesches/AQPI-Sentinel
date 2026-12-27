@@ -630,6 +630,12 @@ been offline for a continuous 9 h 14 m.
 configured recipients, whether or not the daily send is armed.
 **Preview** renders the current window without sending.
 
+### Composite file counts
+
+Where the main archive is mounted, the report also says how many rain-rate and reflectivity composite files exist for the last finished UTC day, for example "701 of 720, 19 missing, longest gap 07:18 to 07:22". The percentages mostly say how recent a product's newest picture was, and a few missing files may not lower them. `/api/report/daily` lists the missing times under `composites`.
+
+Sentinel lists each folder once, after 02:00 UTC, and tries a failed listing up to twice more that UTC day, an hour apart. Without a count, the report says it is unknown and gives the reason. A report sent before 03:00 UTC covers the day before, since the last one may not be counted yet. Sentinel reads names only, and a file that was cut short still counts as present. The count opens no alarms, and it leaves the report when products are turned off.
+
 ### Which signal each row is built from
 
 Every radar and product is watched twice, and this is where you

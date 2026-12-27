@@ -162,9 +162,30 @@
       </td></tr>
       {% endfor %}
 
+      {% if d.composites %}
+      <!-- Composite files: a count for a finished UTC day, apart from availability. -->
+      <tr><td class="pad" style="padding:18px 24px 6px;">
+        <div class="t-mute" style="font:600 12px/1 {{ F }};color:#6b7280;letter-spacing:.08em;text-transform:uppercase;">
+          Composite files, {{ d.composites.day }} UTC
+        </div>
+      </td></tr>
+      <tr><td class="pad" style="padding:0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+               class="card" style="background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;">
+          {% for r in d.composites.rows %}
+          <tr><td style="padding:14px 16px;{% if not loop.last %}border-bottom:1px solid #e5e7eb;{% endif %}" class="rule">
+            <div class="name t-main" style="font:600 16px/1.3 {{ F }};color:#111827;">{{ r.label }}</div>
+            <div class="desc t-mute" style="font:400 14px/1.5 {{ F }};color:#4b5563;padding-top:5px;">{{ r.description }}</div>
+          </td></tr>
+          {% endfor %}
+        </table>
+      </td></tr>
+      {% endif %}
+
       <!-- Confidence: how much of the window we could actually judge. -->
       <tr><td class="pad" style="padding:18px 24px 0;">
         <div class="t-mute" style="font:400 13px/1.6 {{ F }};color:#6b7280;">
+          {% if availability_note %}{{ availability_note }}<br>{% endif %}
           {{ '{:,}'.format(d.runs) }} checks ·
           {% if d.conclusive_pct is not none %}{{ '%.1f'|format(d.conclusive_pct) }}% conclusive{% endif %}
           {% if d.excluded %}
@@ -173,7 +194,7 @@
              would read as a window in which nothing was wrong. #}
           <br>{{ '{:,}'.format(d.excluded) }} runs are not counted above — the check errored,
           or declined to judge because something it depends on was already down.
-          Every figure in this report comes only from checks that returned
+          Every percentage in this report comes only from checks that returned
           pass, warn or fail.
           {% endif %}
         </div>

@@ -39,8 +39,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import asyncpg
+
 from .alarms.suppression import INCONCLUSIVE_SKIP_REASONS
-from .config import HAS_RADARCA
+from .config import COMPOSITE_COUNT_ENABLED, HAS_RADARCA, SETTINGS
 
 log = logging.getLogger(__name__)
 
@@ -873,6 +875,30 @@ async def _subject_keys(pool, since, until, kind: str) -> set[str]:
     return {r["skey"] for r in rows}
 
 
+#: What a product's percentage means. Readers took 100% for "no file missing".
+AVAILABILITY_NOTE = (
+    "A product's percentage is the share of its checks that passed, which depends mostly on "
+    "how recent its newest picture was. It isn't a count of files, so a few missing ones may "
+    "not lower it."
+)
+
+
+async def _composites(pool: asyncpg.Pool, until: datetime) -> dict[str, Any] | None:
+    """Return the composite file counts, or None where they're off or can't be built."""
+    root = SETTINGS.backend_root
+    if root is None or not COMPOSITE_COUNT_ENABLED:
+        return None
+    try:
+        # Imported here, so that a fault in the feature costs its section and not the app.
+        from .composite_files import task  # noqa: PLC0415  # see above
+
+        sets, rule = task.configured_sets(root), task.configured_rule()
+        return await task.report_counts(pool, until, sets, rule)
+    except Exception:
+        log.exception("digest: no composite file counts in this report")
+        return None
+
+
 async def compute(pool, *, since: datetime, until: datetime,
                   tz: str = "America/Denver", products: bool = True,
                   cfg: dict | None = None) -> dict:
@@ -993,6 +1019,8 @@ async def compute(pool, *, since: datetime, until: datetime,
         "window_label": (f"{until.astimezone(zone):%a %d %b %H:%M %Z}"),
         "radars":   radars,
         "products": prods,
+        # For a finished UTC day, not the report's window. None where nothing is counted.
+        "composites": await _composites(pool, until) if products else None,
         "runs":     runs,
         "excluded": incon,
         "conclusive_pct": (100.0 * (runs - incon) / runs) if runs else None,
@@ -1165,12 +1193,22 @@ def render_text(data: dict[str, Any], public_url: str = "",
                 L.append(f"    {url}")
         L.append("")
 
+    composites = data.get("composites")
+    if composites:
+        L.append(f"COMPOSITE FILES, {composites['day']} UTC")
+        for r in composites["rows"]:
+            L.append(f"  {r['label']}")
+            L.append(f"    {r['description']}")
+        L.append("")
+
+    if data["products"]:
+        L.append(AVAILABILITY_NOTE)
     if data["runs"]:
         L.append(f"{data['runs']:,} checks · {data['conclusive_pct']:.1f}% conclusive")
         if data.get("excluded"):
             L.append(f"{data['excluded']:,} runs are not counted above — the check "
                      f"errored, or declined to judge because something it "
-                     f"depends on was already down. Every figure in this report "
+                     f"depends on was already down. Every percentage in this report "
                      f"comes only from checks that returned pass, warn or fail.")
     return "\n".join(L)
 
@@ -1497,6 +1535,7 @@ def render_html(data: dict[str, Any], public_url: str = "", *,
             compact=is_compact,
             title=title.strip() or default_title(),
             subject=subject_line(data, title),
+            availability_note=AVAILABILITY_NOTE if data["products"] else "",
         # Web-safe stack on purpose. Email clients are inconsistent about
         # system-font keywords, and the long -apple-system stack cost ~3 KB
         # repeated across every row for a difference nobody would notice.

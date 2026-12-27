@@ -489,6 +489,10 @@ COMPOSITE_RUN_LOG_DIR = "PRODUCTS/Composite_QPE/log_SRI"
 # to match PRODUCTS below or the rail has nowhere to put the row.
 COMPOSITE_PRODUCT = "composite_ref"
 
+# No daily file count here. Nobody has measured which of this profile's folders
+# holds one file per run, or how often a run is due.
+COMPOSITE_FILE_SETS: dict[str, tuple[str, str]] = {}
+
 # No DROPS tree on this profile: Gen_X-band_QPE.py is AQPI's. The producer
 # check is gated on this being non-empty rather than on the profile name, so a
 # third profile states its own answer instead of inheriting one. [V]

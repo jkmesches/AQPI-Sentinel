@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Added
+
+- **The daily report counts missing composite files.** A product's percentage mostly says how recent its newest picture was, and a day with missing composites could still read 100%. The report now has a line for the rain-rate composite and one for reflectivity, with the files present, the files missing, and the longest gap on the last finished UTC day. `/api/report/daily` also lists the missing times. The two folders are listed by name once a day, after 02:00 UTC. A listing that fails is tried up to twice more, an hour apart, and without a count the report calls it unknown. The count opens no alarms and doesn't change the percentages. It is off on XQPI and where the main archive isn't mounted. This adds one table, `composite_file_counts`, which the backend creates when it starts.
+
 ### Changed
 
 - **The fleet alarm opens after 5 minutes when all of the X-band radars are silent.** `layer2.backend.fleet` waited for its route's hold-down like any other check, which can be long because a partial outage often clears by itself. The check now times unbroken silence across the whole fleet and opens the same alarm at 5 minutes. With a reading every 2 minutes, it opens about 6 minutes after the first one. A partial outage and the single-radar alarms keep their hold-downs, and no routing change is needed. In a replay of the production record from 2026-10-30 to 2026-12-26, three alarms opened 2, 18, and 22 minutes sooner, and none were added.

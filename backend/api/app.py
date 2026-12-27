@@ -16,7 +16,7 @@ from ..checks.network import NetworkMonitor
 from ..checks.transports import CheckContext
 from ..checks.transports.browser import BrowserClient
 from ..checks.transports.http import HttpClient
-from ..config import COSMOS_SKILL_ENABLED, SETTINGS
+from ..config import COMPOSITE_COUNT_ENABLED, COSMOS_SKILL_ENABLED, SETTINGS
 from ..db.store import Store
 from ..registry import CHECKS, all_stages
 from ..scheduler import Scheduler
@@ -38,6 +38,7 @@ from .routes import upstream as upstream_routes
 from .ws import ConnectionManager, router as ws_router
 
 if TYPE_CHECKING:
+    from ..composite_files.task import CompositeCountTask
     from ..cosmos_skill.task import CosmosSkillTask
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,28 @@ async def _start_cosmos_skill(pool: Pool | None) -> CosmosSkillTask | None:
         await task.start()
     except Exception:
         log.exception("cosmos skill: not started, the rest of sentinel runs without it")
+        return None
+    return task
+
+
+async def _start_composite_count(pool: Pool | None) -> CompositeCountTask | None:
+    """Arm the daily composite file count, or return None when it is off or cannot start.
+
+    Args:
+        pool: The store's connection pool, None before the store connects.
+
+    Returns:
+        The running task, or None.
+    """
+    if pool is None or not COMPOSITE_COUNT_ENABLED or SETTINGS.backend_root is None:
+        return None
+    try:
+        from ..composite_files.task import build_task  # noqa: PLC0415  # inside the guard
+
+        task = build_task(pool, SETTINGS.backend_root)
+        await task.start()
+    except Exception:
+        log.exception("composite count: not started, the rest of sentinel runs without it")
         return None
     return task
 
@@ -227,6 +250,7 @@ async def lifespan(app: FastAPI):
     # nothing it does can stop the app: a failure to arm it is logged and the
     # rest of Sentinel runs without it.
     cosmos_skill = await _start_cosmos_skill(store.pool)
+    composite_count = await _start_composite_count(store.pool)
     try:
         yield
     finally:
@@ -235,6 +259,8 @@ async def lifespan(app: FastAPI):
                 await cosmos_skill.stop()
             except Exception:
                 log.exception("cosmos skill: stopping failed")
+        if composite_count is not None:
+            await composite_count.stop()
         await digest.stop()
         await prewarm.stop()
         await retention.stop()
