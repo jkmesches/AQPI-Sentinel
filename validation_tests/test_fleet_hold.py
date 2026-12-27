@@ -26,6 +26,7 @@ from backend.alarms.engine import AlarmEngine
 from backend.alarms.models import AlertsConfig
 from backend.alarms.suppression import is_inconclusive
 from backend.checks import layer2_backend_radar as lb2
+from backend.checks import layer2_radar as l2
 from backend.checks.base import HOLD_MET, CheckResult, utcnow
 
 START = utcnow().replace(microsecond=0)
@@ -252,6 +253,36 @@ def test_after_a_restart_the_early_opening_takes_one_more_hold(fleet: Fleet) -> 
         _ = fleet.read(SILENT)
     lb2._reset_lb_fleet_state()
     assert [fleet.read(SILENT) for _ in range(4)] == [False, False, False, True]
+
+
+def test_a_restart_keeps_the_radarca_fleet_alarm_open(
+    fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first skip after a restart, for the check on radarca's side."""
+    monkeypatch.setattr(l2, "utcnow", lambda: fleet.now)
+    fleet.store.runs.clear()
+
+    def read(verdict: str | None) -> str:
+        """Take one reading with all radars at one verdict, or with none reporting."""
+        fleet.now += timedelta(seconds=CADENCE_S)
+        if verdict is not None:
+            for radar in sorted(l2.XBAND_FLEET):
+                l2._publish_verdict(radar, verdict, fleet.now)
+        result = asyncio.run(l2.Layer2XbandFleet().run(None))
+        fleet.store.runs.append(result)
+        asyncio.run(fleet.engine.evaluate(result))
+        return result.status
+
+    l2._reset_fleet_state()
+    assert {read("GHOST_UP") for _ in range(17)} == {"fail"}
+    l2._reset_fleet_state()
+    assert read(None) == "skip"
+    assert {read("GHOST_UP") for _ in range(17)} == {"fail"}
+    assert [a["closed_at"] for a in fleet.store.alarms] == [None]
+    l2._reset_fleet_state()
+    assert read("HEALTHY") == "pass"
+    assert fleet.store.alarms[0]["closed_at"] is not None
+    l2._reset_fleet_state()
 
 
 @pytest.mark.parametrize("value", [False, None, "true", 1])

@@ -83,7 +83,7 @@ def main() -> int:
           r.status != "pass",
           "five red radar rows above a green fleet row")
     check("...and says it is awaiting verdicts, with a reason",
-          r.payload.get("reason") == "insufficient_data", str(r.payload))
+          r.payload.get("reason") == "awaiting_verdicts", str(r.payload))
 
     print("\n...and the same scenario where the radars were actually out:")
     # The dangerous direction. Pre-outage verdicts said GHOST_UP, so a raw

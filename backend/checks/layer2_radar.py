@@ -614,7 +614,7 @@ class Layer2XbandFleet(Check):
                 check_id=self.id, target=self.target, stage=self.stage,
                 status="skip", started_at=t0, finished_at=utcnow(),
                 summary=f"awaiting radar verdicts ({len(known)}/{len(XBAND_FLEET)} reported)",
-                payload={"reason": "insufficient_data", "reported": sorted(known)},
+                payload={"reason": "awaiting_verdicts", "reported": sorted(known)},
             )
 
         n, total = len(not_reporting), len(XBAND_FLEET)
