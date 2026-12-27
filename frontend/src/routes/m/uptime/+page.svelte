@@ -61,8 +61,18 @@
 	const LABEL_LINE = 13;    // px line height of a column label
 	const LABEL_CHAR = 7.5;   // px per 12px monospace character, rounded up across the fallbacks
 
-	let bucket  = $state<Bucket>('5m');
-	let subtab  = $state<SubTab>('radar');
+	// The tab, step, and Live setting are kept per browser. They are read here,
+	// because the effects that save them run before onMount and would write the
+	// defaults over the stored choices.
+	function stored(key: string): string | null {
+		try { return localStorage.getItem(`sentinel.muptime.${key}`); } catch { return null; }
+	}
+	function store(key: string, value: string): void {
+		try { localStorage.setItem(`sentinel.muptime.${key}`, value); } catch { /* storage is off */ }
+	}
+
+	let bucket  = $state<Bucket>(BUCKETS.find((b) => b.key === stored('bucket'))?.key ?? '5m');
+	let subtab  = $state<SubTab>(SUBTABS.find((t) => t.key === stored('tab'))?.key ?? 'radar');
 	let columns = $state<CheckMeta[]>([]);
 	let buckets = $state<TimelineBucket[]>([]);
 
@@ -115,7 +125,7 @@
 	let olderCursor = $state<string | null>(null);
 	let loading = $state(true);
 	let loadingMore = $state(false);
-	let live = $state(true);
+	let live = $state(stored('live') !== '0');
 	let error = $state<string | null>(null);
 	let liveTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -322,20 +332,14 @@
 		untrack(() => loadInitial());
 	}
 
-	// Persist subtab + grain + live across reloads, mobile-ergonomic.
-	$effect(() => {
-		try { localStorage.setItem('sentinel.muptime.tab',    subtab); } catch { /* */ }
-	});
-	$effect(() => {
-		try { localStorage.setItem('sentinel.muptime.bucket', bucket); } catch { /* */ }
-	});
-	$effect(() => {
-		try { localStorage.setItem('sentinel.muptime.live',   live ? '1' : '0'); } catch { /* */ }
-	});
+	$effect(() => store('tab', subtab));
+	$effect(() => store('live', live ? '1' : '0'));
+	// Focus mode picks its own step below, which is not the user's choice.
+	$effect(() => { if (!focusCheckId) store('bucket', bucket); });
 
 	// When focus mode toggles on, coarsen the grain so a week of context
 	// fits in one screen of rows. When it toggles off, restore the prior
-	// grain (we persist the user's chosen grain separately for this).
+	// grain.
 	let priorBucket: Bucket | null = null;
 	$effect(() => {
 		const fid = focusCheckId; // reactive read
@@ -356,14 +360,6 @@
 
 	let visHandler: (() => void) | undefined;
 	onMount(() => {
-		try {
-			const t = localStorage.getItem('sentinel.muptime.tab');
-			if (t === 'connectivity' || t === 'products' || t === 'radar') subtab = t;
-			const b = localStorage.getItem('sentinel.muptime.bucket');
-			if (b === '1m' || b === '5m' || b === '15m' || b === '1h') bucket = b;
-			const l = localStorage.getItem('sentinel.muptime.live');
-			if (l === '0') live = false;
-		} catch { /* */ }
 		loadInitial();
 		liveTimer = setInterval(tickLive, 30_000);
 		visHandler = () => {
