@@ -79,9 +79,15 @@
 	let loading       = $state(false);
 	let loadingMore   = $state(false);
 	let error         = $state<string | null>(null);
-	// live = true by default; persisted per-browser so a user's explicit
-	// opt-out survives reloads.
-	let live          = $state(true);
+	// The page's settings are kept per browser. They are read as their state is
+	// created, because the effects that save them run before onMount and would
+	// write the defaults over the stored choices.
+	const stored = (key: string): string | null => {
+		try { return localStorage.getItem(key); } catch { return null; }
+	};
+	const storedFlag = (key: string): boolean => stored(key) === '1';
+	// On unless this browser has turned it off.
+	let live          = $state(stored('sentinel.timeline.live') !== '0');
 	let liveTimer: ReturnType<typeof setInterval> | undefined;
 
 	// asc = oldest on the left, newest on the right (the original layout).
@@ -89,17 +95,12 @@
 	// The API returns buckets newest-first, so asc applies a reverse before
 	// rendering; desc passes them through unchanged. See `orderedBuckets`.
 	type SortOrder = 'asc' | 'desc';
-	let sortOrder = $state<SortOrder>('asc');
+	let sortOrder = $state<SortOrder>(stored('sentinel.timeline.sort') === 'desc' ? 'desc' : 'asc');
 
 	// Hides every check whose readings come from radarca, leaving the
 	// backend's own view and the probes that never call radarca. The backend
 	// decides which checks those are, because L4 reads the mount on one
-	// deployment and radarca on another. Persisted per browser, and read in
-	// the initializer so the effect that saves it cannot run first and write
-	// the default over the stored choice.
-	const storedFlag = (key: string): boolean => {
-		try { return localStorage.getItem(key) === '1'; } catch { return false; }
-	};
+	// deployment and radarca on another.
 	let hideRadarca = $state(storedFlag('sentinel.timeline.hideRadarca'));
 	// Hides the checks that watch a NEXRAD radar, by the backend's `nexrad`
 	// flag, the same set whose alarms never notify. Offered only where the
@@ -369,13 +370,6 @@
 
 	let visHandler: (() => void) | undefined;
 	onMount(() => {
-		try {
-			const s = localStorage.getItem('sentinel.timeline.sort');
-			if (s === 'asc' || s === 'desc') sortOrder = s;
-			const l = localStorage.getItem('sentinel.timeline.live');
-			if (l === '0') live = false;
-			else if (l === '1') live = true;
-		} catch { /* */ }
 		loadInitial();
 		liveTimer = setInterval(tickLive, 30_000);
 		visHandler = () => {

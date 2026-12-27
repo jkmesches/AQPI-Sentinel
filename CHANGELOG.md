@@ -35,6 +35,7 @@ unknown`.
 ### Fixed
 
 - **The legend for the radar rain products had almost no numbers on it.** Its scale is logarithmic, and the numbers were spaced as if it were even, so it read 0, 5, 10, and 20 in with nothing marked below 5. It now has numbers along its whole length, such as 0.1, 0.3, 1, and 3 in.
+- **The desktop Timeline forgot its sort order and Live setting.** It saved both, and then wrote the defaults over them at the next visit. It now keeps them for each browser, as the phone's uptime page has since v0.19.0.
 
 ## [0.19.0] - 2026-12-27
 
