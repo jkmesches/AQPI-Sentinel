@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 
 Status = Literal["pass", "warn", "fail", "skip", "error"]
 
+# Payload key a check sets to True once it has timed a condition itself and the
+# alarm should open now. The alarm engine then skips the route's hold-down for
+# that result.
+HOLD_MET = "hold_met"
+
 
 @dataclass
 class CheckResult:

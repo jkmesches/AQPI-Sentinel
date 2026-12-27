@@ -41,6 +41,7 @@ import asyncio
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any
 
 from ..config import (BACKEND_SOURCE, LB2_FRESHNESS,  # noqa: TID252  module uses relative imports
@@ -49,7 +50,7 @@ from ..config import (BACKEND_SOURCE, LB2_FRESHNESS,  # noqa: TID252  module use
 from ..errors import humanize_error
 from .. import thresholds as _thresholds
 from ..registry import register
-from .base import Check, CheckResult, utcnow
+from .base import HOLD_MET, Check, CheckResult, utcnow
 from .helpers import first_resolvable, headroom, worst_of
 
 FS_TIMEOUT_S = 5.0
@@ -276,6 +277,19 @@ LB_FLEET_SYSTEMIC_EXIT = 1
 # it is why `latched` is reported separately in the payload.
 LB_FLEET_MIN_DWELL_S = 600.0
 
+# How long the whole fleet must be silent, without a break, before the alarm
+# opens ahead of its route's hold-down.
+#
+# Replayed over the 15 production episodes from 2026-10-30 to 2026-12-26, 5 min
+# is reached in three, and those three alarmed anyway when their route's 30 min
+# ran out. 3 min is also reached in the 4 min storage stall of 2026-12-26,
+# which recovered by itself.
+#
+# The check times this itself because the engine's hold-down counts non-pass
+# runs. Those include a 3/5 reading and the dwell after a recovery, when the
+# whole fleet is not silent.
+LB_FLEET_ALL_SILENT_HOLD_S = 300.0
+
 # The verdict vocabulary this side publishes. Deliberately smaller than L2's.
 #
 #   ARRIVING      data is landing within the silence threshold
@@ -305,6 +319,51 @@ _lb_last_verdict: dict[str, tuple[datetime, str]] = {}
 
 _lb_fleet_systemic: bool = False
 _lb_fleet_since: datetime | None = None
+
+
+class _AllSilentRun:
+    """Times the unbroken run of readings with the whole fleet silent.
+
+    A restart clears it, and the run is then timed from the next reading while
+    the route's own hold-down still counts from the first failure. Times come
+    from the monotonic clock, since a step of the wall clock would count as
+    silence.
+    """
+
+    def __init__(self) -> None:
+        """Start with no run in progress."""
+        self._span: tuple[float, float] | None = None
+
+    def clear(self) -> None:
+        """End the run."""
+        self._span = None
+
+    def note(self, now: float, *, all_silent: bool) -> float:
+        """Record one fleet reading.
+
+        Args:
+            now: When the reading was taken, in monotonic seconds.
+            all_silent: Whether the whole fleet was silent in it.
+
+        Returns:
+            Seconds from the run's first reading to this one, or 0.0 when this
+            reading starts a run or is not all-silent.
+        """
+        if not all_silent:
+            self.clear()
+            return 0.0
+        first = now
+        if self._span is not None:
+            began, latest = self._span
+            # Nothing is known about a gap longer than a verdict stays usable,
+            # so the run restarts after a stalled scheduler.
+            if now - latest <= _LB_VERDICT_TTL_S:
+                first = began
+        self._span = (first, now)
+        return now - first
+
+
+_lb_all_silent = _AllSilentRun()
 
 # Whether correlation is possible on this profile at all.
 #
@@ -387,6 +446,7 @@ def _lb_witness(now: datetime) -> str | None:
 def _reset_lb_fleet_state() -> None:
     """Test hook."""
     global _lb_fleet_systemic, _lb_fleet_since
+    _lb_all_silent.clear()
     _lb_last_verdict.clear()
     _lb_fleet_systemic = False
     _lb_fleet_since = None
@@ -628,6 +688,10 @@ class Layer2BackendFleetCheck(Check):
     LB_FLEET_SYSTEMIC_EXIT, and for at least LB_FLEET_MIN_DWELL_S regardless.
     See the constants for why both exist.
 
+    Once the whole fleet has been silent for LB_FLEET_ALL_SILENT_HOLD_S, the
+    payload sets HOLD_MET and the alarm opens without waiting for its route's
+    hold-down.
+
     What this check can say that the L2 one cannot: CBAND reads a different
     tree on a different mount, so its verdict localises the fault. See the
     block comment above LB_FLEET_CHECK_ID.
@@ -642,7 +706,7 @@ class Layer2BackendFleetCheck(Check):
     # Independent of radarca, like every check in this module.
     depends_on: list[str] = []
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.source_tag, self.source_label = BACKEND_SOURCE
 
     async def run(self, ctx) -> CheckResult:
@@ -657,16 +721,18 @@ class Layer2BackendFleetCheck(Check):
         # No verdicts yet (fresh boot, or this check ran before its peers).
         # Skip rather than assert health from an absence of evidence.
         if len(known) < LB_FLEET_SYSTEMIC_ENTER:
+            _lb_all_silent.clear()
             return CheckResult(
                 check_id=self.id, target=self.target, stage=self.stage,
                 status="skip", started_at=t0, finished_at=utcnow(),
                 summary=(f"awaiting radar verdicts "
                          f"({len(known)}/{len(LB_FLEET)} reported)"),
-                payload={"reason": "insufficient_data",
+                payload={"reason": "awaiting_verdicts",
                          "reported": sorted(known)},
             )
 
         n, total = len(not_arriving), len(LB_FLEET)
+        all_silent_s = _lb_all_silent.note(monotonic(), all_silent=n == total)
 
         global _lb_fleet_systemic, _lb_fleet_since
         held_for = ((now - _lb_fleet_since).total_seconds()
@@ -753,6 +819,8 @@ class Layer2BackendFleetCheck(Check):
             summary=summary,
             payload={"not_arriving": sorted(not_arriving), "n": n, "of": total,
                      "systemic": systemic, "latched": latched,
+                     "all_silent_s": round(all_silent_s, 1),
+                     HOLD_MET: all_silent_s >= LB_FLEET_ALL_SILENT_HOLD_S,
                      "enter_at": LB_FLEET_SYSTEMIC_ENTER,
                      "exit_at": LB_FLEET_SYSTEMIC_EXIT,
                      "witness": LB_FLEET_WITNESS, "witness_verdict": witness,

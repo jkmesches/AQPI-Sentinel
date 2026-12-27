@@ -49,6 +49,7 @@ The code lives in `backend/alarms/`:
    - If `result.status` is `pass`, or an **intrinsic** skip (the check
      ran and legitimately had nothing to assess), and an alarm is open
      for this check_id+target, close it.
+   - If no alarm is open and the problem has lasted less than the route's hold-down, wait. A check that times a condition itself can set `hold_met: true` in its payload to open its alarm at once. `layer2.backend.fleet` does this after all of the X-band radars have been silent for 5 unbroken minutes (`LB_FLEET_ALL_SILENT_HOLD_S`), and a partial outage still waits for the route.
    - Otherwise, compute the initial severity from the status
      (`severity_for_status`), compute suppression (any unhealthy
      ancestor in `depends_on`?), and `store.open_alarm(...)`.

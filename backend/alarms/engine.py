@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import asyncpg
 
+from ..checks.base import HOLD_MET  # noqa: TID252  the package imports relatively throughout
 from ..config import RECORD_ONLY_TRIAL_CHECKS  # noqa: TID252  the package imports relatively throughout
 from ..registry import CHECKS
 
@@ -276,7 +277,8 @@ class AlarmEngine:
         The route is resolved from the result rather than from an alarm row,
         because there is no alarm row yet; that is the decision being made.
         Fails open: a lookup that raises lets the alarm open, since a
-        hold-down must never swallow a real alarm.
+        hold-down must never swallow a real alarm. A result whose payload
+        sets HOLD_MET was already held by its own check, and opens at once.
 
         Args:
             result: The CheckResult being evaluated.
@@ -287,6 +289,8 @@ class AlarmEngine:
         Returns:
             True to hold the alarm back for now.
         """
+        if result.payload.get(HOLD_MET) is True:
+            return False
         hold_s = self.cfg.hold_down_for(
             self.router.match(
                 {"check_id": result.check_id, "target": result.target,

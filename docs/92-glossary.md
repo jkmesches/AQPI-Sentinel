@@ -356,6 +356,7 @@ them:
 | `upstream_unhealthy` | [Cascade demote](#cascade-demote) — an ancestor was unhealthy at this run's `finished_at`. | **None** — inconclusive |
 | `local_dns_error` | Local DNS resolution flake. Detected via `_is_local_dns_error` or `_summary_looks_like_dns`. | **None** — inconclusive |
 | `local_network_offline` | Network monitor said the host's own internet was down. | **None** — inconclusive |
+| `awaiting_verdicts` | `layer2.backend.fleet` ran before enough radar checks had reported, as after a restart. | **None** — inconclusive |
 | `source_out_of_window` | The check's input is too old, or dated ahead of this host. | **None** — inconclusive |
 | `echo_undecided` | Too little rain over a radar, or too short a silence, for its [echo check](09-radar-no-echo.md) to judge it. | **None** — inconclusive |
 | `echo_on_trial` | An echo check that is still on trial. The payload's `would_return` holds its verdict. | **None** — inconclusive |
