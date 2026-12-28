@@ -1,26 +1,30 @@
 /**
- * Which units a product can be shown in, and which of them are current.
+ * Which units a product can be shown in, and which images show them.
  *
- * Six of AQPI's products publish a second unit as its own subtree. Three of
- * those subtrees stopped being written on 2026-09-30 while the canonical
- * one kept updating every two minutes, so a plain toggle would hand the
- * reader rainfall seven weeks old looking exactly like this hour's. The
- * backend therefore sends what the mount held for each unit, and this
- * module keeps that next to the choice rather than behind it.
+ * Six of AQPI's products have a second unit. The three forecast products
+ * publish images in both. The three radar rain products publish inches only
+ * since 2026-09-30, when their millimeter images were dropped on purpose, so
+ * their millimeters are read off the inch images and converted. The old
+ * millimeter images are still on disk and look exactly like current ones,
+ * so the backend says where each unit comes from and `imageUnit` decides
+ * what to request.
  *
- * These notes are the only warning there is. The stale-composite banner
- * reads the backend's L1 verdict for the product, and the L1 checks read
- * the canonical unit by design, so it stays quiet while a stale alternate
- * unit fills the screen. MapView therefore puts a note on the map as well
- * as on the control, since the layers panel collapses and the map is what
- * the reader is looking at.
+ * A unit can also be recorded stale, and the notes here are the only warning
+ * for one. The stale-composite banner reads the backend's L1 verdict for the
+ * product, and the L1 checks read the canonical unit by design, so it stays
+ * quiet while a stale alternate unit fills the screen. MapView puts the note
+ * on the map as well as on the control, since the layers panel collapses and
+ * the map is what the reader is looking at.
  */
 
 /** What `/api/version` sends per product. */
 export interface ProductUnits {
 	/** The labels, canonical first. */
 	units: readonly string[];
-	/** Label to "live" or "stale:YYYY-MM-DD", as the mount was last read. */
+	/**
+	 * Label to "live", "stale:YYYY-MM-DD", or "converted:UNIT" for a unit
+	 * shown from another unit's images.
+	 */
 	state: Readonly<Record<string, string>>;
 }
 
@@ -29,13 +33,18 @@ export type UnitTable = Readonly<Record<string, ProductUnits>>;
 
 /** One entry in the unit control. */
 export interface UnitChoice {
-	/** The label the API takes. */
+	/** The label the reader picks. */
 	key: string;
-	/** Whether the published subtree was current when it was last read. */
+	/** Whether the images it is shown from were current when last read. */
 	live: boolean;
-	/** The date it stopped, for a unit that is not live. */
+	/** The date those images stopped, when they are not live. */
 	since: string | null;
+	/** The unit whose images are converted for this one, or null. */
+	from: string | null;
 }
+
+const CONVERTED = 'converted:';
+const STALE = 'stale:';
 
 /**
  * The units one product offers.
@@ -55,11 +64,18 @@ export function unitChoices(
 	const entry = table?.[product];
 	if (!entry || entry.units.length < 2) return [];
 	return entry.units.map((key) => {
-		const state = entry.state[key] ?? '';
+		const own = entry.state[key] ?? '';
+		const named = own.startsWith(CONVERTED) ? own.slice(CONVERTED.length) : null;
+		// A source the product doesn't have can't be requested, so the unit
+		// falls through to "not published".
+		const from = named !== null && entry.units.includes(named) ? named : null;
+		// A converted unit is as current as the images it is read from.
+		const state = from === null ? own : entry.state[from] ?? '';
 		return {
 			key,
 			live: state === 'live',
-			since: state.startsWith('stale:') ? state.slice('stale:'.length) : null
+			since: state.startsWith(STALE) ? state.slice(STALE.length) : null,
+			from
 		};
 	});
 }
@@ -79,6 +95,22 @@ export function defaultUnit(choices: readonly UnitChoice[]): string | null {
 }
 
 /**
+ * The unit whose steps and images to request for the one on screen.
+ *
+ * @param choices What the product offers.
+ * @param unit The selected label, or null.
+ * @returns The label the API takes, or null for the canonical images, which
+ *     is also the answer for a unit the product doesn't have.
+ */
+export function imageUnit(
+	choices: readonly UnitChoice[],
+	unit: string | null
+): string | null {
+	const choice = choices.find((c) => c.key === unit);
+	return choice ? choice.from ?? choice.key : null;
+}
+
+/**
  * What to say beside a unit that is not current, or null when it is.
  *
  * @param choices What the product offers.
@@ -95,6 +127,20 @@ export function unitNote(
 	return choice.since
 		? `not published since ${choice.since}`
 		: 'not published';
+}
+
+/**
+ * The tooltip on one unit's button.
+ *
+ * @param choice The unit.
+ * @returns Where its numbers come from, or why they are not current.
+ */
+export function unitTitle(choice: UnitChoice): string {
+	const note = unitNote([choice], choice.key);
+	if (note) return `${choice.key}: ${note}`;
+	return choice.from
+		? `${choice.key}: converted from the current ${choice.from} images`
+		: `${choice.key}: published and current`;
 }
 
 /**

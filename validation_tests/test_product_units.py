@@ -8,7 +8,9 @@ Offering a toggle over those is slice 7 of the map console plan.
 Reading the mount on 2026-11-21 turned up two reasons a plain toggle would
 lie. Three of the six stopped writing their millimeter subtree on
 2026-09-30 while still writing inches every two minutes, so switching units
-on those would show rainfall seven weeks old with nothing saying so. And
+on those would show rainfall seven weeks old with nothing saying so. Those
+three were dropped on purpose, and the console now converts the inch frames
+for them, so their state names the unit they are converted from. And
 temperature's second subtree is not a second unit at all: all twelve of its
 ``Deg`` frames were byte-identical to its ``F`` frames, so a toggle there
 would move nothing while implying it had.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -39,6 +42,14 @@ EXPECTED_AQPI: dict[str, dict[str, str]] = {
     "fcst_total_precip":     {"in": "in", "mm": "mm"},
     "fcst_total_precip_cum": {"in": "in", "mm": "mm"},
     "fcst_precip_rate":      {"in/h": "in", "mm/h": "mm"},
+}
+
+# The products whose millimeter frames were dropped on purpose, with the unit
+# whose frames the console converts for them.
+EXPECTED_CONVERTED: dict[str, str] = {
+    "qpe_15min": "in",
+    "qpe_1hr": "in",
+    "precip_rate_radar": "in/h",
 }
 
 # Products that look like they have units and do not.
@@ -156,6 +167,29 @@ def check_refusals(cfg: Any, fails: list[str]) -> None:
                      f"instead of refusing")
 
 
+def state_problem(state: dict[str, str], label: str) -> str | None:
+    """Say what is wrong with one unit's recorded state.
+
+    Args:
+        state: One product's states, by unit label.
+        label: The unit to look at.
+
+    Returns:
+        The problem, or None when the state is usable.
+    """
+    value = state.get(label)
+    if not value:
+        return "no recorded state"
+    if value == "live" or re.fullmatch(r"stale:\d{4}-\d{2}-\d{2}", value):
+        return None
+    if not value.startswith("converted:"):
+        return f"state {value!r} is not 'live', 'stale:YYYY-MM-DD' or 'converted:UNIT'"
+    source = value.removeprefix("converted:")
+    if state.get(source) != "live":
+        return f"converted from {source!r}, which is recorded as {state.get(source)!r} and not live"
+    return None
+
+
 def check_state(cfg: Any, fails: list[str]) -> None:
     """Every offered unit carries what the mount held when it was read.
 
@@ -166,34 +200,30 @@ def check_state(cfg: Any, fails: list[str]) -> None:
         cfg: The loaded config module.
         fails: Collects failure messages.
     """
-    stale = 0
+    converted: dict[str, str] = {}
     for pid in EXPECTED_AQPI:
         state = cfg.PRODUCT_UNIT_STATE.get(pid)
         if not state:
             fails.append(f"{pid}: offers units with no recorded state")
             continue
         for label in cfg.product_units(pid):
-            value = state.get(label)
-            if not value:
-                fails.append(f"{pid}/{label}: no recorded state")
-            elif value == "live":
-                pass
-            elif value.startswith("stale:") and len(value) == len("stale:") + 10:
-                stale += 1
-            else:
-                fails.append(f"{pid}/{label}: state {value!r} is neither "
-                             f"'live' nor 'stale:YYYY-MM-DD'")
+            problem = state_problem(state, label)
+            if problem:
+                fails.append(f"{pid}/{label}: {problem}")
+            if state.get(label, "").startswith("converted:"):
+                converted[pid] = state[label].removeprefix("converted:")
         canonical = cfg.product_units(pid)[0]
         if state.get(canonical) != "live":
             fails.append(
                 f"{pid}: the canonical unit {canonical!r} is recorded as "
                 f"{state.get(canonical)!r}; the L1 thresholds are "
                 f"characterized against it")
-    if stale == 0:
+    if converted != EXPECTED_CONVERTED:
         fails.append(
-            "no unit is recorded stale, though three were on 2026-11-21; "
-            "if the mount caught up, reread it and update the dates rather "
-            "than deleting the check")
+            f"converted units are {converted}, expected {EXPECTED_CONVERTED}; "
+            f"the forecast products publish their own millimeter frames and "
+            f"the radar rain products stopped on 2026-09-30"
+        )
 
 
 def main() -> int:

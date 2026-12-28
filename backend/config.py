@@ -206,21 +206,25 @@ _warn_renamed_recentfiles()
 # 2026-11-21.
 #
 # PRODUCT_UNIT_STATE below records which of these the deployment keeps
-# current, because three of them it does not, and a unit picker that offers
-# a subtree nobody writes any more hands the reader 51-day-old rainfall
-# looking exactly like this hour's.
+# current, because three of them it does not, and an old subtree's frames
+# look exactly like this hour's.
 UNITS_DEPTH = {"in": "in", "mm": "mm"}
 UNITS_RATE = {"in/h": "in", "mm/h": "mm"}
 
-# What the mount actually holds per product and unit, read on 2026-11-21.
-# "live" means the subtree was written within the hour; "stale" carries the
-# date it stopped. A stale unit is still offered, since the step list it
-# returns carries its own timestamps and the console's stale banner reads
-# them, but it is recorded here so the picker can say so first.
+# Where each product's units come from, last read on 2026-12-28.
+#
+# "live" is a subtree that is being written. "converted:<unit>" is a unit the
+# console shows by requesting the named unit's frames and converting the
+# numbers. "stale:YYYY-MM-DD" is a subtree that stopped on that date, which
+# the picker still offers with a warning.
+#
+# The radar rain products are converted because their millimeter frames were
+# dropped on purpose on 2026-09-30 and won't be restored. The old ones are
+# still on disk, and a request that names "mm" still gets them.
 PRODUCT_UNIT_STATE: dict[str, dict[str, str]] = {
-    "qpe_15min":              {"in": "live", "mm": "stale:2026-09-30"},
-    "qpe_1hr":                {"in": "live", "mm": "stale:2026-09-30"},
-    "precip_rate_radar":      {"in/h": "live", "mm/h": "stale:2026-09-30"},
+    "qpe_15min":              {"in": "live", "mm": "converted:in"},
+    "qpe_1hr":                {"in": "live", "mm": "converted:in"},
+    "precip_rate_radar":      {"in/h": "live", "mm/h": "converted:in/h"},
     "fcst_total_precip":      {"in": "live", "mm": "live"},
     "fcst_total_precip_cum":  {"in": "live", "mm": "live"},
     "fcst_precip_rate":       {"in/h": "live", "mm/h": "live"},

@@ -2,27 +2,28 @@
 //
 // Run:  node validation_tests/js/run_map_units.mjs
 //
-// The hazard here is not picking the wrong unit, it is picking a unit whose
-// subtree nobody writes any more. Three of AQPI's six multi-unit products
-// stopped writing millimeters on 2026-09-30 while still writing inches every
-// two minutes, so a toggle that treated the two alike would hand the reader
-// rainfall seven weeks old looking exactly like this hour's.
+// The hazard here is requesting images nobody writes any more. Three of
+// AQPI's six multi-unit products stopped publishing millimeters on
+// 2026-09-30, and the old images are still served, so asking for "mm" there
+// hands the reader rainfall months old looking exactly like this hour's.
+// Those three are converted from the inch images instead.
 //
-// The payload below is what backend/config.py produces for the aqpi profile;
-// validation_tests/test_product_units.py checks it against the mount.
+// TABLE is what backend/config.py produces for the aqpi profile. STALE is
+// the table a backend from before the conversion sends, and the shape any
+// subtree that stops later will have.
 
 const TABLE = {
   qpe_15min: {
     units: ['in', 'mm'],
-    state: { in: 'live', mm: 'stale:2026-09-30' }
+    state: { in: 'live', mm: 'converted:in' }
   },
   qpe_1hr: {
     units: ['in', 'mm'],
-    state: { in: 'live', mm: 'stale:2026-09-30' }
+    state: { in: 'live', mm: 'converted:in' }
   },
   precip_rate_radar: {
     units: ['in/h', 'mm/h'],
-    state: { 'in/h': 'live', 'mm/h': 'stale:2026-09-30' }
+    state: { 'in/h': 'live', 'mm/h': 'converted:in/h' }
   },
   fcst_total_precip: {
     units: ['in', 'mm'],
@@ -34,8 +35,17 @@ const TABLE = {
   }
 };
 
+const STALE = {
+  qpe_1hr: {
+    units: ['in', 'mm'],
+    state: { in: 'live', mm: 'stale:2026-09-30' }
+  }
+};
+
 export function runTests(mod) {
-  const { unitChoices, defaultUnit, unitNote, resolveUnit } = mod;
+  const {
+    unitChoices, defaultUnit, imageUnit, unitNote, unitTitle, resolveUnit
+  } = mod;
   const failures = [];
   const check = (label, cond, detail = '') => {
     console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? `  — ${detail}` : ''}`);
@@ -66,20 +76,65 @@ export function runTests(mod) {
       unitChoices({ x: { units: [], state: {} } }, 'x').length === 0);
   }
 
-  console.log('\nthe stale units are the ones the mount said:');
+  console.log('\nthe images requested are the current ones:');
   {
-    // The regression. A state that stops travelling with the choice turns
-    // every unit into one that looks current.
-    for (const [pid, want] of [['qpe_15min', false], ['qpe_1hr', false],
-      ['precip_rate_radar', false], ['fcst_total_precip', true],
-      ['fcst_precip_rate', true]]) {
-      const second = unitChoices(TABLE, pid)[1];
-      check(`${pid}: its second unit is ${want ? 'live' : 'stale'}`,
-        second.live === want, `live=${second.live} since=${second.since}`);
+    for (const [pid, unit, want] of [
+      ['qpe_15min', 'mm', 'in'], ['qpe_1hr', 'mm', 'in'],
+      ['precip_rate_radar', 'mm/h', 'in/h'],
+      ['qpe_1hr', 'in', 'in'], ['precip_rate_radar', 'in/h', 'in/h'],
+      ['fcst_total_precip', 'mm', 'mm'], ['fcst_precip_rate', 'mm/h', 'mm/h']
+    ]) {
+      const got = imageUnit(unitChoices(TABLE, pid), unit);
+      check(`${pid} in ${unit} asks for ${want}`, got === want, String(got));
     }
-    check('every canonical unit is live',
-      Object.keys(TABLE).every((p) => unitChoices(TABLE, p)[0].live));
-    const mm = unitChoices(TABLE, 'qpe_1hr')[1];
+    check('no unit asks for the canonical images',
+      imageUnit(unitChoices(TABLE, 'qpe_1hr'), null) === null);
+    check('a product with no units asks for none',
+      imageUnit([], 'mm') === null);
+    check('a unit left over from another product asks for none',
+      imageUnit(unitChoices(TABLE, 'qpe_1hr'), 'mm/h') === null);
+    check('a stale unit still asks for its own images',
+      imageUnit(unitChoices(STALE, 'qpe_1hr'), 'mm') === 'mm');
+  }
+
+  console.log('\na converted unit is as current as its source:');
+  {
+    for (const pid of Object.keys(TABLE)) {
+      const c = unitChoices(TABLE, pid);
+      check(`${pid}: both units are live and neither warns`,
+        c.every((u) => u.live && u.since === null
+          && unitNote(c, u.key) === null));
+    }
+    const old = unitChoices({ x: { units: ['in', 'mm'],
+      state: { in: 'stale:2026-12-01', mm: 'converted:in' } } }, 'x');
+    check('a stale source makes the converted unit stale too',
+      unitNote(old, 'mm') === 'not published since 2026-12-01',
+      String(unitNote(old, 'mm')));
+    const lost = unitChoices({ x: { units: ['in', 'mm'],
+      state: { in: 'live', mm: 'converted:cm' } } }, 'x');
+    check('a source the product does not have is not live',
+      lost[1].live === false && lost[1].from === null);
+    check('and is never requested', imageUnit(lost, 'mm') !== 'cm');
+  }
+
+  console.log('\nthe button says where the numbers come from:');
+  {
+    const title = (t, pid, i) => unitTitle(unitChoices(t, pid)[i]);
+    check('converted', title(TABLE, 'qpe_1hr', 1)
+      === 'mm: converted from the current in images',
+      title(TABLE, 'qpe_1hr', 1));
+    check('published', title(TABLE, 'fcst_total_precip', 1)
+      === 'mm: published and current', title(TABLE, 'fcst_total_precip', 1));
+    check('stale', title(STALE, 'qpe_1hr', 1)
+      === 'mm: not published since 2026-09-30', title(STALE, 'qpe_1hr', 1));
+  }
+
+  console.log('\na stale unit is the one the backend said:');
+  {
+    // A state that stops travelling with the choice turns every unit into
+    // one that looks current.
+    const mm = unitChoices(STALE, 'qpe_1hr')[1];
+    check('it is not live', mm.live === false);
     check('a stale unit carries the date it stopped',
       mm.since === '2026-09-30', String(mm.since));
     check('a live unit carries no date',
@@ -113,7 +168,7 @@ export function runTests(mod) {
 
   console.log('\nthe warning appears only where it should:');
   {
-    const q = unitChoices(TABLE, 'qpe_1hr');
+    const q = unitChoices(STALE, 'qpe_1hr');
     check('the live unit says nothing', unitNote(q, 'in') === null);
     check('the stale one names the date',
       unitNote(q, 'mm') === 'not published since 2026-09-30',

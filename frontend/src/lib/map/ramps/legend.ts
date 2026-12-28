@@ -394,6 +394,11 @@ export function fitTicks(
 			label: segmentLabel(t.value)
 		})), lengthPx, charPx, gapChars);
 	}
+	// A round step on a log bar crowds the top and rounds the low end away:
+	// the rain bar in millimeters came out as 0, 200 and 508.
+	if (ramp.scale === 'log') {
+		return thinToFit(decadeTicks(ramp), lengthPx, charPx, gapChars);
+	}
 
 	// A label is at least one character wide, so a bar of lengthPx holds at
 	// most lengthPx/charPx of them, and any step finer than this cannot fit

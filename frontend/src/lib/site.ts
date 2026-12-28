@@ -133,14 +133,10 @@ export interface SiteMap {
 	 */
 	momentPrefixes: MomentPrefixes | null;
 	/**
-	 * Product id to the units it publishes, canonical first, and what the
-	 * mount held for each when it was last read.
+	 * Product id to the units it can be shown in, canonical first, and
+	 * where each one comes from. $lib/map/units reads the states.
 	 *
-	 * Only products with a real second unit appear. Three of AQPI's six
-	 * stopped writing their millimeter subtree on 2026-09-30 while still
-	 * writing inches every two minutes, so the state travels with the
-	 * choice: a picker that offered both without saying so would hand the
-	 * reader rainfall seven weeks old.
+	 * Only products with a real second unit appear.
 	 *
 	 * Null means the backend did not say, and no unit control is offered.
 	 */

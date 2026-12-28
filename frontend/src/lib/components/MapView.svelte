@@ -23,8 +23,9 @@
 	import { momentChoices, momentDisplay, defaultMoment,
 	         prefixFor } from '$lib/map/moments';
 	import { rampFor, rampForProduct, tiltRampFor } from '$lib/map/ramps/registry';
+	import { rampInUnit } from '$lib/map/ramps/convert';
 	import { PALETTE, verdictColors } from '$lib/palette';
-	import { unitChoices, defaultUnit, unitNote,
+	import { unitChoices, defaultUnit, imageUnit, unitNote, unitTitle,
 	         resolveUnit } from '$lib/map/units';
 	import { decodeLink, encodeLink, hasAny, stepForTime,
 	         linkOverlayNames, mergeQuery, STEP_TOLERANCE_MS,
@@ -543,16 +544,23 @@
 	// Which unit the composite is shown in. Null for a product published in
 	// one unit, which leaves the parameter off the request.
 	//
-	// Deliberately not stored in prefs. Three of the six multi-unit
-	// products have a subtree nobody has written since 2026-09-30, and a
-	// stored unit would restore one of those silently on the next visit,
-	// with the reader no longer remembering they chose it. Every load
-	// starts on the canonical unit, which is the live one and the one the
-	// L1 checks measure. Slice 8 puts it in the permalink instead, where
-	// it is visible and shared on purpose.
+	// Deliberately not stored in prefs. Every load starts on the canonical
+	// unit, which is the one the L1 checks measure, so a reader never meets
+	// a unit they no longer remember choosing. The permalink carries it
+	// instead, where it is visible and shared on purpose.
 	let currentUnit = $state<string | null>(null);
 	const unitOptions = $derived(unitChoices(productUnits, composite));
 	const unitWarning = $derived(unitNote(unitOptions, currentUnit));
+	// The unit to request steps and frames in, which differs from the one
+	// on screen where the product's millimeters are converted from inches.
+	const frameUnit = $derived(imageUnit(unitOptions, currentUnit));
+	// The composite's color table, in the unit on screen.
+	const compositeRamp = $derived.by(() => {
+		if (composite === 'none') return null;
+		const painted = rampForProduct(composite, frameUnit);
+		if (!painted || !currentUnit || currentUnit === frameUnit) return painted;
+		return rampInUnit(painted, currentUnit);
+	});
 	// A unit belongs to one product. Carrying "mm/h" across to a product
 	// whose units are "in" and "mm" would send a label the backend answers
 	// 400 to, so the selection is re-resolved against each new product.
@@ -1039,6 +1047,20 @@
 	}
 
 	/**
+	 * Show the composite in another unit.
+	 *
+	 * Clears the readout, which on a touch screen stays up after the tap
+	 * and would keep the old unit's number beside the new legend.
+	 *
+	 * @param unit The label the reader picked.
+	 */
+	function pickUnit(unit: string): void {
+		currentUnit = unit;
+		readoutValue = null;
+		readoutAt = null;
+	}
+
+	/**
 	 * What this pane's imagery says at one ground point.
 	 *
 	 * Split out of readAt so a pane can answer for a point the pointer
@@ -1074,9 +1096,8 @@
 	function readableOverlays(): ReadableOverlay[] {
 		void radarFramesAt;
 		const out: ReadableOverlay[] = [];
-		const compRamp = composite !== 'none' ? rampForProduct(composite, currentUnit) : null;
-		if (compRamp && compFrame && layerOpacity.composite > 0) {
-			out.push({ layerId: 'comp-overlay-layer', ramp: compRamp, from: compSampler,
+		if (compositeRamp && compFrame && layerOpacity.composite > 0) {
+			out.push({ layerId: 'comp-overlay-layer', ramp: compositeRamp, from: compSampler,
 				extent: compFrame.extent });
 		}
 		if (overlayOpacity <= 0) return out;
@@ -1200,7 +1221,7 @@
 		if (radarsRamp && map && anyAbove(map.getLayersOrder(), 'comp-overlay-layer', over)) {
 			return radarsRamp;
 		}
-		return rampForProduct(composite, currentUnit);
+		return compositeRamp;
 	});
 
 	// The one scale the radars (or a tilt) on screen share, or null.
@@ -1888,7 +1909,7 @@
 				// A millimeter manifest lists different frames at different
 				// times, so mixing the two picks a step by an index that
 				// means something else.
-				const wantUnit = currentUnit;
+				const wantUnit = frameUnit;
 				const r = await fetch(apiUrl(compositeStepsPath(want, wantUnit)));
 				const j = await r.json();
 				if (token !== stepsToken) return;
@@ -2046,7 +2067,7 @@
 		// genuine refresh of the live frame — same mechanism as xbandScanUrl.
 		const url = apiUrl(compositeImagePath({
 			product: composite, step: stepIdx,
-			ts: steps[stepIdx]?.ts, buster: _forceBuster, unit: currentUnit
+			ts: steps[stepIdx]?.ts, buster: _forceBuster, unit: frameUnit
 		}));
 		const coords = extentCorners(e);
 		// Preload first so the inflate+premultiply lands off the main path,
@@ -2057,7 +2078,7 @@
 		// held. The image is already here, so this costs a draw rather
 		// than a second fetch and decode.
 		compFrame = compSampler.draw(ok)
-			? { extent: e, product: composite, unit: currentUnit }
+			? { extent: e, product: composite, unit: frameUnit }
 			: null;
 		return () => {
 			if (!map) return;
@@ -3201,7 +3222,7 @@
 
 	$effect(() => {
 		void composite;
-		void currentUnit;               // a unit has its own manifest
+		void frameUnit;                 // a published unit has its own manifest
 		void activeRadars.length;       // crossing 0↔N flips manifest source
 		void currentMoment;
 		void nexradEnabled;             // toggling NEXRAD when nothing else is on
@@ -4953,10 +4974,8 @@
 								class="num flex-1 py-0.5 text-[12px] font-medium transition-colors {currentUnit === u.key
 									? 'bg-[var(--color-ok)]/20 text-[var(--color-bright)] ring-1 ring-inset ring-[var(--color-ok)]/70'
 									: 'text-[var(--color-muted)] hover:bg-[var(--color-elevated)]/50 hover:text-[var(--color-default)]'}"
-								title={u.live
-									? `${u.key} — published and current`
-									: `${u.key} — ${u.since ? `not published since ${u.since}` : 'not published'}`}
-								onclick={() => { currentUnit = u.key; }}
+								title={unitTitle(u)}
+								onclick={() => pickUnit(u.key)}
 							>
 								{u.key}{u.live ? '' : ' ⚠'}
 							</button>

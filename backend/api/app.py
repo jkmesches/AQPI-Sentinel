@@ -373,17 +373,15 @@ def create_app() -> FastAPI:
                 # C-band's PhiDP). A second copy of it in TypeScript is the
                 # bug this project keeps finding.
                 "moment_prefixes": moment_prefix_table(),
-                # Per product, the units it is published in, canonical
-                # first, and what the mount held for each when it was last
-                # read. Only products with a real second unit appear, so a
-                # product absent here gets no unit control at all.
+                # Per product, the units it can be shown in, canonical
+                # first, and where each one comes from. Only products with
+                # a real second unit appear, so a product absent here gets
+                # no unit control at all.
                 #
-                # The state matters because three of AQPI's six stopped
-                # writing their millimeter subtree on 2026-09-30 while
-                # still writing inches every two minutes. A picker that
-                # offered both without saying so would hand the reader
-                # rainfall seven weeks old, looking exactly like this
-                # hour's.
+                # The state matters because three of AQPI's six no longer
+                # publish millimeter frames, and the old ones look exactly
+                # like current ones. It tells the console to convert the
+                # inch frames for those.
                 "product_units": {
                     pid: {"units": product_units(pid),
                           "state": PRODUCT_UNIT_STATE.get(pid, {})}
