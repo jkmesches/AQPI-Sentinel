@@ -28,6 +28,8 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-28
+
 ### Changed
 
 - **Millimeters for the three radar rain products now show current rain.** The source stopped publishing millimeter images for 15-minute rain, 1-hour rain, and rain rate on 2026-09-30, and the map showed the last ones with a warning. Picking mm or mm/h now shows the current inch image, with the legend and the hover value converted at 25.4 mm to the inch, and the warning is gone. The forecast products still use their own millimeter images. A direct request to `/api/upstream/product_image.png` with `unit=mm` still returns the old images for these three.
