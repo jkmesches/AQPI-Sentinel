@@ -21,7 +21,7 @@ const read = (p) => readFileSync(root.replace(/\/$/, '') + '/' + p, 'utf8');
 
 const fmt   = read('frontend/src/lib/format.ts');
 const store = read('frontend/src/lib/stores/state.svelte.ts');
-const home  = read('frontend/src/routes/+page.svelte');
+const home  = read('frontend/src/routes/dashboard/+page.svelte');
 
 const failures = [];
 const check = (label, cond, detail = '') => {
@@ -51,13 +51,16 @@ check('...and does not reach for individual stages by name',
 check('...and walks whatever stages the rollup actually has',
       /Object\.values\(this\.rollup\?\.stages/.test(series[0]));
 
-// All four plot the SAME metric now, which is the point: two shapes in one
-// rail meant a reader had to know which family a row was before the trace
-// meant anything. If someone reintroduces a per-family metric, the fixed axis
-// below stops being meaningful and this says so.
-check('every family plots one comparable metric',
-      (fn[0].match(/return '(\w+)'/g) || []).every((m) => m === "return 'headroom'"),
-      [...new Set(fn[0].match(/return '\w+'/g) || [])].join(', '));
+// Every family with a time budget plots headroom, so the traces in a rail share
+// one fixed axis. Image quality (layer4) has no budget and plots coverage.
+const returned = (fn[0].match(/return '\w+'/g) || []).length;
+const families = [...fn[0].matchAll(
+  /if \(checkId(?:\.startsWith\(| === )'([\w.]+)'\)?\)\s+return '(\w+)'/g)];
+const odd = families.filter(([, id, metric]) =>
+  metric !== (id === 'layer4.' ? 'coverage_pct' : 'headroom'));
+check('every family plots headroom, and only image quality plots coverage',
+      families.length > 0 && families.length === returned && odd.length === 0,
+      odd.map(([, id, metric]) => `${id} ${metric}`).join(', '));
 
 // ---- the fixed axis is wired, not just available ------------------------
 // headroom without a fixed domain is pointless: autoscale would rescale 0..1
@@ -76,9 +79,14 @@ check('...and delegates its geometry rather than inlining the scale',
 // ---- the rails draw what the store fetched ------------------------------
 // A rail naming a metric literally is how the two drift: the store can fetch
 // headroom for a row while the rail looks up age_s and finds nothing.
-const literalLookups = home.match(/metrics\[`\$\{\w+\.check_id\}\|(?!\$\{)[a-z_A-Z]+`\]/g) || [];
-check('no rail looks up a hard-coded metric name', literalLookups.length === 0,
-      literalLookups.join(', '));
+// The image-quality rows may name coverage_pct, the one metric layer4 plots.
+const LITERAL = /metrics\[`\$\{\w+\.check_id\}\|(?!\$\{)[a-z_A-Z]+`\]/g;
+const qualityRows = home.match(/\{#each l4MosaicRows as r [\s\S]*?\{\/each\}/)?.[0] ?? '';
+check('the dashboard still has image-quality rows', qualityRows !== '');
+const outside = home.replace(qualityRows, '').match(LITERAL) || [];
+const inside = (qualityRows.match(LITERAL) || []).filter((m) => !m.includes('|coverage_pct`'));
+check('no other rail looks up a hard-coded metric name',
+      outside.length + inside.length === 0, [...outside, ...inside].join(', '));
 check('the rails resolve their metric through the helper',
       /sparklineMetric\(\w+\.check_id\)/.test(home));
 // Passing the metric but not its domain is the silent half-failure: the right
