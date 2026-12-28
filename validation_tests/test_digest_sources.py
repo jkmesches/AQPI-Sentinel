@@ -1,11 +1,10 @@
 """Daily-report signal selection — the worst-of-two-tiers merge, against real SQL.
 
-Needs a Postgres (`make pg-up`); everything else in validation_tests/ runs
-without one. That is deliberate and the whole point of this file: the merge
-lives in SQL, so a Python double would test a re-implementation and not the
-query that ships. Run it directly:
+Needs a Postgres, named by SENTINEL_TEST_DB_URL, and skips without one. The
+merge lives in SQL, so a Python double would test a re-implementation and not
+the query that ships. Run it directly:
 
-    make pg-up && ../.venv/bin/python validation_tests/test_digest_sources.py
+    SENTINEL_TEST_DB_URL=postgresql://... python validation_tests/test_digest_sources.py
 
 It builds its own throwaway schema, fills it with a hand-computed day, and
 drops it again, so it cannot see or disturb dev data.
@@ -57,10 +56,7 @@ import asyncpg                                                 # noqa: E402
 from backend import digest as D                                # noqa: E402
 from backend.db.store import _init_codecs                      # noqa: E402
 
-DSN = os.environ.get(
-    "SENTINEL_TEST_DB_URL",
-    "postgresql://sentinel:sentinel-dev@127.0.0.1:5432/sentinel",
-)
+DSN = os.environ.get("SENTINEL_TEST_DB_URL", "")
 SCHEMA = "digest_src_test"
 
 failures: list[str] = []
@@ -214,8 +210,7 @@ async def main() -> None:
     try:
         conn = await asyncpg.connect(DSN, timeout=5)
     except Exception as e:                                  # noqa: BLE001
-        print(f"\n  cannot reach Postgres at {DSN}: {e}")
-        print("  start it with:  make pg-up")
+        print(f"\n  cannot reach the Postgres named by SENTINEL_TEST_DB_URL: {e}")
         sys.exit(2)
     await conn.execute(DDL)
     await conn.close()
@@ -463,6 +458,9 @@ async def run_assertions(pool) -> None:
 
 
 if __name__ == "__main__":
+    if not DSN:
+        print("skipped: set SENTINEL_TEST_DB_URL to a Postgres this test may create a schema in")
+        sys.exit(0)
     asyncio.run(main())
     print()
     if failures:

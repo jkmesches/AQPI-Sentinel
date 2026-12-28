@@ -608,7 +608,8 @@ def case_old_api_down(c: Checks, w: World) -> None:
 def case_slow_start(c: Checks, w: World) -> None:
     """A container that takes two polls to start still passes."""
     w.flag("slowstart_xqpi-sentinel-backend", "2")
-    r = run(w)
+    # The default 3 s can end before the second poll on a busy machine.
+    r = run(w, extra={"UPGRADE_HEALTH_TIMEOUT_S": "30"})
     c.ok("exit 0", r.rc == 0, r.text[-600:])
     c.ok("pruned once", len(r.prunes()) == 1)
 

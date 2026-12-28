@@ -1062,8 +1062,9 @@ def test_component_check() -> None:
 
 def test_component_held(db: Any, status: Any) -> None:
     """Age counts the document's lag on arrival, and holding it only gates its use."""
-    fetch = status.latest
-    assert fetch is not None
+    assert status.latest is not None
+    # A whole number of seconds, because the real clock's fraction can round 90 s up past the limit.
+    fetch = dataclasses.replace(status.latest, at=1000.0)
     for held, want in ((89, "pass"), (90, "pass"), (91, "skip")):
         r = db._judge(fetch, fetch.at + held)
         check(f"db judged {held} s after the fetch: {want}", r.status == want, r.summary)
