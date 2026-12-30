@@ -246,19 +246,19 @@ export function runTests(mod, ramps) {
     const top = tilt.stops[tilt.stops.length - 1];
     check('the top stop reads as everything above its bound',
       readoutText(tilt, { value: top.value, lo: top.lo, hi: top.hi, distance: 0,
-        open: 'above' }) === '80.0 dBZ or more',
+        open: 'above' }) === '75.0 dBZ or more',
       readoutText(tilt, { value: top.value, lo: top.lo, hi: top.hi, distance: 0,
         open: 'above' }));
     const gray = tilt.stops[0];
     const both = readoutText(tilt, {
       value: gray.value, lo: gray.lo, hi: gray.hi, distance: 0, open: 'below',
-      also: [{ lo: 5, hi: 10 }]
+      also: [{ lo: 0, hi: 5 }]
     });
     check('a reused gray names both of its bands',
-      both === 'below -25.0 dBZ or 5.0 to 10.0 dBZ', both);
+      both === 'below -30.0 dBZ or 0.0 to 5.0 dBZ', both);
     const order = readoutText(tilt, {
-      value: 7.5, lo: 5, hi: 10, distance: 0,
-      also: [{ lo: -30, hi: -25, open: 'below' }]
+      value: 2.5, lo: 0, hi: 5, distance: 0,
+      also: [{ lo: -35, hi: -30, open: 'below' }]
     });
     check('...in ascending order whichever stop matched first',
       order === both, order);

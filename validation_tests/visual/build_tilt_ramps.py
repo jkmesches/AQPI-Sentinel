@@ -8,18 +8,20 @@ paint a different field from a different table over a different range. The
 Chivo ramps cannot read them.
 
 The renderer's published colorbar is no source for the range either. It is
-drawn from ``reflectivity_limits = [-35.0, 80.0]`` in colorscales.py while
-the frames are painted with ``ZE,-30,85`` from the command line, so the bar
-reads 5 dBZ below every frame. The same 23 colors at the same 5 dBZ width
-fit both ranges, so a color match against real frames cannot tell them
-apart. The values here come from the plotting call, and the colors from the
-colorscales lists it passes to ``ListedColormap``.
+drawn from ``reflectivity_limits = [-35.0, 80.0]`` in colorscales.py, and
+the frames are painted with the range on the command line. The two agree at
+``ZE,-35,80``, but the scripts once passed ``ZE,-30,85``, and the bar read
+5 dBZ below every frame. The same 23 colors at the same 5 dBZ width fit both
+ranges, so a color match against real frames cannot tell them apart. The
+values here come from the plotting call, and the colors from the colorscales
+lists it passes to ``ListedColormap``.
 
 Neither was read by this tool. The AQPI Backend session read the plotting
 script and colorscales.py on the X-band producer host on 2026-11-22 and
 recorded them in the AQPI wiki's data-flow page, under its tilt frame
-renderer section. Every color below then matched 100% of the opaque pixels
-in nine sampled frames, which proves the palette and says nothing about the
+renderer section. The reflectivity range is the one the scripts were agreed
+to move to afterward. Every color below matched 100% of the opaque pixels in
+nine sampled frames, which proves the palette and says nothing about the
 range.
 
 How the renderer maps a value
@@ -55,7 +57,7 @@ READ_ON = "2026-11-22"
 SOURCE = (
     "radar-display tilt renderer: pcolormesh over a ListedColormap of the "
     "colorscales.py list, vmin and vmax from the six plotting scripts' "
-    "command line (ZE,-30,85 VE,-35,35 RHV,0.5,1.0). Read from the code by the "
+    "command line (ZE,-35,80 VE,-35,35 RHV,0.5,1.0). Read from the code by the "
     "AQPI Backend session, recorded in the AQPI wiki data-flow page "
     "(tilt frame renderer)")
 
@@ -82,8 +84,8 @@ SCALES: tuple[TiltScale, ...] = (
         moment="reflectivity",
         unit="dBZ",
         label="Z, uncorrected [dBZ]",
-        vmin=-30.0,
-        vmax=85.0,
+        vmin=-35.0,
+        vmax=80.0,
         colors=(
             "#646464", "#ccffff", "#cc99cc", "#996699", "#663366", "#cccc99",
             "#999966", "#646464", "#04e9e7", "#019ff4", "#0300f4", "#02fd02",
@@ -93,11 +95,11 @@ SCALES: tuple[TiltScale, ...] = (
         notes=(
             "The field is the radar's uncorrected Reflectivity, not the "
             "attenuation-corrected CorrReflectivity the Chivo frames show.",
-            "#646464 paints two bands, below -25 and 5 to 10, so a gray pixel "
+            "#646464 paints two bands, below -30 and 0 to 5, so a gray pixel "
             "reads as both.",
-            "The renderer's published colorbar is labeled -35 to 80 and reads "
-            "5 dBZ below these frames. If the plotting scripts move to "
-            "ZE,-35,80, this ramp must move with them the same day.",
+            "The scripts passed ZE,-30,85 when the code was read. A frame "
+            "drawn that way reads 5 dBZ too low through this ramp, so any "
+            "change to the scripts' range must reach this ramp the same day.",
         ),
     ),
     TiltScale(

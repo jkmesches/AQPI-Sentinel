@@ -7,7 +7,7 @@
  "label": "V [m/s]",
  "min": -35.0,
  "max": 35.0,
- "source": "radar-display tilt renderer: pcolormesh over a ListedColormap of the colorscales.py list, vmin and vmax from the six plotting scripts' command line (ZE,-30,85 VE,-35,35 RHV,0.5,1.0). Read from the code by the AQPI Backend session, recorded in the AQPI wiki data-flow page (tilt frame renderer)",
+ "source": "radar-display tilt renderer: pcolormesh over a ListedColormap of the colorscales.py list, vmin and vmax from the six plotting scripts' command line (ZE,-35,80 VE,-35,35 RHV,0.5,1.0). Read from the code by the AQPI Backend session, recorded in the AQPI wiki data-flow page (tilt frame renderer)",
  "read_on": "2026-11-22",
  "built_from": {
   "kind": "ListedColormap",

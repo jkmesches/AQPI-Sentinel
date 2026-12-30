@@ -170,17 +170,17 @@ export function runTests(mod, ramps) {
   console.log('\na color painted twice reads as both of its bands:');
   {
     // radar-display's reflectivity table lists #646464 first and eighth,
-    // for below -25 dBZ and for 5 to 10. Reporting the first match alone
+    // for below -30 dBZ and for 0 to 5. Reporting the first match alone
     // put a confident wrong band on every gray pixel of the second kind.
     const tilt = ramps['tilt-reflectivity'];
     const gray = invert(tilt, [100, 100, 100]);
     check('the gray matches', gray !== null && gray.distance === 0,
       JSON.stringify(gray));
     check('...as its first stop, open below',
-      gray?.lo === -30 && gray?.hi === -25 && gray?.open === 'below',
+      gray?.lo === -35 && gray?.hi === -30 && gray?.open === 'below',
       JSON.stringify(gray));
     check('...and names the other band it paints',
-      gray?.also?.length === 1 && gray.also[0].lo === 5 && gray.also[0].hi === 10,
+      gray?.also?.length === 1 && gray.also[0].lo === 0 && gray.also[0].hi === 5,
       JSON.stringify(gray?.also));
     check('a near-gray matches neither, since the reused stops are exact',
       invert(tilt, [101, 100, 100]) === null,
@@ -190,10 +190,29 @@ export function runTests(mod, ramps) {
       blue !== null && blue.also === undefined, JSON.stringify(blue));
     const top = invert(tilt, parseHex('#fdfdfd'));
     check('the top stop says it is open above',
-      top?.open === 'above' && top.lo === 80, JSON.stringify(top));
+      top?.open === 'above' && top.lo === 75, JSON.stringify(top));
     const c = selfCoverage(tilt);
     check('every stop, the second gray included, reads back',
       c.exact === c.total && c.total === 23, `${c.exact}/${c.total}`);
+  }
+
+  console.log('\na tilt and the processed scan share one reflectivity scale:');
+  {
+    // The two renderers' tables differ by up to 38 of 255 in a channel. The
+    // tilt has one more band at the bottom, below the scan's lowest.
+    const tilt = ramps['tilt-reflectivity'];
+    const scan = ramps['aqpi-xband-reflectivity'];
+    const apart = scan.stops.filter((s, i) => {
+      const t = tilt.stops[i + 1];
+      const [a, b] = [parseHex(s.color), parseHex(t.color)];
+      return s.lo !== t.lo || s.hi !== t.hi
+        || a.some((v, k) => Math.abs(v - b[k]) > 38);
+    });
+    check('the tilt has one band more',
+      tilt.stops.length === scan.stops.length + 1,
+      `${tilt.stops.length} vs ${scan.stops.length}`);
+    check('...and paints the others in nearly the same color',
+      apart.length === 0, JSON.stringify(apart));
   }
 
   console.log('\na ramp with close stops gets a tighter tolerance:');

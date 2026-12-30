@@ -69,7 +69,7 @@ DISCRETE_MEDIAN_STEP = 20
 #: The stops each case paints, by ramp file and index. The scan stops sit
 #: 40 and 316 channel steps from every tilt color, so a scan pixel read
 #: through a tilt ramp matches nothing rather than a neighbor. Reflectivity
-#: tilt stop 11 is #02fd02 (25 to 30 dBZ) and 0 is the gray it shares with
+#: tilt stop 11 is #02fd02 (20 to 25 dBZ) and 0 is the gray it shares with
 #: stop 7. Velocity 7 is the near-zero band and 0 is open below.
 CASES: tuple[dict[str, Any], ...] = (
     {"moment": "Reflectivity", "scan": ("aqpi-xband-reflectivity", 1),

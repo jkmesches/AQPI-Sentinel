@@ -1228,7 +1228,7 @@
 	const radarsRamp = $derived.by(() => {
 		if (activeRadars.length === 0) return null;
 		// A tilt is radar-display's frame, not Chivo's: uncorrected
-		// reflectivity over -30 to 85, a different velocity table, and a
+		// reflectivity over -35 to 80, a different velocity table, and a
 		// RhoHV the Chivo tree does not publish for these radars.
 		if (tiltEngaged && tiltRadarMeta) {
 			const tiltMoment = tiltSourceFor(currentMoment);
