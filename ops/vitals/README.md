@@ -14,7 +14,7 @@ It is built to stay out of the way of a server in trouble:
 ## Limits of the Readings
 
 1. Several mounts of one NFS export share the kernel's counters and show the same numbers. Don't add them up.
-2. The number of waiting NFS requests is an estimate. If the script starts during a stall, the requests that already hang aren't counted. If only some requests hang, they drop out after 10 minutes.
+2. The number of waiting NFS requests is an estimate. If the script starts during a stall, the requests that already hang aren't counted. If only some requests hang while others are answered, they drop out after 10 minutes on an NFSv3 mount and don't show at all on an NFSv4 mount. The blocked processes still show them.
 3. A row has at most 16 filesystems, disks, network cards, and NFS mounts of each kind, or fewer if their names are very long. The fullest and busiest are kept, and `disks_seen` and the like give the real number.
 4. If the server's own disk stops answering, the samples stop too, because the script writes its rows there. Sentinel then shows that the server isn't reporting.
 

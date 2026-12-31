@@ -26,7 +26,7 @@ WHOLE_DISK = re.compile(r"(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcb
 # A virtual machine can have a partition (xvda1) without its whole disk.
 PARTITION = re.compile(r"(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)p?\d+$")
 VIRTUAL_NIC = re.compile(r"(lo|veth.*|docker.*|br-.*|virbr.*|vnet.*|cali.*|cni.*|flannel.*)$")
-NFS_DEVICE = re.compile(r"device \S+ mounted on (\S+) with fstype nfs4?(\s|$)")
+NFS_DEVICE = re.compile(r"device \S+ mounted on (\S+) with fstype (nfs4?)(\s|$)")
 CPU_FIELDS = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
 DISK_FIELDS = (
     "reads",
@@ -136,6 +136,7 @@ def _parse_nfs(text: str) -> Dict[str, Counts]:
             if found and current is not None:
                 # Mounts of one export share the kernel's counters, so don't add them up.
                 mounts[shorten(unescape(found.group(1)))] = current
+                current["v4"] = int(found.group(2) == "nfs4")
         elif current is not None:
             name, _, rest = line.strip().partition(":")
             if in_operations:

@@ -8,6 +8,7 @@ made up in the layout of the 3.10 and 6.12 kernels.
 
 import json
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -242,9 +243,9 @@ def test_readings_out_of_order_are_refused(proc: Path) -> None:
         compare(reading, reading)
 
 
-def nfs_reading(sends: int, replies: int) -> Reading:
+def nfs_reading(sends: int, replies: int, v4: int = 0) -> Reading:
     """A reading with nothing but one mount's requests."""
-    counts = {"/m": {"sends": sends, "replies": replies}}
+    counts = {"/m": {"sends": sends, "replies": replies, "v4": v4}}
     return Reading(0.0, {}, {}, {}, counts, {}, {})
 
 
@@ -256,6 +257,30 @@ def test_waiting_requests_ignore_an_old_difference_and_show_a_stall() -> None:
     # A reconnect leaves 40 requests that never get an answer, until they age out.
     after = [waiting.update(nfs_reading(25140 + n, 600 + n))["/m"] for n in range(6)]
     assert after == [40, 40, 40, 40, 40, 0]
+
+
+def test_replies_to_an_nfs4_server_do_not_count_as_waiting() -> None:
+    """One server showed 200 waiting requests on an idle mount, from readings 20 s apart."""
+    sends = [6576, 6822, 6876, 6915, 7021, 7075, 7115, 7214, 7267, 7316]
+    replies = [4259, 4487, 4528, 4565, 4664, 4709, 4746, 4837, 4887, 4928]
+    waiting = WaitingRequests()
+    seen = [waiting.update(nfs_reading(s, r, v4=1))["/m"] for s, r in zip(sends, replies)]
+    assert seen == [0] * 10
+
+
+def test_a_stall_on_an_nfs4_mount_shows_until_it_ends() -> None:
+    waiting = WaitingRequests()
+    _ = waiting.update(nfs_reading(1000, 900, v4=1))
+    stalled = [waiting.update(nfs_reading(1000 + 5 * n, 900, v4=1))["/m"] for n in range(1, 101)]
+    assert stalled == [5 * n for n in range(1, 101)]
+    assert waiting.update(nfs_reading(1503, 1400, v4=1)) == {"/m": 0}
+
+
+@pytest.mark.parametrize(("fstype", "v4"), [("nfs", 0), ("nfs4", 1)])
+def test_the_version_of_a_mount_is_read(proc: Path, fstype: str, v4: int) -> None:
+    text = MOUNTSTATS.replace("fstype nfs4", f"fstype {fstype}")
+    (proc / "self" / "mountstats").write_text(re.sub(r"{\w+}", "1", text))
+    assert read_counters(proc, 0.0).nfs["/data/a b"]["v4"] == v4
 
 
 # ---- the minute

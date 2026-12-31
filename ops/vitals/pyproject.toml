@@ -1,7 +1,7 @@
 # Settings only. The program is copied to a server as it is and needs no build or packages.
 [project]
 name = "host-vitals"
-version = "1.0"
+version = "1.1"
 requires-python = ">=3.6"
 
 [tool.pytest.ini_options]

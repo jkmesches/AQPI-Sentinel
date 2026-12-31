@@ -188,6 +188,10 @@ class WaitingRequests:
     shows up in full for as long as it lasts, and an old difference drops out. If only some
     requests hang while others are answered, they drop out after 10 minutes too, since the
     counters can't tell them from an old difference.
+
+    An NFSv4 client also counts what it sends in reply to the server's own calls, so its
+    difference grows while nothing waits. There only the last reading with an answer counts, and
+    requests that hang while others are answered don't show at all.
     """
 
     def __init__(self, keep: int = 60) -> None:
@@ -214,6 +218,8 @@ class WaitingRequests:
             if counts["replies"] < self._replies.get(mount, 0):
                 recent.clear()  # mounted again, with new counters
             if not recent or counts["replies"] != self._replies[mount]:
+                if counts.get("v4"):
+                    recent.clear()
                 recent.append(apart)
             self._replies[mount] = counts["replies"]
             waiting[mount] = float(max(0, apart - min(recent)))
