@@ -286,6 +286,24 @@ svg.spark path.stroke { opacity: 0.95; }
 .gauge-popup .gauge-muted { color: var(--color-muted); }
 .gauge-popup .gauge-rows { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
 
+/* The lines of a server's charts, in order. At least 3.2:1 on surface-hi, and
+   the closest pair is 18.3 apart in dark and 17.4 in light as OKLab distance
+   x100, with normal vision and simulated protanopia and deuteranopia. */
+:root, [data-theme="dark"] {
+	--color-series-1: #61acfd;
+	--color-series-2: #ff7e2d;
+	--color-series-3: #42ebd1;
+	--color-series-4: #be5164;
+	--color-series-5: #3969d9;
+}
+[data-theme="light"] {
+	--color-series-1: #4d7ff1;
+	--color-series-2: #c26e12;
+	--color-series-3: #521a6e;
+	--color-series-4: #905482;
+	--color-series-5: #6b2e04;
+}
+
 /* Stream-gauge hydrograph.
    Two series of the same measure, so one y axis, and that axis starts at zero
    because flow has a true zero and the question is how much water there is.

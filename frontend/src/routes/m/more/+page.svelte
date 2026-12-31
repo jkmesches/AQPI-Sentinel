@@ -5,8 +5,13 @@
 	let siteName = $state('AQPI Sentinel');
 	// Blank until /api/version answers. See the note on FALLBACK_SOURCE.
 	let dataSource = $state('');
+	let hasServers = $state(false);
 	$effect(() => {
-		getSite().then((s) => { siteName = s.name; dataSource = s.dataSource; });
+		getSite().then((s) => {
+			siteName = s.name;
+			dataSource = s.dataSource;
+			hasServers = s.hasServers;
+		});
 	});
 
 	import { onMount } from 'svelte';
@@ -82,6 +87,8 @@
 	});
 </script>
 
+<h1 class="sr-only">More</h1>
+
 <section class="mb-5">
 	<div class="mb-2 text-[12px] uppercase tracking-[0.18em] text-[var(--color-muted)]">account</div>
 	<div class="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3">
@@ -94,6 +101,13 @@
 			<div class="num mt-1 text-[12px] text-[var(--color-muted)]">
 				{auth.user.email} · {auth.user.role}
 			</div>
+			{#if hasServers}
+				<a
+					href="/servers"
+					class="mt-3 block min-h-[44px] rounded border border-[var(--color-border-strong)] text-center text-[12px] uppercase leading-[44px] tracking-wider text-[var(--color-bright)]"
+					>servers</a
+				>
+			{/if}
 			<button
 				type="button"
 				onclick={() => auth.logout()}

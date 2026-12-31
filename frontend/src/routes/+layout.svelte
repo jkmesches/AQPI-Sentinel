@@ -7,8 +7,13 @@
 	let siteName = $state('AQPI Sentinel');
 	// Blank until /api/version answers. See the note on FALLBACK_SOURCE.
 	let dataSource = $state('');
+	let hasServers = $state(false);
 	$effect(() => {
-		getSite().then((s) => { siteName = s.name; dataSource = s.dataSource; });
+		getSite().then((s) => {
+			siteName = s.name;
+			dataSource = s.dataSource;
+			hasServers = s.hasServers;
+		});
 	});
 
 	import '../app.css';
@@ -168,6 +173,9 @@
 			<NavLink href="/timeline" label="Timeline" />
 			<NavLink href="/history" label="History" />
 			<NavLink href="/faq" label="FAQ" />
+			{#if hasServers && auth.isAuthed}
+				<NavLink href="/servers" label="Servers" />
+			{/if}
 			{#if auth.isAdmin}
 				<NavLink href="/admin" label="Admin" />
 			{/if}

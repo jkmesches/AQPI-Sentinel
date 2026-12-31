@@ -38,14 +38,16 @@
 
 	// Tabs slice the columns into digestible chunks. Each tab maps to the
 	// stages that belong to it.
-	type Tab = 'website' | 'products' | 'radars';
+	type Tab = 'website' | 'products' | 'radars' | 'servers';
 	const TABS: { key: Tab; label: string; stages: string[]; desc: string }[] = [
 		{ key: 'website',  label: 'Website',  stages: ['L0'],
 		  desc: 'Site liveness, TLS, public page.' },
 		{ key: 'products', label: 'Products', stages: ['L1', 'LB1'],
 		  desc: 'Per-product freshness on the backend and as radarca serves it.' },
 		{ key: 'radars',   label: 'Radars',   stages: ['L2', 'LB2', 'LB3', 'L3', 'L4-T1T2'],
-		  desc: 'Per-radar arrival on the backend, composite participation, radarca rollup, cross-checks, image QC.' }
+		  desc: 'Per-radar arrival on the backend, composite participation, radarca rollup, cross-checks, image QC.' },
+		{ key: 'servers',  label: 'Servers',  stages: ['SRV'],
+		  desc: 'Whether each server reports and has disk space. Sign in for names and details.' }
 	];
 
 	// Static cell+row geometry. Rows = checks (horizontal labels on the left,
@@ -124,6 +126,10 @@
 
 	const cfg     = $derived(BUCKETS.find((b) => b.key === bucket)!);
 	const tabCfg  = $derived(TABS.find((t) => t.key === tab)!);
+	// Most deployments have no servers pushing to them, and an empty tab would only puzzle.
+	const shownTabs = $derived(
+		TABS.filter((t) => t.key !== 'servers' || sentinel.rollup?.stages?.SRV?.length)
+	);
 
 	// Per-tab status proportions for the pie icons on the tab buttons.
 	// Computed from sentinel.rollup so the donut reflects current state,
@@ -217,7 +223,9 @@
 		}
 		const out: { stage: string; label: string; rows: GridRow[];
 		             subgroups?: { label: string; rows: GridRow[] }[] }[] = [];
-		const byId = (a: CheckMeta, b: CheckMeta) => a.id.localeCompare(b.id);
+		// Numeric, so Server 10 follows Server 9.
+		const byId = (a: CheckMeta, b: CheckMeta) =>
+			a.id.localeCompare(b.id, 'en', { numeric: true });
 		for (const s of tabCfg.stages) {
 			// A backend stage never gets a block of its own — it is rendered
 			// interleaved with the stage it mirrors.
@@ -904,7 +912,7 @@
 		class="flex items-end gap-1 border-b border-[var(--color-border)] px-4 pt-2 text-[12px]"
 		aria-label="Timeline sections"
 	>
-		{#each TABS as t}
+		{#each shownTabs as t}
 			{@const c = tabCounts[t.key]}
 			{@const total = c.pass + c.warn + c.fail + c.error + c.skip}
 			{@const bad = c.fail + c.error}

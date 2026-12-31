@@ -87,6 +87,8 @@ export interface SiteMap {
 	 * elevation picker — have nothing behind them and are hidden.
 	 */
 	hasRadarca: boolean;
+	/** Whether servers push their vitals here, which the Servers page shows. */
+	hasServers: boolean;
 	/**
 	 * The products this deployment publishes, when its ids are not the ones
 	 * the map's own picker table knows. Null keeps that table.
@@ -284,7 +286,7 @@ export async function resolveHomeView(
 ): Promise<SiteMap> {
 	const miss: SiteMap = {
 		profile: PROFILE_UNKNOWN,
-		name: FALLBACK_NAME, dataSource: FALLBACK_SOURCE, hasRadarca: true,
+		name: FALLBACK_NAME, dataSource: FALLBACK_SOURCE, hasRadarca: true, hasServers: false,
 		products: null, compositeProduct: '', home: fallback, overlays: ALL_OVERLAYS,
 		compExtent: null, compExtentProvisional: [], momentPrefixes: null,
 		productUnits: null
@@ -322,6 +324,7 @@ export async function resolveHomeView(
 			dataSource: typeof body?.data_source === 'string' && body.data_source
 				? body.data_source : FALLBACK_SOURCE,
 			hasRadarca: body?.has_radarca !== false,
+			hasServers: body?.has_servers === true,
 			compositeProduct: typeof body?.composite_product === 'string'
 				? body.composite_product : '',
 			products: Array.isArray(body?.products)

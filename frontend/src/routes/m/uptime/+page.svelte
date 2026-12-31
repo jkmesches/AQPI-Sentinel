@@ -44,11 +44,12 @@
 		{ key: '1h',  label: '1h',  pageLimit: 48, seconds: 3600 }
 	];
 
-	type SubTab = 'connectivity' | 'products' | 'radar';
+	type SubTab = 'connectivity' | 'products' | 'radar' | 'servers';
 	const SUBTABS: { key: SubTab; label: string; stages: string[] }[] = [
 		{ key: 'connectivity', label: 'Connectivity', stages: ['L0'] },
 		{ key: 'products',     label: 'Products',     stages: ['L1', 'LB1'] },
-		{ key: 'radar',        label: 'Radar',        stages: ['L2', 'LB2', 'LB3', 'L3', 'L4-T1T2'] }
+		{ key: 'radar',        label: 'Radar',        stages: ['L2', 'LB2', 'LB3', 'L3', 'L4-T1T2'] },
+		{ key: 'servers',      label: 'Servers',      stages: ['SRV'] }
 	];
 
 
@@ -131,6 +132,12 @@
 
 	const cfg = $derived(BUCKETS.find((b) => b.key === bucket)!);
 	const tabCfg = $derived(SUBTABS.find((t) => t.key === subtab)!);
+	// The Servers tab shows where servers push here, and while it is the stored choice.
+	const shownTabs = $derived(
+		SUBTABS.filter(
+			(t) => t.key !== 'servers' || t.key === subtab || columns.some((c) => c.stage === 'SRV')
+		)
+	);
 
 	// Column subgroups per subtab. Products → category. Radar → stage.
 	// Connectivity → single flat group. When focus mode is on (?check_id),
@@ -170,6 +177,11 @@
 
 		if (subtab === 'connectivity') {
 			return inTab.length ? [{ label: 'Connectivity', cols: inTab }] : [];
+		}
+		if (subtab === 'servers') {
+			const byNumber = new Intl.Collator('en', { numeric: true });
+			const cols = [...inTab].sort((a, b) => byNumber.compare(a.target, b.target));
+			return cols.length ? [{ label: 'Servers', cols }] : [];
 		}
 		if (subtab === 'products') {
 			const byCat: Record<string, CheckMeta[]> = {};
@@ -509,7 +521,7 @@
 		{:else}
 			<!-- Subtab chip strip -->
 			<div class="mt-2 flex gap-1">
-				{#each SUBTABS as t}
+				{#each shownTabs as t}
 					<button type="button" onclick={() => (subtab = t.key)}
 						class="flex-1 rounded-md border px-2 py-1.5 text-[12px] uppercase tracking-wider {subtab === t.key
 							? 'border-[var(--color-ok)] bg-[var(--color-ok)]/15 text-[var(--color-bright)]'

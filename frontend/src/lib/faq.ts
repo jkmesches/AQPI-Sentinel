@@ -92,7 +92,8 @@ export const FAQ: FaqItem[] = [
 					['LB2', 'Backend Radar Arrival', 'Is each radar\u2019s data landing on disk right now — read from the backend trees directly?'],
 					['LB3', 'Backend Processing', 'Is each radar staged where the composite reads, is it reaching the composite, and is the QPE producer still running?'],
 					['L3', 'Map Overlays', 'Do overlays render in a real browser?'],
-					['L4', 'Image Quality', 'Does the imagery itself look plausible?']
+					['L4', 'Image Quality', 'Does the imagery itself look plausible?'],
+					['SRV', 'Servers', 'Is each server reporting, and does it have disk space? Only where servers push to this Sentinel. Their names and readings need a login.']
 				]
 			},
 			{ kind: 'p', text: 'The stages are also a dependency chain. If L0 says the origin is unreachable, downstream failures are collateral and Sentinel marks them as such, rather than painting forty red cells for one root cause.' },

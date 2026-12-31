@@ -99,7 +99,9 @@ export function statusText(s: string): string {
 //
 // Backend stages sit immediately after the radarca stage they correspond to, so the
 // two views of the same thing are adjacent wherever stages are listed in order.
-export const ALL_STAGES = ['L0', 'L1', 'LB1', 'L2', 'LB2', 'LB3', 'L3', 'L4-T1T2'] as const;
+export const ALL_STAGES = [
+	'L0', 'L1', 'LB1', 'L2', 'LB2', 'LB3', 'L3', 'L4-T1T2', 'SRV'
+] as const;
 export type Stage = (typeof ALL_STAGES)[number];
 
 /** Dropdown/filter options. `hint` carries the short technical code where the UI shows it. */
@@ -430,7 +432,8 @@ export function stageColor(s: string): string {
 			'L4-T1T2': 'text-[var(--color-critical)]',
 			LB1:       'text-[var(--color-bright)]',
 			LB2:       'text-[var(--color-bright)]',
-			LB3:       'text-[var(--color-bright)]'
+			LB3:       'text-[var(--color-bright)]',
+			SRV:       'text-[var(--color-default)]'
 		}[s] ?? 'text-[var(--color-muted)]'
 	);
 }
@@ -444,7 +447,8 @@ export function stageLabel(s: string): string {
 			'L4-T1T2': 'Image Quality',
 			LB1:       'Backend Products',
 			LB2:       'Backend Radar Arrival',
-			LB3:       'Backend Processing'
+			LB3:       'Backend Processing',
+			SRV:       'Servers'
 		}[s] ?? s
 	);
 }
@@ -458,7 +462,8 @@ export function stageTechCode(s: string): string {
 			'L4-T1T2': 'L4',
 			LB1:       'LB1',
 			LB2:       'LB2',
-			LB3:       'LB3'
+			LB3:       'LB3',
+			SRV:       'SRV'
 		}[s] ?? s
 	);
 }
