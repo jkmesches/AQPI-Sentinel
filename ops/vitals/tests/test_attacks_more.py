@@ -151,9 +151,10 @@ def test_the_rows_between_two_damaged_pages_are_kept(
     spool: Spool, tmp_path: Path, places: Tuple[float, float]
 ) -> None:
     path = tmp_path / "unsent.sqlite"
-    with spool._db:
+    db = database(spool)
+    with db:
         rows = [(T0 + 60 * n, "x" * 900) for n in range(400)]
-        _ = spool._db.executemany("INSERT INTO waiting VALUES (?, ?)", rows)
+        _ = db.executemany("INSERT INTO waiting VALUES (?, ?)", rows)
     spool.close()
     data = bytearray(path.read_bytes())
     leaves = [at for at in range(4096, len(data), 4096) if data[at] == 13 and data[at + 4]]
