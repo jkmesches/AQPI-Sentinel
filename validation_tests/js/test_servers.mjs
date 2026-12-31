@@ -78,7 +78,7 @@ export async function runTests(s, c) {
   const own = s.sections([
     line('values|cpu_user_pct', 1), line('values|load1', 1), line('values|cpu_iowait_pct', 1),
     line('values|psi_io_full_pct', 1), line('values|psi_cpu_full_pct', 0),
-    line('values|cores', 16), line('values|new_thing_ms', 1)
+    line('values|cores', 16), line('values|disks_seen', 40), line('values|new_thing_ms', 1)
   ]);
   check('the known ones together, the facts left out, and a new one on its own',
     own.map((x) => [x.id, x.charts.map((k) => [k.title, k.unit, k.lines.map((l) => l.name)])]),

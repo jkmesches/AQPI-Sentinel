@@ -130,6 +130,8 @@ const VALUE_CHARTS: readonly { title: string; names: Readonly<Record<string, str
 
 /** Readings that hardly change, listed as facts on the page and not plotted. */
 const FACTS = new Set(['cores', 'mem_total_mb', 'uptime_s']);
+/** The ending of a count of devices, sent when a server has more of them than fit in a row. */
+const COUNTED = '_seen';
 
 const SECTION_TITLES: Readonly<Record<string, string>> = {
 	filesystems: 'Filesystems',
@@ -363,7 +365,7 @@ function valueCharts(own: readonly Series[]): Chart[] {
 		for (const n of pressure) byName.delete(n);
 	}
 	for (const [name, s] of [...byName].sort(([a], [b]) => a.localeCompare(b))) {
-		if (FACTS.has(name)) continue;
+		if (FACTS.has(name) || name.endsWith(COUNTED)) continue;
 		charts.push(chartOf(`values/${name}`, titleOf(name), unitOf(name), [lineOf(titleOf(name), s)]));
 	}
 	return charts;
