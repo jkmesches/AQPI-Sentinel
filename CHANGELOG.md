@@ -28,6 +28,8 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-30
+
 ### Changed
 
 - **Single-elevation reflectivity uses the same scale as the processed scan.** The scripts that draw the X-band tilt images move their range from -30 to 85 dBZ to -35 to 80, and the legend and the hover value follow. A color then means the same 5 dBZ band in both images, and an uncorrected tilt can be compared with the corrected scan by eye. On the old range, the same echo looked 5 dBZ weaker in the tilt. Upgrade right after the scripts change, because a tilt drawn on the old range reads 5 dBZ too low here. The map shows only the last 7 tilts, about 16 minutes, and the old ones clear by themselves. A dashboard tab that was already open needs a reload.
