@@ -6,12 +6,15 @@ is created lazily on first import (read once). All defaults match
 is required.
 """
 from __future__ import annotations
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
 from dotenv import load_dotenv
+
+from .vitals.servers import parse_servers
 
 # Auto-load .env from the project root (one level above backend/). Idempotent
 # and safe to call multiple times. main.py also calls load_dotenv() — this
@@ -1913,3 +1916,14 @@ COSMOS_SKILL_ENABLED: bool = bool(
 
 # Needs the main archive mounted, and a profile that names composites to count.
 COMPOSITE_COUNT_ENABLED: bool = bool(SETTINGS.backend_root and COMPOSITE_FILE_SETS)
+
+# The servers that push their vitals here, and what was wrong with the setting. Empty on a
+# deployment that receives none, which then has neither the routes nor the checks. A bad entry is
+# logged and left out, so a typo never stops the stack.
+VITALS_SERVERS, VITALS_PROBLEMS = parse_servers(os.environ.get("SENTINEL_VITALS_SERVERS", ""))
+VITALS_CHECK_PREFIX: str = "servers.vitals."
+for _problem in VITALS_PROBLEMS:
+    logging.getLogger(__name__).error("SENTINEL_VITALS_SERVERS: %s", _problem)
+# On the same 14 days without notices as the trial checks above, while the normal range of the
+# servers is learned (Joseph, 2026-12-30).
+RECORD_ONLY_TRIAL_CHECKS |= {f"{VITALS_CHECK_PREFIX}{_s.number}" for _s in VITALS_SERVERS}

@@ -280,7 +280,7 @@ def main() -> int:
     check("_ALWAYS and _RADARCA are disjoint", not overlap, ", ".join(sorted(overlap)))
 
     pkg = ROOT / "backend" / "checks"
-    on_disk = {f.stem for f in pkg.glob("layer*.py")}
+    on_disk = {f.stem for name in ("layer*.py", "server_*.py") for f in pkg.glob(name)}
     unlisted = sorted(on_disk - set(xqpi["always_mods"]) - radarca_mods)
     check("every check module on disk is in one list or the other", not unlisted,
           ", ".join(unlisted) or "")

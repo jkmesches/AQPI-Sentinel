@@ -36,8 +36,10 @@ from typing import Any, TypeVar
 
 import asyncpg
 
+from backend.config import VITALS_SERVERS
 from backend.storage_io import (STORAGE_IO, StorageBusyError, StorageNotMountedError,
                                 require_marker)
+from backend.vitals.store import delete_old_minutes
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -547,6 +549,17 @@ async def run_once(pool, *, settings, now: datetime | None = None) -> list[dict]
             log.exception("retention: prune_archive failed")
             results.append({"table": "image_archive", "error": str(e)})
 
+    if VITALS_SERVERS:
+        # Not offloaded first, unlike the tables above (Joseph, 2026-12-30). The
+        # 10-minute averages stay.
+        try:
+            removed = await delete_old_minutes(pool, now, CHUNK)
+            log.info("retention: deleted %d one-minute vitals rows", removed)
+            results.append({"table": "vitals_minutes", "rows": removed})
+        except Exception as e:
+            log.exception("retention: vitals failed")
+            results.append({"table": "vitals_minutes", "error": str(e)})
+
     return results
 
 
@@ -565,7 +578,11 @@ class RetentionTask:
         self._last_run_date = None
 
     async def start(self) -> None:
-        if not (self._settings.db_retention_days or self._settings.archive_retention_days):
+        if not (
+            self._settings.db_retention_days
+            or self._settings.archive_retention_days
+            or VITALS_SERVERS
+        ):
             log.info("retention: no retention configured — sweep disabled")
             return
         self._task = asyncio.create_task(self._loop())

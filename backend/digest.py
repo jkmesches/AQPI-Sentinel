@@ -42,7 +42,7 @@ from zoneinfo import ZoneInfo
 import asyncpg
 
 from .alarms.suppression import INCONCLUSIVE_SKIP_REASONS
-from .config import COMPOSITE_COUNT_ENABLED, HAS_RADARCA, SETTINGS
+from .config import COMPOSITE_COUNT_ENABLED, HAS_RADARCA, SETTINGS, VITALS_CHECK_PREFIX
 
 log = logging.getLogger(__name__)
 
@@ -120,8 +120,9 @@ _FAMILIES: dict[str, dict[str, tuple[str, ...]]] = {
 _NOT_SUBJECTS = frozenset({"layer2.backend.fleet", "layer2.xband.fleet"})
 
 # Left out of the report's run totals too. No subject is built from these
-# checks, and their trial skips would lower the conclusive share.
-_UNREPORTED_PREFIX = "layer3.echo."
+# checks. The echo checks' trial skips would lower the conclusive share, and the
+# servers' runs would raise it with minutes that say nothing about the radars.
+_UNREPORTED_PREFIXES = ("layer3.echo.", VITALS_CHECK_PREFIX)
 
 # Timestep for the combined view, in seconds.
 #
@@ -1002,12 +1003,12 @@ async def compute(pool, *, since: datetime, until: datetime,
         SELECT count(*) AS runs,
                count(*) FILTER (WHERE status = ANY($3::text[])) AS excluded
         FROM check_runs WHERE finished_at > $1 AND finished_at <= $2
-          AND NOT starts_with(check_id, $4)
+          AND NOT EXISTS (SELECT FROM unnest($4::text[]) AS p WHERE starts_with(check_id, p))
         """,
         since,
         until,
         list(EXCLUDED_STATUSES),
-        _UNREPORTED_PREFIX,
+        list(_UNREPORTED_PREFIXES),
     )
     runs = int(totals["runs"] or 0)
     incon = int(totals["excluded"] or 0)

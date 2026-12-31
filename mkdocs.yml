@@ -108,6 +108,7 @@ nav:
       - Deployment profiles: 07-deployment-profiles.md
       - CoSMoS skill score: 08-cosmos-skill-score.md
       - Radar echo check: 09-radar-no-echo.md
+      - Server vitals: 10-server-vitals.md
   - Develop:
       - Architecture: ARCHITECTURE.md
       - Adding a check: 13-extending-checks.md

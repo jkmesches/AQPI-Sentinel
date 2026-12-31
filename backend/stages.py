@@ -26,6 +26,8 @@ _STAGE_LABELS = {
     # band until 2026-10-05, when a dead producer read as five radar outages
     # and a radar left the composite unremarked in the same twelve hours.
     "LB3":     "Backend Processing",
+    # The servers that push their vitals, by number. Names stay behind the login.
+    "SRV": "Servers",
 }
 _STAGE_TECH_CODES = {
     "L0":      "L0",
@@ -36,6 +38,7 @@ _STAGE_TECH_CODES = {
     "LB1":     "LB1",
     "LB2":     "LB2",
     "LB3":     "LB3",
+    "SRV":     "SRV",
 }
 
 
@@ -63,6 +66,7 @@ _STAGE_TIERS = {
     "LB1":     "backend",
     "LB2":     "backend",
     "LB3":     "backend",
+    "SRV":     "backend",
 }
 
 

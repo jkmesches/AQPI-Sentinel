@@ -16,7 +16,7 @@ from ..checks.network import NetworkMonitor
 from ..checks.transports import CheckContext
 from ..checks.transports.browser import BrowserClient
 from ..checks.transports.http import HttpClient
-from ..config import COMPOSITE_COUNT_ENABLED, COSMOS_SKILL_ENABLED, SETTINGS
+from ..config import COMPOSITE_COUNT_ENABLED, COSMOS_SKILL_ENABLED, SETTINGS, VITALS_SERVERS
 from ..db.store import Store
 from ..registry import CHECKS, all_stages
 from ..scheduler import Scheduler
@@ -35,6 +35,7 @@ from .routes import radars as radars_routes
 from .routes import silences as silences_routes
 from .routes import status as status_routes
 from .routes import upstream as upstream_routes
+from .routes import vitals as vitals_routes
 from .ws import ConnectionManager, router as ws_router
 
 if TYPE_CHECKING:
@@ -345,6 +346,8 @@ def create_app() -> FastAPI:
         return {"version": __version__, "profile": SETTINGS.profile,
                 "site_name": SITE_NAME, "data_source": DATA_SOURCE,
                 "has_radarca": HAS_RADARCA,
+                # Whether the Servers page has anything behind it.
+                "has_servers": bool(VITALS_SERVERS),
                 # Which product the LB3 participation rows belong to. The
                 # Products rail reports a short composite there, named with
                 # the radars it is missing, instead of reddening those radars.
@@ -405,6 +408,9 @@ def create_app() -> FastAPI:
     app.include_router(push_routes.router)
     app.include_router(digest_routes.router)
     app.include_router(digest_routes.admin_router)
+    if VITALS_SERVERS:
+        app.include_router(vitals_routes.router)
+        app.include_router(vitals_routes.signed_in)
     app.include_router(ws_router)
 
     @app.get("/")

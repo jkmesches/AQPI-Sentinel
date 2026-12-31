@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Added
+
+- **Servers can push their vital signs to Sentinel.** A server sends its load, memory, disk, NFS, and network readings once a minute to `POST /api/vitals` with its own token. Signed-in users get a Servers page that lists them, and a page per server with up to 90 days of plots, blocked processes, restarts, failed services, and filesystems. The timeline, the alarms, and the rest of the public API show only a number and a general message, such as "Server 4: a disk is filling up". `servers.vitals.<number>` fails after 10 minutes without a message or when a filesystem is 95% full, and warns at 90%, when the server's clock is more than 2 minutes off, and when its filesystems can't be read or its rows can't be stored. Its alarms notify nobody for the first 14 days. One-minute rows are kept for 90 days and 10-minute averages for good, in three new tables that the backend creates when it starts. The feature is off until `SENTINEL_VITALS_SERVERS` names a server. See `docs/10-server-vitals.md`.
+
 ## [0.19.2] - 2026-12-30
 
 ### Changed

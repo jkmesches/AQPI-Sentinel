@@ -417,3 +417,45 @@ CREATE TABLE IF NOT EXISTS composite_file_counts (
   attempted_at  TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (utc_day, product)
 );
+
+-- =========================================================================
+-- SERVER VITALS (backend/vitals/)
+-- =========================================================================
+--
+-- What the servers in SENTINEL_VITALS_SERVERS push. A server is its number
+-- here, and its name is only in the setting. `t` is the start of the period,
+-- `n` its samples, and `readings` are by group (see vitals/message.py).
+-- One-minute rows are deleted after 90 days without an archive copy, and the
+-- 10-minute averages stay. Averages are written in the same transaction as
+-- the rows they cover.
+-- Rollback: DROP TABLE vitals_minutes, vitals_10min, vitals_contact;
+CREATE TABLE IF NOT EXISTS vitals_minutes (
+  server_no  SMALLINT NOT NULL,
+  t          TIMESTAMPTZ NOT NULL,
+  n          SMALLINT NOT NULL,
+  boot_id    TEXT,
+  readings   JSONB NOT NULL,
+  PRIMARY KEY (server_no, t)
+);
+
+CREATE TABLE IF NOT EXISTS vitals_10min (
+  server_no  SMALLINT NOT NULL,
+  t          TIMESTAMPTZ NOT NULL,
+  n          INTEGER NOT NULL,
+  minutes    SMALLINT NOT NULL,
+  boot_id    TEXT,
+  readings   JSONB NOT NULL,
+  PRIMARY KEY (server_no, t)
+);
+
+-- One row per server, from its last message. `clock_offset_s` is how far its
+-- clock was ahead of this host's, NULL when the message had no send time.
+-- `refused_since` is when Sentinel began refusing all of its rows, NULL
+-- while it accepts any.
+CREATE TABLE IF NOT EXISTS vitals_contact (
+  server_no       SMALLINT PRIMARY KEY,
+  received_at     TIMESTAMPTZ NOT NULL,
+  clock_offset_s  DOUBLE PRECISION,
+  script          TEXT NOT NULL,
+  refused_since   TIMESTAMPTZ
+);

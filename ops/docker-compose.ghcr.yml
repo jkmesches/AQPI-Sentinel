@@ -86,6 +86,9 @@ services:
       # The X-bands whose echo check may alert. Unset = all on trial, which
       # alerts nobody. See docs/09-radar-no-echo.md.
       SENTINEL_NO_ECHO_ALERT_RADARS: ${SENTINEL_NO_ECHO_ALERT_RADARS:-}
+      # The servers that may push their vitals here, with the hashes of their
+      # tokens. Unset = off. See docs/10-server-vitals.md.
+      SENTINEL_VITALS_SERVERS: ${SENTINEL_VITALS_SERVERS:-}
       # Continuous capture of every moment + tilt. Off unless set to 1; see
       # docs/91-env-vars.md for the measured cost before enabling.
       SENTINEL_PREWARM_ENABLED:     ${SENTINEL_PREWARM_ENABLED:-0}

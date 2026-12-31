@@ -106,6 +106,14 @@ see when an email lands.
 
 ---
 
+## Server vitals
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SENTINEL_VITALS_SERVERS` | no | (blank = off) | The servers that may push their vitals, as `number:name:sha256-of-token`, separated by commas. The number is public, and the name is only shown to signed-in users. See [Server Vitals](10-server-vitals.md). |
+
+---
+
 ## Radome monitoring
 
 | Variable | Required | Default | Purpose |
