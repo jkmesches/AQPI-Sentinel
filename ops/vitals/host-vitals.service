@@ -1,0 +1,41 @@
+# systemd unit for the host vitals script. See README.md for the install steps.
+[Unit]
+Description=Push this server's vital signs to Sentinel
+# No network-online.target and no mounts: the script waits for Sentinel by itself, and a unit that
+# depends on a network mount would hang with it.
+After=network.target
+
+[Service]
+Type=simple
+User=host-vitals
+Group=host-vitals
+WorkingDirectory=/
+Environment=PYTHONPATH=/opt/host-vitals PYTHONDONTWRITEBYTECODE=1
+# -s keeps Python from looking for packages in the account's home, which may be on a network mount.
+ExecStart=/usr/bin/python3 -s -m host_vitals --config /etc/host-vitals/settings.ini
+Restart=always
+RestartSec=30
+# Settings that can't be used won't get better by trying again.
+RestartPreventExitStatus=2
+TimeoutStopSec=20
+UMask=0077
+
+# Keep it from ever competing with the server's own work. MemoryLimit is the name that systemd 219
+# knows, and later versions use MemoryMax.
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=5%
+MemoryLimit=64M
+MemoryMax=64M
+TasksMax=16
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Don't add ProtectSystem, ProtectHome, PrivateTmp, or any other option that gives the service its
+# own view of the mounts. Setting one up touches the mounts, and the script must read the server's
+# own list of them.
+
+[Install]
+WantedBy=multi-user.target

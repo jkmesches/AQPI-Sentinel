@@ -73,6 +73,38 @@ jobs:
       - name: Run the tests
         run: python validation_tests/run_all.py ${{ matrix.group }} --require-db
 
+  host-vitals:
+    name: host vitals (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The script runs on servers as old as Red Hat 7, and setup-python has no 3.6 for this
+        # runner, so the tests run in the Python image.
+        include:
+          - python: '3.6'
+            image: python@sha256:2cfebc27956e6a55f78606864d91fe527696f9e32a724e6f9702b5f9602d0474
+            packages: pytest==7.0.1 pytest-timeout==2.1.0
+          - python: '3.12'
+            image: python@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+            packages: pytest==8.4.2 pytest-timeout==2.4.0
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run the tests
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGES: ${{ matrix.packages }}
+        run: >-
+          docker run --rm -v "$PWD/ops/vitals:/vitals:ro" -w /vitals
+          -e PYTHONDONTWRITEBYTECODE=1 -e PACKAGES "$IMAGE"
+          sh -c 'pip install -q $PACKAGES && python -m pytest -p no:cacheprovider --timeout 60'
+
   javascript:
     runs-on: ubuntu-latest
     timeout-minutes: 10
