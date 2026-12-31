@@ -6,8 +6,8 @@ Run with a database that Sentinel may create its tables in:
 
 Without the variable the tests are skipped. They apply `schema.sql` (twice, to prove it is
 idempotent), score a fixture day through the real task, and read results back through the API
-routes. Rows go in under days in 2001, and the fixture day's own rows are deleted afterward, so
-a test deployment's database can be used.
+routes. Each test works in a schema of its own and drops it afterward, so a test deployment's
+database can be used.
 """
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from cosmos_skill_support import (
     utc,
 )
 from fastapi import FastAPI
+from own_schema import dsn_of, own_schema
 
 import backend.checks  # noqa: F401  # registers the checks first, avoiding a circular import
 from backend import config
@@ -49,32 +50,24 @@ from backend.db.store import Store, _init_codecs
 DSN = os.environ.get("SENTINEL_TEST_DB_URL", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="SENTINEL_TEST_DB_URL is not set")
 SCHEDULE = Schedule(hour_utc=22, lookback_days=2, max_attempts=3, retry_gap_s=3600.0)
-SCHEMA = ROOT / "backend" / "db" / "schema.sql"
-CLEANUP = "DELETE FROM cosmos_skill_days WHERE utc_day BETWEEN $1 AND $2"
+TABLES = (ROOT / "backend" / "db" / "schema.sql").read_text()
 
 
-def with_store(
-    scenario: Callable[[asyncpg.Pool], Awaitable[None]], first: date, last: date
-) -> None:
-    """Connect to the test database, run `scenario(pool)`, and delete the days `first` to `last`.
+def with_store(scenario: Callable[[asyncpg.Pool], Awaitable[None]]) -> None:
+    """Run `scenario(pool)` on fresh tables in a schema of its own, and drop the schema.
 
-    Each test owns its own days, so the tests may run in parallel workers. The schema goes in
-    under an advisory lock, because two workers creating a table at once can collide.
+    Copies of one test may run at the same time on one database, since they share no rows.
     """
 
     async def main() -> None:
-        pool = await asyncpg.create_pool(DSN, min_size=1, max_size=3, init=_init_codecs)
-        try:
-            async with pool.acquire() as conn:
-                _ = await conn.execute("SELECT pg_advisory_lock(26122101)")
-                try:
-                    _ = await conn.execute(SCHEMA.read_text())
-                finally:
-                    _ = await conn.execute("SELECT pg_advisory_unlock(26122101)")
+        async with (
+            own_schema(DSN) as schema,
+            asyncpg.create_pool(
+                dsn_of(DSN, schema), min_size=1, max_size=3, init=_init_codecs
+            ) as pool,
+        ):
+            _ = await pool.execute(TABLES)
             await scenario(pool)
-        finally:
-            _ = await pool.execute(CLEANUP, first, last)
-            await pool.close()
 
     asyncio.run(main())
 
@@ -111,13 +104,14 @@ def result(day: date, status: str = "ok", reason: str | None = None) -> DayResul
 
 def test_the_schema_applies_twice_and_creates_both_tables() -> None:
     async def scenario(pool: asyncpg.Pool) -> None:
-        _ = await pool.execute(SCHEMA.read_text())  # the second application, after with_store's
+        _ = await pool.execute(TABLES)  # the second application, after with_store's
         tables = await pool.fetch(
-            "SELECT tablename FROM pg_tables WHERE tablename LIKE 'cosmos_skill%' ORDER BY 1"
+            "SELECT tablename FROM pg_tables WHERE tablename LIKE 'cosmos_skill%'"
+            " AND schemaname = current_schema() ORDER BY 1"
         )
         assert [t["tablename"] for t in tables] == ["cosmos_skill_days", "cosmos_skill_gauges"]
 
-    with_store(scenario, date(2001, 1, 5), date(2001, 1, 5))
+    with_store(scenario)
 
 
 def test_a_day_and_its_gauges_round_trip_and_a_missing_score_stays_null() -> None:
@@ -135,7 +129,7 @@ def test_a_day_and_its_gauges_round_trip_and_a_missing_score_stays_null() -> Non
         assert gauges["9414458"]["model_rmse_m"] is None  # null, never 0.0
         assert [g["station"] for g in await list_gauges(pool, day, day, "9414290")] == ["9414290"]
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_a_failed_day_is_stored_with_a_reason_and_no_numbers() -> None:
@@ -150,7 +144,7 @@ def test_a_failed_day_is_stored_with_a_reason_and_no_numbers() -> None:
         assert all(row[c] is None for c in ("n", "model_bias_m", "model_rmse_m", "tide_p95_m"))
         assert await list_gauges(pool, day, day, None) == []
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_recording_again_replaces_the_gauges_and_counts_the_attempt() -> None:
@@ -166,7 +160,7 @@ def test_recording_again_replaces_the_gauges_and_counts_the_attempt() -> None:
         state = (await day_states(pool, [day]))[day]
         assert (state.status, state.attempts, state.attempted_at) == ("ok", 2, utc(2001, 1, 2, 23))
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_a_worse_retry_never_replaces_a_better_stored_result() -> None:
@@ -186,7 +180,7 @@ def test_a_worse_retry_never_replaces_a_better_stored_result() -> None:
         (final,) = await list_days(pool, day, day)
         assert (final["status"], final["attempts"], final["n"]) == ("ok", 4, 100)
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def partial(day: date, scored: int, cycles: int, pairs: int) -> DayResult:
@@ -227,7 +221,7 @@ def test_a_retry_of_the_same_status_replaces_only_a_result_that_is_no_fuller(
         assert (scored, row["cycles"], row["n"]) == ((6, 22, 700) if kept else retry)
         assert (row["attempts"], row["attempted_at"]) == (2, utc(2001, 2, 21))
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_attempts_that_could_not_be_recorded_count_once_one_can() -> None:
@@ -242,7 +236,7 @@ def test_attempts_that_could_not_be_recorded_count_once_one_can() -> None:
             (row,) = await list_days(pool, day, day)
             assert (row["status"], row["attempts"]) == ("partial", count)
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_text_that_postgres_refuses_is_cleaned_and_cut() -> None:
@@ -259,7 +253,7 @@ def test_text_that_postgres_refuses_is_cleaned_and_cut() -> None:
         assert stored["station_name"] == "San  Fran cisco"
         assert stored["reason"] == "y" * 300
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_the_lead_time_bands_are_stored_and_read_back() -> None:
@@ -282,7 +276,7 @@ def test_the_lead_time_bands_are_stored_and_read_back() -> None:
             {"low_h": 4, "high_h": 8, "n": 0, "model": None, "tide": None},
         ]
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_a_day_locked_by_another_session_costs_the_time_limit_and_is_retried(
@@ -312,7 +306,7 @@ def test_a_day_locked_by_another_session_costs_the_time_limit_and_is_retried(
         (row,) = await list_days(pool, day, day)
         assert (row["status"], row["attempts"]) == ("partial", 3)  # the blocked one counts
 
-    with_store(scenario, day, day + timedelta(days=1))
+    with_store(scenario)
 
 
 def test_a_status_outside_the_allowed_set_is_refused_by_the_table() -> None:
@@ -322,7 +316,7 @@ def test_a_status_outside_the_allowed_set_is_refused_by_the_table() -> None:
         with pytest.raises(asyncpg.CheckViolationError):
             await record_day(pool, result(day, "great"), utc(2001, 1, 2, 22))
 
-    with_store(scenario, day, day)
+    with_store(scenario)
 
 
 def test_the_task_scores_a_fixture_day_into_the_database_and_never_twice(tmp_path: Path) -> None:
@@ -347,7 +341,7 @@ def test_the_task_scores_a_fixture_day_into_the_database_and_never_twice(tmp_pat
         (missing,) = await list_days(pool, date(2026, 11, 27), date(2026, 11, 27))
         assert missing["status"] == "missing"
 
-    with_store(scenario, date(2026, 11, 27), date(2026, 11, 28))
+    with_store(scenario)
 
 
 # --- the API -------------------------------------------------------------------------------
@@ -377,7 +371,7 @@ def test_the_list_endpoint_returns_days_newest_first_with_gauges() -> None:
             two = await client.get("/api/cosmos/skill", params={"days": 2, "until": "2001-01-10"})
             assert [d["day"] for d in two.json()["days"]] == ["2001-01-09"]  # 09 and 10, no 08
 
-    with_store(scenario, date(2001, 1, 8), date(2001, 1, 10))
+    with_store(scenario)
 
 
 def test_the_day_endpoint_returns_one_day_or_404() -> None:
@@ -389,7 +383,7 @@ def test_the_day_endpoint_returns_one_day_or_404() -> None:
             assert found.json()["cycles_unreadable"] == 1
             assert (await client.get("/api/cosmos/skill/2001-01-19")).status_code == 404
 
-    with_store(scenario, date(2001, 1, 19), date(2001, 1, 20))
+    with_store(scenario)
 
 
 def test_the_api_rejects_bad_parameters_before_touching_the_database() -> None:

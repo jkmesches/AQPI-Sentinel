@@ -21,6 +21,7 @@ from typing import Any
 
 import asyncpg
 import pytest
+from own_schema import dsn_of, own_schema
 
 os.environ.setdefault("SENTINEL_DB_URL", "postgresql://unused/unused")
 
@@ -552,17 +553,16 @@ def test_the_count_is_on_only_with_an_archive_on_aqpi(
 # --- Postgres -------------------------------------------------------------
 
 
-def with_pool(scenario: Callable[[asyncpg.Pool], Awaitable[None]], day: date) -> None:
+def with_pool(scenario: Callable[[asyncpg.Pool], Awaitable[None]]) -> None:
     async def main() -> None:
-        pool = await asyncpg.create_pool(DSN, min_size=1, max_size=2, init=_init_codecs)
-        try:
-            async with pool.acquire() as conn, conn.transaction():
-                _ = await conn.execute("SELECT pg_advisory_xact_lock(26122101)")
-                _ = await conn.execute(SCHEMA.read_text())
+        async with (
+            own_schema(DSN) as schema,
+            asyncpg.create_pool(
+                dsn_of(DSN, schema), min_size=1, max_size=2, init=_init_codecs
+            ) as pool,
+        ):
+            _ = await pool.execute(SCHEMA.read_text())
             await scenario(pool)
-        finally:
-            _ = await pool.execute("DELETE FROM composite_file_counts WHERE utc_day = $1", day)
-            await pool.close()
 
     asyncio.run(main())
 
@@ -581,7 +581,7 @@ def test_an_unknown_is_replaced_in_postgres_and_a_count_is_kept() -> None:
                 assert await load_counts(pool, day) == {"rain_rate": unknown}
         assert await load_counts(pool, day) == {"rain_rate": counted}
 
-    with_pool(scenario, day)
+    with_pool(scenario)
 
 
 class Idle:
@@ -608,10 +608,9 @@ def test_the_running_app_counts_and_its_report_shows_it(
     day = now.date() - timedelta(days=1)
     make_folder(tmp_path / "PRODUCTS/Composite_QPE/composite_SRI", day, RAIN)
     make_folder(tmp_path / "PRODUCTS/Composite_QPE/composite_MAX", day, REFLECTIVITY)
-    settings = replace(config.SETTINGS, backend_root=tmp_path, db_url=DSN, archive_enabled=False)
+    settings = replace(config.SETTINGS, backend_root=tmp_path, archive_enabled=False)
     for module in (app_module, digest):
         monkeypatch.setattr(module, "COMPOSITE_COUNT_ENABLED", True)
-        monkeypatch.setattr(module, "SETTINGS", settings)
     for name in ("AlarmEngine", "NetworkMonitor", "BrowserClient", "Scheduler"):
         monkeypatch.setattr(app_module, name, Idle)
     monkeypatch.setattr(Idle, "add_listener", lambda *_: None, raising=False)
@@ -624,7 +623,9 @@ def test_the_running_app_counts_and_its_report_shows_it(
                 await asyncio.sleep(0.02)
 
     async def scenario(pool: asyncpg.Pool) -> None:
-        _ = await pool.execute("DELETE FROM composite_file_counts WHERE utc_day = $1", day)
+        own = dsn_of(DSN, await pool.fetchval("SELECT current_schema()"))
+        for module in (app_module, digest):
+            monkeypatch.setattr(module, "SETTINGS", replace(settings, db_url=own))
         app = app_module.create_app()
         async with app_module.lifespan(app):
             await saved(pool)
@@ -638,7 +639,7 @@ def test_the_running_app_counts_and_its_report_shows_it(
         )
         assert without["composites"] is None
 
-    with_pool(scenario, day)
+    with_pool(scenario)
 
 
 @needs_db
@@ -657,4 +658,4 @@ def test_the_real_task_and_report_agree_through_postgres(tmp_path: Path) -> None
             "count unknown, the day's folder was not found",
         ]
 
-    with_pool(scenario, day)
+    with_pool(scenario)

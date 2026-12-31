@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from no_echo_rig import XEBY, XSWR, Rig, odd_picture, scheduler, turn
 from no_echo_support import ROOT, blank, frame
+from own_schema import dsn_of, own_schema
 from typing_extensions import override
 
 from backend import digest, fs_products
@@ -43,20 +44,16 @@ NOW = utcnow()
 
 
 def with_store(scenario: Callable[[Store, str], Awaitable[None]]) -> None:
-    """Run `scenario(store, target)` on a fresh target, and delete its rows."""
+    """Run `scenario(store, target)` on fresh tables."""
 
     async def main() -> None:
-        store, target = Store(DSN), f"zz-echo-{uuid.uuid4().hex[:8]}"
-        await asyncio.wait_for(store.connect(), 30)
-        pool = store.pool
-        assert pool is not None
-        try:
-            _ = await pool.execute((ROOT / "backend/db/schema.sql").read_text())
-            await scenario(store, target)
-        finally:
-            for table in ("alarms", "check_runs", "metric_samples"):
-                _ = await pool.execute(f"DELETE FROM {table} WHERE target LIKE $1", f"{target}%")  # noqa: S608  fixed names
-            await store.close()
+        async with own_schema(DSN) as schema:
+            store, target = Store(dsn_of(DSN, schema)), f"zz-echo-{uuid.uuid4().hex[:8]}"
+            await asyncio.wait_for(store.connect(), 30)
+            try:
+                await scenario(store, target)
+            finally:
+                await store.close()
 
     asyncio.run(main())
 
