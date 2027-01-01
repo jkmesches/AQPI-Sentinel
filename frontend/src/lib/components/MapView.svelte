@@ -58,7 +58,7 @@
 		buildIndex, MAX_HITS, searchEntries, stepHit, type SearchEntry
 	} from '$lib/map/search';
 	import { PlaceLists, listOf, placePopupHtml } from '$lib/map/searchPlaces';
-	import { basemapUrl, tuneBasemap } from '$lib/map/basemap';
+	import { basemapUrl, swapBasemap, tuneBasemap } from '$lib/map/basemap';
 	import { damPopupHtml, type DamProps } from '$lib/map/damPopup';
 	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
@@ -3367,21 +3367,27 @@
 		const t = theme.resolved;
 		if (!map) return;
 		styleReady = false;
-		map.setStyle(styleUrl());
-		map.once('styledata', () => {
-			if (!map) return;
-			if (map.getSource('ranges')) return;
+		swapBasemap(map, t, (theirs) => theme.resolved === theirs, () => {
+			// These went with the old style.
+			_addedOverlays.clear();
+			_appliedRadarUrl.clear();
+			sheets.clear();
+			elevatedRings = null;
 			// Flip styleReady BEFORE re-adding so that refresh* fns called
 			// inside addBaseSourcesAndLayers (composite, nexrad, geography,
 			// terrain, stream-gauges) don't early-return on the !styleReady
 			// guard — they need to actually add their sources here.
 			styleReady = true;
 			addBaseSourcesAndLayers(t);
+			// A radar's image is added at its newest scan, which may not be
+			// the time on the strip.
+			void syncAllToStep();
 		});
 	});
 
 	function addBaseSourcesAndLayers(t: 'light' | 'dark') {
-		if (!map) return;
+		// A switch before the map's first load has added them already.
+		if (!map || map.getSource('ranges')) return;
 		tuneBasemap(map, t);
 		map.addSource('ranges', { type: 'geojson', data: rangesGeo() });
 		map.addLayer({

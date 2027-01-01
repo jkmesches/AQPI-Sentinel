@@ -27,6 +27,42 @@ export interface PaintableMap {
 	setLayoutProperty(id: string, name: string, value: unknown): void;
 }
 
+/** The part of a MapLibre map that changes its style. */
+export interface RestylableMap {
+	getTerrain(): unknown;
+	setTerrain(terrain: null): unknown;
+	setStyle(url: string, options: { diff: false }): unknown;
+	once(event: 'style.load', listener: () => void): unknown;
+}
+
+/**
+ * Put another theme's basemap on the map, which takes all other layers off it.
+ *
+ * `styledata` can't tell when to put them back, because the old style still
+ * fires it while the new one is being fetched. Without a diff, `style.load`
+ * fires once, for the new style.
+ *
+ * @param map The map.
+ * @param theme The theme to show.
+ * @param wanted Whether a theme is still the one to show, since a second switch
+ *     can come during the fetch.
+ * @param ready Called when layers can be added again.
+ */
+export function swapBasemap(
+	map: RestylableMap,
+	theme: Theme,
+	wanted: (theme: Theme) => boolean,
+	ready: () => void
+): void {
+	// The mesh keeps drawing from the old style otherwise, which is an error.
+	// A style that is still loading has no mesh, and refuses to be asked for none.
+	if (map.getTerrain()) map.setTerrain(null);
+	map.setStyle(basemapUrl(theme), { diff: false });
+	map.once('style.load', () => {
+		if (wanted(theme)) ready();
+	});
+}
+
 const LAND = '#e9dfc9';
 const WATER = '#8dbde6';
 const ROAD = '#f4ecdc';

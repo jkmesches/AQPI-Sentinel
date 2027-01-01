@@ -2,7 +2,7 @@
 //
 // Run:  node validation_tests/js/run_map_basemap.mjs
 
-export function runTests({ basemapUrl, tuneBasemap }) {
+export function runTests({ basemapUrl, swapBasemap, tuneBasemap }) {
   const failures = [];
   const check = (label, cond, detail = '') => {
     console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? `  — ${detail}` : ''}`);
@@ -57,7 +57,47 @@ export function runTests({ basemapUrl, tuneBasemap }) {
   check('a layer that is gone is skipped', painted('light', [line('highway-minor')]).size === 1);
   check('a style that is not there yet is too', painted('light', undefined).size === 0);
 
-  console.log(failures.length ? `\n${failures.length} FAILED: ${failures.join(', ')}`
+  console.log('\na theme switch waits for the new style:');
+  {
+    const log = [];
+    const waiting = [];
+    let loading = false;
+    const map = {
+      getTerrain: () => (loading ? null : { source: 'terrain-dem' }),
+      setTerrain: (t) => {
+        if (loading) throw new Error('Style is not done loading.');
+        log.push(`terrain ${t}`);
+      },
+      setStyle: (url, options) => log.push(`style ${url.split('/').pop()} ${options.diff}`),
+      once: (event, run) => waiting.push([event, run])
+    };
+    const fire = (event) => waiting.splice(0).forEach(([name, run]) => {
+      if (name === event) run();
+      else waiting.push([name, run]);
+    });
+    let theme = 'light';
+    const ready = [];
+    const swap = (to) => {
+      theme = to;
+      swapBasemap(map, to, (t) => t === theme, () => ready.push(to));
+    };
+    swap('light');
+    check('the mesh goes before the style, which is replaced whole',
+      log.join() === 'terrain null,style outdoors.json false', log.join());
+    // The bug: the old style fires this while the new one is being fetched.
+    fire('styledata');
+    check('an event of the old style changes nothing', ready.length === 0);
+    fire('style.load');
+    check('the layers go back once the new one is loaded', ready.join() === 'light');
+    ready.length = 0;
+    swap('dark');
+    loading = true;
+    swap('light');
+    fire('style.load');
+    check('a second switch during the fetch wins', ready.join() === 'light', ready.join());
+  }
+
+  console.log(failures.length ?`\n${failures.length} FAILED: ${failures.join(', ')}`
     : '\nall basemap assertions passed');
   return failures.length ? 1 : 0;
 }
