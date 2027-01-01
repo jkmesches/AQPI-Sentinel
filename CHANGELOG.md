@@ -28,7 +28,12 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-31
+
 ### Fixed
+
+- The timeline's "Atmospheric Forecast" and "National Water Model" headings fit on one line instead of being cut off, and its color key wraps on a 320 px wide screen, where the page used to scroll sideways.
+- The check of the processed X-band output reports the true age of a stall that began in an earlier month or year. It used to compare the old month and day with today's, so early in a month it could lose the age.
 
 - **The timeline now shows the "CoSMoS · cycle outcome" row, so skipped forecast runs are visible.** That check and the manifest's age share one target, and the page kept only one backend check for each target. The phone's status page dropped it too. Alerts haven't changed.
 - **The vitals script no longer shows waiting NFS requests on an idle NFSv4 mount.** It counted the client's own replies to the server as requests without an answer, up to about 250. On an NFSv4 mount the number now covers only a full stall. If only some requests hang, the blocked processes show them. This is version 1.1 of the script, so install it again on each server. Rows already stored keep the old numbers.
