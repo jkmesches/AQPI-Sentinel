@@ -213,10 +213,7 @@
 <div class="p-6 max-w-5xl">
 	<header class="flex items-baseline justify-between mb-6">
 		<div>
-			<div class="label tracking-[0.18em] text-[var(--color-bright)] mb-1">SILENCES</div>
-			<div class="text-[12px] text-[var(--color-muted)] max-w-2xl">
-				Suppress alarms matching the given criteria during a window. Useful during planned downtime or known-bad upstream issues.
-			</div>
+			<h1 class="label tracking-[0.18em] text-[var(--color-bright)]">SILENCES</h1>
 		</div>
 		<button
 			class="border border-[var(--color-ok)] bg-[var(--color-ok)]/15 px-3 py-1 text-[12px] uppercase tracking-wider text-[var(--color-bright)] hover:bg-[var(--color-ok)]/25"

@@ -43,6 +43,9 @@
 	});
 	let radars = $state<SubjectEntry[]>([]);
 	let products = $state<SubjectEntry[]>([]);
+	/** Whether there is more than one signal to choose from. Without radarca
+	 *  every row comes from the files, and the choice is left out. */
+	let canChoose = $state(true);
 	/** The notification gate, which is NOT part of the digest config: it lives
 	 *  in settings['alarm_tiers'] so that turning the morning email off cannot
 	 *  change who gets paged at 03:00. Presented here because this is the page
@@ -95,6 +98,7 @@
 				const j = await rs.json();
 				radars = j.radars ?? [];
 				products = j.products ?? [];
+				canChoose = (j.sources ?? []).length !== 1;
 				// Open the panel that already has something to show.
 				openPanel = {
 					radar: overrideCount('radar') > 0 || hiddenCount('radar') > 0,
@@ -351,7 +355,7 @@
 	{#if loading}
 		<div class="text-[12px] text-[var(--color-muted)]">loading…</div>
 	{:else}
-		<div class="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-3 text-[12px] items-start">
+		<div class="grid grid-cols-1 gap-x-4 gap-y-3 text-[12px] items-start sm:grid-cols-[10rem_1fr]">
 			<label for="dg-enabled" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px] pt-1">send daily</label>
 			<label class="flex items-center gap-2 text-[var(--color-default)]">
 				<input id="dg-enabled" type="checkbox" bind:checked={v.enabled} />
@@ -391,7 +395,7 @@
 			</div>
 
 			<label for="dg-hour" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px] pt-1">send at</label>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<input
 					id="dg-hour"
 					type="number"
@@ -403,6 +407,7 @@
 				<span class="text-[var(--color-muted)]">:00 local time in</span>
 				<input
 					list="dg-zones"
+					aria-label="time zone"
 					bind:value={v.tz}
 					class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num w-56"
 				/>
@@ -419,6 +424,7 @@
 		</div>
 
 		<div class="mt-6 border-t border-[var(--color-border)] pt-4">
+			{#if canChoose}
 			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-1">
 				Which signal each row is built from
 			</div>
@@ -431,7 +437,7 @@
 				runs so it stays comparable to the rows around it.
 			</div>
 
-			<div class="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-[12px] items-center mb-4">
+			<div class="grid grid-cols-1 sm:grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-[12px] items-center mb-4">
 				<label for="dg-def-radar" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">radars</label>
 				<select
 					id="dg-def-radar"
@@ -458,6 +464,11 @@
 				The default applies to anything below still set to <span class="num">default</span>,
 				including a radar added after today. Only the rows you change are stored.
 			</div>
+			{:else}
+			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-3">
+				Rows in the report
+			</div>
+			{/if}
 
 			{#each [{ kind: 'radar' as const, title: 'Radars' }, { kind: 'product' as const, title: 'Products' }] as grp (grp.kind)}
 				<details
@@ -466,7 +477,7 @@
 					ontoggle={(ev) => (openPanel[grp.kind] = ev.currentTarget.open)}
 				>
 					<summary
-						class="flex items-baseline gap-3 px-3 py-2 cursor-pointer select-none hover:bg-[var(--color-elevated)]"
+						class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 cursor-pointer select-none hover:bg-[var(--color-elevated)]"
 					>
 						<!-- A flex summary loses its native marker in Chrome, and a
 						     disclosure nobody can see is just a section that mysteriously
@@ -496,10 +507,10 @@
 							</div>
 						{:else}
 							<div
-								class="flex items-center gap-3 pb-1 text-[12px] uppercase tracking-wider text-[var(--color-muted)]"
+								class="flex flex-wrap items-center gap-3 pb-1 text-[12px] uppercase tracking-wider text-[var(--color-muted)]"
 							>
-								<span class="w-[17rem] shrink-0">in report</span>
-								<span class="w-56 shrink-0">signal</span>
+								<span class="sm:w-[17rem] shrink-0">in report</span>
+								{#if canChoose}<span class="w-56 shrink-0">signal</span>{/if}
 								<span class="grow"></span>
 								<button
 									type="button"
@@ -522,11 +533,10 @@
 								{@const gap = tierGap(e)}
 								{@const empty = wouldBeEmpty(e)}
 								<div
-									class="flex items-center gap-3 py-1 border-t border-[var(--color-border)]/40 text-[12px]"
+									class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 border-t border-[var(--color-border)]/40 text-[12px]"
 								>
 									<label
-										class="flex items-center gap-2 w-[17rem] min-w-0 shrink-0 cursor-pointer"
-										class:opacity-45={!shown(e.kind, e.key)}
+										class="flex items-center gap-2 w-[17rem] max-w-full min-w-0 shrink-0 cursor-pointer"
 									>
 										<input
 											type="checkbox"
@@ -541,6 +551,7 @@
 											</span>
 										{/if}
 									</label>
+									{#if canChoose}
 									<select
 										value={entryOf(e.kind, e.key).source ?? ''}
 										disabled={!shown(e.kind, e.key)}
@@ -560,6 +571,7 @@
 											worse of both
 										</option>
 									</select>
+									{/if}
 									{#if !shown(e.kind, e.key)}
 										<span class="text-[12px] text-[var(--color-muted)]">not in the report</span>
 									{:else if empty}
@@ -569,7 +581,7 @@
 										>
 											{empty}
 										</span>
-									{:else if gap}
+									{:else if gap && canChoose}
 										<span class="text-[12px] text-[var(--color-faint)]">{gap}</span>
 									{/if}
 								</div>
@@ -580,7 +592,7 @@
 			{/each}
 		</div>
 
-		<div class="flex items-center gap-2 pt-4">
+		<div class="flex flex-wrap items-center gap-2 pt-4">
 			<button
 				onclick={save}
 				disabled={saving}
@@ -620,10 +632,11 @@
 				Re-enabling does not replay what it missed; the tier is audible again from the next
 				repeat interval onward.
 			</div>
-			<div class="flex items-center gap-5 text-[12px] mb-3">
+			<div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] mb-3">
 				<label class="flex items-center gap-2 text-[var(--color-default)]">
 					<input type="checkbox" bind:checked={tiers.frontend} />
-					radarca <span class="text-[var(--color-muted)]">(L0–L4)</span>
+					{canChoose ? 'radarca' : 'sites and images'}
+					<span class="text-[var(--color-muted)]">(L0–L4)</span>
 				</label>
 				<label class="flex items-center gap-2 text-[var(--color-default)]">
 					<input type="checkbox" bind:checked={tiers.backend} />
@@ -641,7 +654,7 @@
 				<div class="text-[12px] text-[var(--color-warn)] mb-1">
 					{!tiers.frontend && !tiers.backend
 						? 'Both tiers are silent — no alarm will notify anyone.'
-						: `The ${!tiers.frontend ? 'radarca' : 'backend'} tier is silent.`}
+						: `The ${tiers.frontend ? 'backend' : canChoose ? 'radarca' : 'sites and images'} tier is silent.`}
 				</div>
 			{/if}
 		</div>
@@ -650,9 +663,10 @@
 			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-2">
 				Send a test copy
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<input
 					bind:value={testTo}
+					aria-label="address for the test copy"
 					placeholder="you@example.com"
 					class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num w-72"
 				/>

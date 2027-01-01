@@ -3,6 +3,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { url as apiUrl } from '$lib/origin';
 	import { stageLabel } from '$lib/format';
+	import { getSite } from '$lib/site';
 
 	type ProductOverride = {
 		max_freshness_s?:    number | null;
@@ -24,6 +25,13 @@
 		'backend_max_age_s'
 	] as const;
 	const RADAR_KEYS = ['silent_fail_s', 'backend_silent_s'] as const;
+	// Only the checks that read radarca use the others, so they do nothing
+	// where it isn't read. Their saved values are kept.
+	let hasRadarca = $state(true);
+	$effect(() => { void getSite().then((s) => (hasRadarca = s.hasRadarca)); });
+	const shown = (k: string): boolean => hasRadarca || k.startsWith('backend_');
+	const productKeys = $derived(PRODUCT_KEYS.filter(shown));
+	const radarKeys = $derived(RADAR_KEYS.filter(shown));
 	type L4Override = {
 		extreme_threshold?:  number | null;
 		skip_frozen?:        boolean | null;
@@ -280,10 +288,7 @@
 <div class="flex h-full flex-col">
 	<header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-border)] px-5 py-3">
 		<div class="flex items-baseline gap-3">
-			<span class="label tracking-[0.18em] text-[var(--color-bright)]">THRESHOLDS</span>
-			<span class="text-[12px] text-[var(--color-faint)]">
-				Admin-managed knobs for every check evaluator. Changes take effect on the next tick.
-			</span>
+			<h1 class="label tracking-[0.18em] text-[var(--color-bright)]">THRESHOLDS</h1>
 		</div>
 		{#if updatedAt}
 			<span class="text-[12px] text-[var(--color-faint)] num">
@@ -301,18 +306,18 @@
 
 			<!-- Globals -->
 			<section>
-				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Global tolerances · LB3 composite-contribution bands · QPE producer limit</h2>
-				<div class="grid grid-cols-2 gap-x-6 gap-y-2 max-w-2xl">
+				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Global tolerances</h2>
+				<div class="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-2 max-w-md lg:max-w-2xl">
 					{#each globalKeys as k}
 						<label class="flex items-center justify-between gap-3">
-							<span class="num text-[var(--color-default)]">{k}</span>
+							<span class="num min-w-0 break-all text-[var(--color-default)]">{k}</span>
 							<input
 								type="number"
 								step="any"
 								value={draft.globals[k as keyof Globals] ?? ''}
 								oninput={(e) => (draft!.globals[k as keyof Globals] = parseNum((e.target as HTMLInputElement).value) as any)}
 								placeholder={String(defaultGlobal(k as keyof Globals))}
-								class="w-32 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num text-[var(--color-bright)] text-right"
+								class="w-24 shrink-0 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num text-[var(--color-bright)] text-right"
 							/>
 						</label>
 					{/each}
@@ -321,13 +326,13 @@
 
 			<!-- Products -->
 			<section>
-				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Products (L1 freshness · cadence · step count · size · LB1 backend age)</h2>
+				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Products</h2>
 				<div class="overflow-auto rounded-sm border border-[var(--color-border)]">
 					<table class="w-full text-[12px] num">
 						<thead class="bg-[var(--color-elevated)]/40 text-[var(--color-muted)] uppercase tracking-wider">
 							<tr>
 								<th class="px-3 py-1 text-left">product_id</th>
-								{#each PRODUCT_KEYS as k}
+								{#each productKeys as k (k)}
 									<th class="px-3 py-1 text-right">{k}</th>
 								{/each}
 							</tr>
@@ -337,11 +342,12 @@
 								{@const cur = draft.products[pid] ?? (draft.products[pid] = {})}
 								<tr class="border-t border-[var(--color-border)]/40">
 									<td class="px-3 py-1 text-[var(--color-bright)]">{pid}</td>
-									{#each PRODUCT_KEYS as k}
+									{#each productKeys as k (k)}
 										<td class="px-3 py-1 text-right">
 											<input
 												type="number"
 												step="any"
+												aria-label={`${pid} ${k}`}
 												value={cur[k as keyof ProductOverride] ?? ''}
 												oninput={(e) => (cur[k as keyof ProductOverride] = parseNum((e.target as HTMLInputElement).value) as any)}
 												placeholder={String(defaultProduct(pid, k as keyof ProductOverride) ?? '—')}
@@ -358,13 +364,13 @@
 
 			<!-- Radars -->
 			<section>
-				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Radars (L2 ghost-up threshold)</h2>
+				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Radars</h2>
 				<div class="overflow-auto rounded-sm border border-[var(--color-border)] max-w-md">
 					<table class="w-full text-[12px] num">
 						<thead class="bg-[var(--color-elevated)]/40 text-[var(--color-muted)] uppercase tracking-wider">
 							<tr>
 								<th class="px-3 py-1 text-left">radar_id</th>
-								{#each RADAR_KEYS as k}
+								{#each radarKeys as k (k)}
 									<th class="px-3 py-1 text-right">{k}</th>
 								{/each}
 							</tr>
@@ -374,11 +380,12 @@
 								{@const cur = draft.radars[rid] ?? (draft.radars[rid] = {})}
 								<tr class="border-t border-[var(--color-border)]/40">
 									<td class="px-3 py-1 text-[var(--color-bright)]">{rid}</td>
-									{#each RADAR_KEYS as k}
+									{#each radarKeys as k (k)}
 										<td class="px-3 py-1 text-right">
 											<input
 												type="number"
 												step="any"
+												aria-label={`${rid} ${k}`}
 												value={cur[k as keyof RadarOverride] ?? ''}
 												oninput={(e) => (cur[k as keyof RadarOverride] = parseNum((e.target as HTMLInputElement).value))}
 												placeholder={String(defaultRadar(rid, k as keyof RadarOverride) ?? '—')}
@@ -416,6 +423,7 @@
 										<input
 											type="number"
 											step="any"
+											aria-label={`${pid} extreme_threshold`}
 											value={cur.extreme_threshold ?? ''}
 											oninput={(e) => (cur.extreme_threshold = parseNum((e.target as HTMLInputElement).value))}
 											placeholder={String(defaultL4(pid, 'extreme_threshold') ?? '—')}
@@ -426,6 +434,7 @@
 										<input
 											type="number"
 											step="any"
+											aria-label={`${pid} frozen_min_cov_pct`}
 											value={cur.frozen_min_cov_pct ?? ''}
 											oninput={(e) => (cur.frozen_min_cov_pct = parseNum((e.target as HTMLInputElement).value))}
 											placeholder={String(defaultL4(pid, 'frozen_min_cov_pct') ?? '—')}
@@ -435,6 +444,7 @@
 									<td class="px-3 py-1 text-center">
 										<input
 											type="checkbox"
+											aria-label={`${pid} skip_frozen`}
 											checked={!!cur.skip_frozen}
 											onchange={(e) => (cur.skip_frozen = (e.target as HTMLInputElement).checked)}
 											class="accent-[var(--color-ok)]"
@@ -443,6 +453,7 @@
 									<td class="px-3 py-1 text-center">
 										<input
 											type="checkbox"
+											aria-label={`${pid} skip_range_ring`}
 											checked={!!cur.skip_range_ring}
 											onchange={(e) => (cur.skip_range_ring = (e.target as HTMLInputElement).checked)}
 											class="accent-[var(--color-ok)]"

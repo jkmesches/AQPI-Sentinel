@@ -24,12 +24,14 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex h-full">
-		<aside class="w-44 shrink-0 border-r border-[var(--color-border)] bg-[var(--color-canvas)]">
-			<div class="px-3 py-3 text-[12px] uppercase tracking-[0.18em] text-[var(--color-faint)]">
+	<!-- Below 768 px the links are a wrapped row above the page, which a
+	     176 px column beside it left no room for. -->
+	<div class="flex h-full flex-col md:flex-row">
+		<aside class="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-canvas)] md:w-44 md:border-b-0 md:border-r">
+			<div class="hidden px-3 py-3 text-[12px] uppercase tracking-[0.18em] text-[var(--color-faint)] md:block">
 				admin
 			</div>
-			<nav class="flex flex-col text-[12px]">
+			<nav class="flex flex-wrap text-[12px] md:flex-col" aria-label="Admin pages">
 				<a
 					class="px-3 py-2 hover:bg-[var(--color-elevated)] text-[var(--color-default)] hover:text-[var(--color-bright)]"
 					href="/admin/email"
@@ -82,7 +84,7 @@
 				     it's user-scope (each user manages their own devices),
 				     not admin-scope. Mirroring it here for discoverability —
 				     most operators look in the admin sidebar first. -->
-				<div class="mt-2 border-t border-[var(--color-border)] pt-2 px-3 text-[12px] uppercase tracking-[0.18em] text-[var(--color-faint)]">
+				<div class="mt-2 hidden border-t border-[var(--color-border)] pt-2 px-3 text-[12px] uppercase tracking-[0.18em] text-[var(--color-faint)] md:block">
 					my account
 				</div>
 				<a
@@ -93,8 +95,8 @@
 				</a>
 			</nav>
 		</aside>
-		<main class="flex-1 overflow-auto">
+		<div class="min-h-0 min-w-0 flex-1 overflow-auto">
 			{@render children?.()}
-		</main>
+		</div>
 	</div>
 {/if}
