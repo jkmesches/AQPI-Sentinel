@@ -216,12 +216,12 @@
 				<div class="label tracking-[0.2em] text-[var(--color-default)]">
 					Element size
 				</div>
-				<!-- One size for the legend, the compass, the display bar and
-				     the cursor readout together. Each overlay with its own
+				<!-- One size for all of them together. Each overlay with its own
 				     size control is a console whose overlays never agree. -->
 				<p class="mt-1 text-[12px] leading-tight text-[var(--color-faint)]">
-					How large the legend, compass, display bar and cursor
-					readout are drawn, in every pane.
+					How large the legend, compass, display bar, cursor readout,
+					and the map's own pins, dots, and names are drawn, in
+					every pane.
 				</p>
 				<div
 					class="mt-2 flex gap-px overflow-hidden rounded-sm border border-[var(--color-border-strong)]"

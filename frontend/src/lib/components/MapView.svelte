@@ -59,6 +59,7 @@
 	} from '$lib/map/search';
 	import { PlaceLists, listOf, placePopupHtml } from '$lib/map/searchPlaces';
 	import { basemapUrl, swapBasemap, tuneBasemap } from '$lib/map/basemap';
+	import { MarkerSizes } from '$lib/map/markerSize';
 	import { damPopupHtml, type DamProps } from '$lib/map/damPopup';
 	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
@@ -3362,6 +3363,19 @@
 		}
 	}
 
+	// ---- element size -------------------------------------------------------
+	const markerSizes = new MarkerSizes();
+
+	/** Give the pins, dots, and names the size set in the settings. */
+	function sizeMarkers(): void {
+		if (map && styleReady) markerSizes.apply(map, uiScale);
+	}
+
+	$effect(() => {
+		void uiScale;
+		sizeMarkers();
+	});
+
 	// ---- theme swap ---------------------------------------------------------
 	$effect(() => {
 		const t = theme.resolved;
@@ -3373,6 +3387,7 @@
 			_appliedRadarUrl.clear();
 			sheets.clear();
 			elevatedRings = null;
+			markerSizes.forget();
 			// Flip styleReady BEFORE re-adding so that refresh* fns called
 			// inside addBaseSourcesAndLayers (composite, nexrad, geography,
 			// terrain, stream-gauges) don't early-return on the !styleReady
@@ -4136,6 +4151,9 @@
 			ev.preventDefault();
 			mapDead = true;
 		}, false);
+
+		// An overlay that is turned on brings layers at their own size.
+		map.on('styledata', sizeMarkers);
 
 		// Persist the camera after the user stops moving, not during — moveend
 		// fires once per gesture, where `move` fires every frame.

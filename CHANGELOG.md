@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Changed
+
+- **"Element size" also sets the size of the map's pins, dots, dam rings, and names.** It changed only the legend, the compass, and the readouts around the map before. City names and road signs follow it too.
+
 ## [0.22.2] - 2027-01-01
 
 ### Fixed
