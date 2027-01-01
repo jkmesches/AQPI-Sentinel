@@ -795,22 +795,28 @@ def _drops_newest(folder: str, pattern: str, now: datetime) -> float | None:
     # Nothing recent. Walk to the newest day that exists, so the payload
     # carries the real age rather than only "absent" — the same reasoning as
     # the staging check reporting its siblings' age instead of their names.
-    def newest_numeric(path: str, ceiling: str) -> str | None:
+    def newest_numeric(path: str, ceiling: str | None) -> str | None:
         try:
             with os.scandir(path) as it:
                 names = sorted((e.name for e in it
                                 if e.is_dir(follow_symlinks=False)
-                                and e.name.isdigit() and e.name <= ceiling),
+                                and e.name.isdigit()
+                                and (ceiling is None or e.name <= ceiling)),
                                key=lambda n: (len(n), n))
         except OSError:
             return None
         return names[-1] if names else None
 
     cur = folder
+    # Today's month and day limit only today's year and month. In an earlier
+    # one, a later month or day is still in the past.
+    at_today = True
     for fmt in ("%Y", "%m", "%d"):
-        nxt = newest_numeric(cur, now.strftime(fmt))
+        today = now.strftime(fmt)
+        nxt = newest_numeric(cur, today if at_today else None)
         if nxt is None:
             return None
+        at_today = at_today and nxt == today
         cur = os.path.join(cur, nxt)
     try:
         return _newest_declared(cur, pattern)

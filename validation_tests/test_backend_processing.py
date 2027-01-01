@@ -643,6 +643,22 @@ def test_drops_newest() -> None:
           got is not None and abs((now - got) - 4 * 3600) < 120,
           f"{(now - got) / 3600:.1f} h" if got else "None")
 
+    # Fixed dates, so these run on any day: output that stopped in an earlier
+    # year or month, and a future-dated stray beside it.
+    for label, stopped, today in (
+        ("year", _dt(2026, 12, 24, 11, tzinfo=_tz.utc), _dt(2027, 1, 1, 1, tzinfo=_tz.utc)),
+        ("month", _dt(2026, 9, 25, 11, tzinfo=_tz.utc), _dt(2026, 10, 2, 1, tzinfo=_tz.utc)),
+    ):
+        old = root / f"old-{label}"
+        touch(old, "ebay", now - stopped.timestamp())
+        (old / "2099" / "01" / "01").mkdir(parents=True)
+        got = _drops_newest(str(old), PAT, today)
+        check(
+            f"a stall that began in an earlier {label} reports the true age",
+            got is not None and abs(got - stopped.timestamp()) < 2,
+            f"{(today.timestamp() - got) / 3600:.1f} h" if got else "None",
+        )
+
     # A non-numeric stray must not be mistaken for the newest period.
     swyr = root / "swyr"
     touch(swyr, "swyr", 182 * 3600)
