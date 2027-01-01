@@ -28,6 +28,29 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.22.0] - 2027-01-01
+
+### Added
+
+- **The map has a Hydrology switch for rivers, dams, stream gauges, and watersheds.** It turns all of them on or off, and the separate switches are below it. The marker beside a name shows how the layer looks on the map.
+- **Rivers are drawn and named.** Large rivers show first, and smaller creeks appear as the map zooms in. The lines come from the USGS network whose COMIDs the stream gauges use.
+- **The map shows 1,032 dams in place of 15 reservoirs.** They come from the National Inventory of Dams, as rings that grow with the storage. A click shows the details, such as the river, the height, and the storage. A wide view shows only the large ones.
+- **Search finds rivers, dams, stream gauges, and burn scars, as well as radars and watersheds.** A dam is found by its lake too, and a gauge by its USGS number or COMID. Words can be in any order, so "dry creek russian" picks the Dry Creek in the Russian River's watershed. A creek's entry also says which river it flows into, since many share a name. Choosing a result turns its layer on and opens its popup.
+- **About 210 stream gauges show observations, up from about 40.** They come from a new file with readings by USGS station, so two gauges on one river reach no longer share readings. A larger dot marks a gauge that reported in the last day. Canals, reservoirs, and partial releases show their observations where they have them. The `layer1.flow.observed` check watches this file and warns when fewer than 150 gauges have a recent reading.
+- The chart of a tidal gauge goes below zero, where the flow runs upstream.
+- Watersheds have their names on the map, and so do stream gauges at a close zoom.
+
+### Changed
+
+- **With 3D terrain on, the four CoSMoS products are painted on the ground again.** They show the level and depth of water on the terrain, so they don't belong on the floating sheet, which the other composites keep.
+- **"Terrain" and "3D terrain" are one item, "Terrain".** It turns on the shading and the 3D view together. Saved settings and links that had either one still work. A browser that had the flat shading alone opens tilted the first time.
+- **The Moment picker shows only when a radar is selected, and lists only the moments the selected radars have.** It is below the radar list now. Selecting a radar without the current moment switches to reflectivity.
+- The map's search looks only at the layers the deployment has. On the XQPI profile it also offered watersheds and reservoirs in Northern California.
+
+### Fixed
+
+- Turning on a second map layer while the first was still loading left the first one marked ON and not drawn.
+
 ## [0.21.0] - 2027-01-01
 
 ### Added
