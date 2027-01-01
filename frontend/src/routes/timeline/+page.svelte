@@ -1026,7 +1026,7 @@
 			⤓ Export report
 		</button>
 
-		<div class="flex items-center gap-2 ml-auto">
+		<div class="flex flex-wrap items-center gap-2 ml-auto">
 			<!-- `error` is a distinct state from `fail` (see --color-error): the
 			     check could not determine anything, rather than finding the
 			     monitored thing broken. It must appear here or the violet cells
@@ -1167,10 +1167,11 @@
 					{:else if g.subgroups}
 						{#each g.subgroups as sg}
 							<div
-								class="tl-cell sticky left-0 z-10 bg-[var(--color-canvas)] border-b border-r border-[var(--color-border)] flex items-center px-3 text-[12px] uppercase tracking-[0.18em] text-[var(--color-muted)]"
+								class="tl-cell sticky left-0 z-10 bg-[var(--color-canvas)] border-b border-r border-[var(--color-border)] flex items-center whitespace-nowrap px-3 text-[12px] uppercase tracking-[0.04em] text-[var(--color-muted)]"
 								style="height:{Math.max(STAGE_ROW_H - 6, 18)}px;"
+								title={sg.label}
 							>
-								<span>{sg.label}</span>
+								<span class="truncate">{sg.label}</span>
 								<span class="ml-2 text-[var(--color-faint)] num">({sg.rows.length})</span>
 							</div>
 							<div
