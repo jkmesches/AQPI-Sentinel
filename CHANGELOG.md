@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The vitals script no longer shows waiting NFS requests on an idle NFSv4 mount.** It counted the client's own replies to the server as requests without an answer, up to about 250. On an NFSv4 mount the number now covers only a full stall. If only some requests hang, the blocked processes show them. This is version 1.1 of the script, so install it again on each server. Rows already stored keep the old numbers.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added
