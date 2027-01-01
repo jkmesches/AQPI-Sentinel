@@ -28,6 +28,12 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.22.2] - 2027-01-01
+
+### Fixed
+
+- **Switching the theme no longer takes the overlays off the map.** They disappeared and stayed away until the page was reloaded. The image of a selected radar also comes back now, which it didn't before this either.
+
 ## [0.22.1] - 2027-01-01
 
 ### Changed
