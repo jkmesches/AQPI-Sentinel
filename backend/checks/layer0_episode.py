@@ -88,11 +88,9 @@ def radarca_by_stage(check: Check) -> bool:
 def reads_radarca(check: Check) -> bool:
     """Whether a check's readings come from radarca.
 
-    The timeline's RadarCA filter asks this through /api/checks. It differs
-    from the alarm wiring below in one place on purpose. L4 reads frames off
-    the mount where a deployment has one and says so per instance, but it
-    still depends on L2 and on origin reachability, so a radarca episode can
-    still demote it and its alarms stay excusable by one.
+    The timeline's RadarCA filter asks this through /api/checks, and the alarm
+    wiring below uses it. L4 reads frames off the mount where a deployment has
+    one and says so per instance, and a radarca episode doesn't excuse those.
 
     Args:
         check: A registered check.
@@ -173,7 +171,7 @@ def attach_episode_suppression(checks) -> int:
     """
     n = 0
     for c in checks:
-        if not radarca_by_stage(c):
+        if not reads_radarca(c):
             continue
         deps = list(getattr(c, "alarm_only_depends_on", None) or [])
         if EPISODE_CHECK_ID not in deps:
