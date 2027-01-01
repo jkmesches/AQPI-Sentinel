@@ -1,17 +1,16 @@
 <script lang="ts">
-	// Deployment identity, from /api/version. Both of these were hard-coded to
-	// AQPI, so an XQPI instance called itself AQPI Sentinel and named radarca
-	// as its data source on a page that never contacts radarca. getSite is
-	// memoised, so this shares one request with the map.
+	// Deployment identity, from /api/version. getSite is memoized, so this
+	// shares one request with the map.
 	import { getSite } from '$lib/site';
 	let siteName = $state('AQPI Sentinel');
-	// Blank until /api/version answers. See the note on FALLBACK_SOURCE.
-	let dataSource = $state('');
+	// False until the backend answers, so the radarca link never shows and
+	// then disappears where radarca isn't read.
+	let hasRadarca = $state(false);
 	let hasServers = $state(false);
 	$effect(() => {
 		getSite().then((s) => {
 			siteName = s.name;
-			dataSource = s.dataSource;
+			hasRadarca = s.hasRadarca;
 			hasServers = s.hasServers;
 		});
 	});
@@ -122,8 +121,8 @@
 	     page. -->
 	<!-- Below 1024 px the header is two rows: the name and a menu button,
 	     then the UTC clock. The page links, the theme
-	     toggle and sign-in open from the menu, and the data source, local
-	     clock and update age wait for a wider window. Unfolded, the same
+	     toggle and sign-in open from the menu, and the local clock and
+	     update age wait for a wider window. Unfolded, the same
 	     header took five rows of a 320 px phone before any page content, a
 	     third of a phone held sideways (734 x 343), and three rows of a
 	     768 px tablet, taller than the folded header just below it. -->
@@ -134,14 +133,6 @@
 			<span
 				class="text-[14px] font-semibold tracking-[0.22em] text-[var(--color-accent)]"
 			>{siteName.toUpperCase()}</span>
-			<!-- The separator goes with the source. A deployment whose backend
-			     does not name one left the header reading "AQPI SENTINEL ·". -->
-			{#if dataSource}
-				<span class="hidden text-[var(--color-faint)] text-[12px] lg:inline">·</span>
-				<span
-					class="hidden text-[12px] text-[var(--color-muted)] num lg:inline"
-					data-data-source>{dataSource}</span>
-			{/if}
 		</div>
 
 		<button
@@ -172,7 +163,6 @@
 			<NavLink href="/dashboard" label="Dashboard" />
 			<NavLink href="/timeline" label="Timeline" />
 			<NavLink href="/history" label="History" />
-			<NavLink href="/faq" label="FAQ" />
 			{#if hasServers && auth.isAuthed}
 				<NavLink href="/servers" label="Servers" />
 			{/if}
@@ -358,7 +348,11 @@
 		</span>
 		<span class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 			{#if version.value}
-				<span class="num text-[var(--color-faint)]">v{version.value}</span>
+				<a
+					class="num inline-flex min-h-6 min-w-6 items-center justify-center text-[var(--color-muted)] hover:text-[var(--color-bright)] transition-colors"
+					href="/changelog"
+					title="Changelog"
+				>v{version.value}</a>
 				<span class="text-[var(--color-faint)]">·</span>
 			{/if}
 			<a
@@ -379,13 +373,15 @@
 				target="_blank"
 				rel="noopener"
 			>API</a>
-			<span class="text-[var(--color-faint)]">·</span>
-			<a
-				class="inline-flex min-h-6 min-w-6 items-center justify-center text-[var(--color-muted)] hover:text-[var(--color-bright)] transition-colors"
-				href="https://radarca.engr.colostate.edu"
-				target="_blank"
-				rel="noopener"
-			>radarca · CSU</a>
+			{#if hasRadarca}
+				<span class="text-[var(--color-faint)]">·</span>
+				<a
+					class="inline-flex min-h-6 min-w-6 items-center justify-center text-[var(--color-muted)] hover:text-[var(--color-bright)] transition-colors"
+					href="https://radarca.engr.colostate.edu"
+					target="_blank"
+					rel="noopener"
+				>radarca · CSU</a>
+			{/if}
 		</span>
 	</footer>
 </div>

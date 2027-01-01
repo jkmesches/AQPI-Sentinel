@@ -2,7 +2,14 @@
 	// Deployment name, from /api/version (memoised — shares the map's request).
 	import { getSite } from '$lib/site';
 	let siteName = $state('AQPI Sentinel');
-	$effect(() => { getSite().then((x) => (siteName = x.name)); });
+	// Null until the backend answers, so no answer is shown and then replaced.
+	let hasRadarca = $state<boolean | null>(null);
+	$effect(() => {
+		void getSite().then((x) => {
+			siteName = x.name;
+			hasRadarca = x.hasRadarca;
+		});
+	});
 
 	/** /faq — in-app FAQ for the lab team.
 	 *
@@ -12,6 +19,9 @@
 	 * two ever disagree about which questions exist.
 	 */
 	import { FAQ, FAQ_LIMITS, type FaqBlock } from '$lib/faq';
+	import { faqFor } from '$lib/faqArchive';
+
+	const items = $derived(hasRadarca === null ? [] : faqFor(hasRadarca));
 
 	// Minimal inline formatter: escape first, then allow **bold**, *italic*
 	// and `code`. Content is authored by us in faq.ts, but escaping first
@@ -21,10 +31,12 @@
 			.replace(/&/g, '&amp;')
 			.replace(/</g, '&lt;')
 			.replace(/>/g, '&gt;');
-		return esc
-			.replace(/`([^`]+)`/g, '<code class="num text-[var(--color-bright)] bg-[var(--color-elevated)] px-1 rounded-[2px]">$1</code>')
-			.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-[var(--color-bright)] font-semibold">$1</strong>')
-			.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+		// Odd pieces are code, whose own asterisks (as in `L*`) are not markup.
+		return esc.split('`').map((piece, i) => (i % 2 === 1
+			? `<code class="num text-[var(--color-bright)] bg-[var(--color-elevated)] px-1 rounded-[2px]">${piece}</code>`
+			: piece
+				.replace(/\*\*([^*]+)\*\*/g, '<strong class="text-[var(--color-bright)] font-semibold">$1</strong>')
+				.replace(/\*([^*]+)\*/g, '<em>$1</em>'))).join('');
 	}
 
 	let open = $state<Record<string, boolean>>(
@@ -56,22 +68,13 @@
 				onclick={toggleAll}
 			>{allOpen ? 'collapse all' : 'expand all'}</button>
 		</div>
-		<p class="mt-2 text-[12.5px] leading-relaxed text-[var(--color-default)]">
-			For people who use Sentinel's readings rather than its code — what it watches,
-			where the numbers come from, and how it decides something is wrong.
-		</p>
-		<p class="mt-2 text-[12px] leading-relaxed text-[var(--color-muted)]">
-			Short version: Sentinel independently re-derives the health of
-			<span class="num">radarca.engr.colostate.edu</span> from that site's own public
-			APIs, every couple of minutes, and keeps the evidence.
-		</p>
 	</header>
 
 	<!-- Jump list: on a dashboard people arrive looking for one answer. -->
 	<!-- Each link is 24 px tall, so wrapped rows keep their targets apart
 	     (WCAG 2.2 2.5.8). -->
 	<nav class="mb-6 flex flex-wrap gap-x-3 text-[12px]" aria-label="Questions">
-		{#each FAQ as f, i}
+		{#each items as f, i (f.id)}
 			<a
 				href="#{f.id}"
 				class="inline-flex min-h-6 items-center text-[var(--color-muted)] hover:text-[var(--color-accent)] transition-colors"
@@ -79,7 +82,7 @@
 		{/each}
 	</nav>
 
-	{#each FAQ as f, i}
+	{#each items as f, i (f.id)}
 		<section id={f.id} class="mb-4 scroll-mt-4 border border-[var(--color-border)] bg-[var(--color-canvas)]/40">
 			<button
 				type="button"
@@ -106,11 +109,8 @@
 		<h2 class="mb-2 text-[13px] font-semibold text-[var(--color-bright)]">
 			What Sentinel does not do
 		</h2>
-		<p class="mb-2 text-[12px] text-[var(--color-muted)]">
-			Worth being explicit, so the readings aren't over-read.
-		</p>
 		<ul class="space-y-1.5">
-			{#each FAQ_LIMITS as l}
+			{#each FAQ_LIMITS as l (l)}
 				<li class="flex gap-2 text-[12.5px] leading-relaxed text-[var(--color-default)]">
 					<span class="text-[var(--color-faint)]">·</span>
 					<span>{@html inline(l)}</span>
@@ -120,7 +120,7 @@
 	</section>
 
 	<footer class="border-t border-[var(--color-border)] pt-3 text-[12px] text-[var(--color-muted)]">
-		A longer version of this page, plus deployment and maintenance guides, lives on the
+		A longer version of this page and the guides for deployment and maintenance are on the
 		<a
 			class="text-[var(--color-accent)] hover:text-[var(--color-bright)] transition-colors"
 			href="https://jkmesches.github.io/AQPI-Sentinel/04-faq/"

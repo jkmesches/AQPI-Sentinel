@@ -63,6 +63,8 @@ Group changes under standard Keep-a-Changelog sections:
 For non-trivial changes, write more than a one-liner: a sentence
 of context per entry beats a terse bullet.
 
+Then add the release to `frontend/src/lib/releases.ts`, which the footer's version number opens at `/changelog`. Write short notes there for the people who use the pages, and leave out the operation of the servers. `validation_tests/test_release_notes.py` fails when the version in `backend/_version.py` has no entry.
+
 ### 2. Verify the deploy artifacts are correct
 
 The release will publish to GHCR. Sanity check:

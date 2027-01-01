@@ -3,7 +3,11 @@
 	import MobileNav from '$lib/components/mobile/MobileNav.svelte';
 	import { initInstallCapture } from '$lib/platform.svelte';
 	import { version, loadVersion } from '$lib/stores/version.svelte';
+	import { getSite } from '$lib/site';
 	let { children }: { children: any } = $props();
+
+	let hasRadarca = $state(false);
+	$effect(() => { void getSite().then((s) => (hasRadarca = s.hasRadarca)); });
 
 	// Live UTC clock in the header. 1 Hz is plenty for a seconds readout
 	// and the timer is harmless across visibility changes; the page is
@@ -75,11 +79,20 @@
 					rel="noopener"
 				>Joseph Mesches</a>
 			</div>
-			<div class="mt-1 flex items-center justify-center gap-3">
+			<div class="mt-1 flex flex-wrap items-center justify-center gap-x-3">
 				{#if version.value}
-					<span class="num">v{version.value}</span>
+					<a
+						class="num inline-flex min-h-11 min-w-11 items-center justify-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+						href="/changelog"
+						title="Changelog"
+					>v{version.value}</a>
 					<span>·</span>
 				{/if}
+				<a
+					class="inline-flex min-h-11 min-w-11 items-center justify-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+					href="/faq"
+				>FAQ</a>
+				<span>·</span>
 				<a
 					class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
 					href="https://jkmesches.github.io/AQPI-Sentinel/"
@@ -93,13 +106,15 @@
 					target="_blank"
 					rel="noopener"
 				>API</a>
-				<span>·</span>
-				<a
-					class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
-					href="https://radarca.engr.colostate.edu"
-					target="_blank"
-					rel="noopener"
-				>radarca · CSU</a>
+				{#if hasRadarca}
+					<span>·</span>
+					<a
+						class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+						href="https://radarca.engr.colostate.edu"
+						target="_blank"
+						rel="noopener"
+					>radarca · CSU</a>
+				{/if}
 			</div>
 		</footer>
 	</main>
