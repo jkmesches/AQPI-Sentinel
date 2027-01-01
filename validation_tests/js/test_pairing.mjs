@@ -107,6 +107,20 @@ export function runTests(mod) {
       out[out.length - 1].item.id === 'bW', out[out.length - 1].item.id);
   }
 
+  console.log('\ntwo backend checks on one target both get a row:');
+  {
+    const cycle = C('layer1.model.cycle', 'cosmos', 'LB1');
+    const manifest = C('layer1.model.manifest', 'cosmos', 'LB1');
+    const alone = pairByTarget([], [cycle, manifest], key);
+    check('with no primary, both are solo',
+      ids(alone) === 'layer1.model.cycle,layer1.model.manifest' && roles(alone) === 'solo,solo',
+      ids(alone));
+    const out = pairByTarget([C('p', 'cosmos', 'L1'), C('q', 'X', 'L1')], [cycle, manifest], key);
+    check('with a primary, the first pairs and the other is solo',
+      ids(out) === 'p,layer1.model.cycle,q,layer1.model.manifest'
+        && roles(out) === 'primary,secondary,solo,solo', ids(out));
+  }
+
   console.log('\nthe inputs are not mutated:');
   {
     const prim = [C('p', 'X', 'L1')];

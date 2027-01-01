@@ -44,19 +44,19 @@ export function pairByTarget<T>(
 	if (backend.length === 0) {
 		return primary.map((item) => ({ item, role: 'solo' as PairRole }));
 	}
-	// Last writer wins on a duplicate key. Two backend checks for one target is
-	// not a shape the backend produces; if it ever does, pairing one of them is
-	// better than dropping the row or rendering it twice.
-	const bk = new Map<string, T>();
-	for (const b of backend) bk.set(keyOf(b), b);
+	// One target can have several backend checks (the CoSMoS manifest's age and
+	// its cycle's outcome). The first pairs up, and the rest get rows of their own.
+	const mates = new Map<string, T>();
+	for (const b of backend) if (!mates.has(keyOf(b))) mates.set(keyOf(b), b);
 
 	const out: Paired<T>[] = [];
+	const paired = new Set<T>();
 	for (const item of primary) {
-		const mate = bk.get(keyOf(item));
-		if (mate !== undefined) {
+		const mate = mates.get(keyOf(item));
+		if (mate !== undefined && !paired.has(mate)) {
 			out.push({ item, role: 'primary' });
 			out.push({ item: mate, role: 'secondary' });
-			bk.delete(keyOf(item));
+			paired.add(mate);
 		} else {
 			out.push({ item, role: 'solo' });
 		}
@@ -64,7 +64,7 @@ export function pairByTarget<T>(
 	// A backend reading whose primary is missing still deserves a row. Not an
 	// edge case: the XQPI profile registers LB1 and LB2 with no L1 or L2 at
 	// all, so on that deployment EVERY row arrives through this loop.
-	for (const orphan of bk.values()) out.push({ item: orphan, role: 'solo' });
+	for (const item of backend) if (!paired.has(item)) out.push({ item, role: 'solo' });
 	return out;
 }
 
