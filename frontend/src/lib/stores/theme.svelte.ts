@@ -8,11 +8,13 @@ const KEY = 'sentinel-theme';
 // The mode before a viewer picks one. src/app.html's pre-paint script holds a
 // copy, since it runs before any module loads; the two must agree, or the page
 // paints in one theme and switches on mount.
-export const DEFAULT_MODE: ThemeMode = 'dark';
+export const DEFAULT_MODE: ThemeMode = 'auto';
 
 class ThemeStore {
 	mode = $state<ThemeMode>(DEFAULT_MODE);
-	systemDark = $state(false);
+	// Read at once, so a map built before start() has the right basemap.
+	systemDark = $state(typeof window !== 'undefined'
+		&& window.matchMedia('(prefers-color-scheme: dark)').matches);
 
 	readonly resolved = $derived<'light' | 'dark'>(
 		this.mode === 'auto' ? (this.systemDark ? 'dark' : 'light') : this.mode
@@ -21,6 +23,7 @@ class ThemeStore {
 	private mql?: MediaQueryList;
 	private mqlHandler = (e: MediaQueryListEvent) => {
 		this.systemDark = e.matches;
+		this.apply();
 	};
 
 	start() {

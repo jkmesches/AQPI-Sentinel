@@ -20,7 +20,9 @@ const check = (label, cond, detail = '') => {
 
 const storeDefault = store.match(/DEFAULT_MODE: ThemeMode = '(\w+)'/)?.[1];
 const htmlDefault = html.match(/getItem\('sentinel-theme'\) \|\| '(\w+)'/)?.[1];
-check('the store defaults to dark', storeDefault === 'dark', storeDefault);
+check('the store follows the system by default', storeDefault === 'auto', storeDefault);
+check('a change of the system setting repaints the page',
+      /this\.systemDark = e\.matches;\s*this\.apply\(\);/.test(store));
 check('the pre-paint script defaults to the same mode', htmlDefault === storeDefault,
       `${htmlDefault} vs ${storeDefault}`);
 check('the store starts in DEFAULT_MODE', /mode = \$state<ThemeMode>\(DEFAULT_MODE\)/.test(store));

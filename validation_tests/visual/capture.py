@@ -573,7 +573,9 @@ async def capture_state(page: Page, cfg: RunConfig, name: str,
     # state before it on the same page.
     await page.evaluate(
         "([pk, pv, dk, dv]) => { localStorage.setItem(pk, JSON.stringify(pv));"
-        " localStorage.setItem(dk, dv); }",
+        " localStorage.setItem(dk, dv);"
+        # The baseline has the dark theme's colors.
+        " localStorage.setItem('sentinel-theme', 'dark'); }",
         [PREFS_KEY, prefs, DOCK_KEY, dock])
     # `load`, never `networkidle`. The console polls every 5 s and holds a
     # websocket open, so the network never goes idle and a capture keyed on
