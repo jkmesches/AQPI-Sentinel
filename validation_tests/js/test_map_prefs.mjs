@@ -18,7 +18,7 @@
  * a legacy key behind to resurrect the old value.
  */
 export function runTests(mod) {
-	const { loadPrefs, savePrefs, clearPrefs, DEFAULT_PREFS } = mod;
+	const { loadPrefs, savePrefs, clearPrefs, DEFAULT_PREFS, TERRAIN_PITCH } = mod;
 	const failures = [];
 	const check = (label, cond, detail = '') => {
 		console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
@@ -213,6 +213,47 @@ export function runTests(mod) {
 	check('the retired panel key is not read back',
 	      !('panelOpen' in p), JSON.stringify(Object.keys(p).filter((k) => /panel/i.test(k))));
 	check('legacy keys not set stay at their default', p.reservoirs === false);
+
+	// The 3D mesh had its own switch before, and it is part of Terrain now.
+	for (const [flat, mesh, want] of [[false, true, true], [true, false, true],
+		[false, false, false]]) {
+		reset();
+		savePrefs({ ...DEFAULT_PREFS, terrain: flat, terrain3D: mesh });
+		check(`saved terrain ${flat} and 3D ${mesh} give ${want}`,
+		      loadPrefs(VOCAB).terrain === want && !('terrain3D' in loadPrefs(VOCAB)));
+	}
+
+	// The relief alone used to lie flat under a map seen from above.
+	const CAMERA = { lng: -122.4, lat: 37.8, zoom: 8.5, bearing: 12, pitch: 0 };
+	const pitchFrom = (saved) => {
+		reset();
+		savePrefs({ ...DEFAULT_PREFS, camera: CAMERA, ...saved });
+		return loadPrefs(VOCAB).camera.pitch;
+	};
+	check('an older relief-only view is tilted once',
+	      pitchFrom({ terrain: true, terrain3D: false }) === TERRAIN_PITCH);
+	check('...unless it was tilted already', pitchFrom({ terrain: true, terrain3D: false,
+		camera: { ...CAMERA, pitch: 20 } }) === 20);
+	check('a flat view that this build saved stays flat', pitchFrom({ terrain: true }) === 0);
+	check('...and so does one without the relief', pitchFrom({ terrain3D: false }) === 0);
+
+	for (const [flat, mesh, want] of [[null, 'on', true], ['off', 'on', true], ['on', 'off', true],
+		[null, 'off', false]]) {
+		reset();
+		if (flat) store.set('sentinel-map-terrain', flat);
+		store.set('sentinel-map-terrain-3d', mesh);
+		check(`the legacy relief ${flat} and 3D ${mesh} keys give ${want}`,
+		      loadPrefs(VOCAB).terrain === want);
+	}
+	reset();
+	store.set('sentinel-map-terrain-3d', 'on');
+	clearPrefs();
+	check('reset clears the 3D key too', loadPrefs(VOCAB).terrain === false);
+
+	reset();
+	check('the rivers are off on a first visit', loadPrefs(VOCAB).rivers === false);
+	savePrefs({ ...DEFAULT_PREFS, rivers: true });
+	check('...and stay on once turned on', loadPrefs(VOCAB).rivers === true);
 
 	// Once a real blob exists it wins; the legacy keys must not override it.
 	reset();

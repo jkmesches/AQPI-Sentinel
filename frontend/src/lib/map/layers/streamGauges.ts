@@ -13,6 +13,7 @@ import type { LayerCtx, LayerModule, Theme } from './registry';
 
 export const GAUGE_SOURCE = 'stream-gauges';
 export const GAUGE_LAYER = 'stream-gauge-marker';
+export const GAUGE_LABEL = 'stream-gauge-label';
 
 /** Where the backend proxies the site list. */
 export const GAUGES_URL = '/api/upstream/stream_gauges';
@@ -22,6 +23,7 @@ export const LIVE_STATUS = 'R';
 
 const LIVE_FILL = { light: '#0a6f9b', dark: '#6ec2e0' };
 const BASIC_FILL = { light: '#5d8aa8', dark: '#6e8aa0' };
+const LABEL = { light: '#0b4f6c', dark: '#b5dcec' };
 const STROKE = { light: PALETTE.light.canvas, dark: PALETTE.dark.canvas };
 
 /** One site, as the backend reports it. */
@@ -36,6 +38,8 @@ export interface GaugeSite {
 	site_no?: string;
 	/** What it measures: river, canal, reservoir, or release. */
 	kind?: string;
+	/** Whether the tide turns the flow around. */
+	tidal?: boolean;
 }
 
 /**
@@ -54,7 +58,7 @@ export function gaugesToGeo(sites: readonly GaugeSite[]): GeoJSON.FeatureCollect
 			type: 'Feature' as const,
 			properties: {
 				comid: s.comid, status: s.status, name: s.name ?? '', siteNo: s.site_no ?? '',
-				kind: s.kind ?? ''
+				kind: s.kind ?? '', tidal: s.tidal ?? false
 			},
 			geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] }
 		}))
@@ -92,7 +96,7 @@ export function streamGaugesLayer(fetcher: typeof fetch = fetch): LayerModule {
 	let cached: GeoJSON.FeatureCollection | null = null;
 	return {
 		id: 'streamGauges',
-		layers: [GAUGE_LAYER],
+		layers: [GAUGE_LABEL, GAUGE_LAYER],
 		sources: [GAUGE_SOURCE],
 		async build(ctx: LayerCtx): Promise<void> {
 			// An upstream that is unreachable leaves the toggle on and the
@@ -120,6 +124,30 @@ export function streamGaugesLayer(fetcher: typeof fetch = fetch): LayerModule {
 					}
 				},
 				ctx.before(GAUGE_LAYER)
+			);
+			ctx.map.addLayer(
+				{
+					id: GAUGE_LABEL,
+					type: 'symbol',
+					source: GAUGE_SOURCE,
+					minzoom: 11,
+					layout: {
+						'symbol-sort-key': ['case', isLive, 0, 1],
+						'text-field': ['get', 'name'],
+						'text-size': 12,
+						'text-max-width': 11,
+						'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+						'text-radial-offset': 0.8,
+						'text-justify': 'auto',
+						'text-font': ['Stadia Regular']
+					},
+					paint: {
+						'text-color': pick(LABEL, ctx.theme),
+						'text-halo-color': pick(STROKE, ctx.theme),
+						'text-halo-width': 1.3
+					}
+				},
+				ctx.before(GAUGE_LABEL)
 			);
 		}
 	};

@@ -142,8 +142,8 @@ def default_prefs(**over: Json) -> dict[str, Json]:
     base: dict[str, Json] = {
         "composite": "comp_ref", "moment": "Reflectivity", "activeRadars": [],
         "nexrad": False, "opacity": 0.8,
-        "watersheds": False, "reservoirs": False, "terrain": False,
-        "terrain3D": False, "streamGauges": False, "burnScars": False,
+        "watersheds": False, "rivers": False, "reservoirs": False, "terrain": False,
+        "streamGauges": False, "burnScars": False,
         # Two, matching mapPrefs.DEFAULT_PREFS, so "00-default" is the state
         # a first visit lands on rather than one this file invented.
         "burnScarYears": 2, "tiltEl": 0, "camera": None,
@@ -231,12 +231,12 @@ STATES: list[tuple[str, dict[str, Json], frozenset[str]]] = [
      want("comp-overlay", "burn-scars")),
     ("24-terrain", default_prefs(terrain=True),
      want("comp-overlay", "terrain-dem")),
-    ("25-terrain-3d", default_prefs(terrain=True, terrain3D=True),
-     want("comp-overlay", "terrain-dem")),
+    ("25-rivers", default_prefs(rivers=True),
+     want("comp-overlay", "rivers")),
     ("26-overlays-all",
-     default_prefs(watersheds=True, reservoirs=True, streamGauges=True,
-                   burnScars=True, nexrad=True),
-     want("comp-overlay", "nexrad", "watersheds", "reservoirs",
+     default_prefs(watersheds=True, rivers=True, reservoirs=True,
+                   streamGauges=True, burnScars=True, nexrad=True),
+     want("comp-overlay", "nexrad", "watersheds", "rivers", "reservoirs",
           "stream-gauges", "burn-scars")),
     ("27-camera-zoomed",
      default_prefs(camera={"center": [-122.3, 37.9], "zoom": 10.5,

@@ -274,7 +274,8 @@ async def check_dock(page: Page, rep: Report) -> None:
 #: for both counted that module's own rebuild as a stranger's.
 GEOGRAPHY = (
     ("Watersheds", "watershed", "watersheds"),
-    ("Reservoirs", "reservoir", "reservoirs"),
+    ("Rivers", "river", "rivers"),
+    ("Dams", "reservoir", "reservoirs"),
     ("Terrain", "hillshade", "terrain"),
     ("Stream gauges", "gauge", "streamGauges"),
     ("Burn scars", "burn", "burnScars"),
@@ -339,17 +340,16 @@ async def check_rings(page: Page, rep: Report) -> None:
         page: The loaded console.
         rep: Collects the results.
     """
-    # The mesh is its own toggle. "Terrain" in the geography list is
-    # the hillshade, which drapes a raster and leaves the rings alone.
+    # Terrain is the hillshade and the mesh, and the mesh lifts the rings.
     await page.locator("[data-dock-slot] button",
-                       has_text="3D terrain").first.click()
+                       has_text="Terrain").first.click()
     await page.wait_for_timeout(6000)
     vis = await page.evaluate(
         "()=>{const s=window.__sentinelProbe();"
         " return Object.fromEntries(Object.entries(s.layers||{})"
         " .filter(([k])=>k.startsWith('range-'))"
         " .map(([k,v])=>[k,(v.layout&&v.layout.visibility)||'visible'])); }")
-    on = await page.evaluate("()=>window.__sentinelProbe().state.terrain3DOn")
+    on = await page.evaluate("()=>window.__sentinelProbe().state.terrainOn")
     rep.check("the mesh is on for this part", on is True, json.dumps(on))
     rep.check("the draped rings go quiet under the mesh",
               all(vis.get(k) == "none" for k in DRAPED_RINGS),
@@ -378,7 +378,7 @@ async def check_rings(page: Page, rep: Report) -> None:
     # The mesh back off, so the checks after this see the flat console
     # they were written against.
     await page.locator("[data-dock-slot] button",
-                       has_text="3D terrain").first.click()
+                       has_text="Terrain").first.click()
     await page.wait_for_timeout(4000)
     back = await page.evaluate(
         "()=>{const s=window.__sentinelProbe();"

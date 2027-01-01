@@ -233,7 +233,7 @@ async def render(ctx: BrowserContext, run_with: Run, overlays: str,
     await page.wait_for_timeout(TILT_SETTLE_MS)
     state: dict[str, Any] = await page.evaluate(
         "()=>{const s=window.__sentinelProbe();"
-        " return {cam:s.camera, t3:s.state.terrain3DOn,"
+        " return {cam:s.camera, t3:s.state.terrainOn,"
         " tilt:s.state.tiltEl, op:s.state.overlayOpacity}; }")
     # The pointer off the map, so the crosshair is not in the shot.
     await page.mouse.move(6, 6)

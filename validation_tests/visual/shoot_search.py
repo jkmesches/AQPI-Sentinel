@@ -50,12 +50,14 @@ VIEWPORT = {"width": 1500, "height": 950}
 
 # A query per dataset, so a box wired to only one of them fails here. The
 # names come from the files the console serves: a radar in
-# /api/radars/meta, a dam in /data/reservoirs-norcal.json and a HUC-8 in
+# /api/radars/meta, a dam in /data/dams-norcal.json, a river in
+# /data/river-names-norcal.json, and a HUC-8 in
 # /data/watersheds-huc8-norcal.geojson.
 QUERIES = [
     ("xscr", "radar"),
-    ("shasta", "reservoir"),
-    ("putah", "watershed"),
+    ("shasta dam", "dam"),
+    ("russian river", "river"),
+    ("upper putah", "watershed"),
 ]
 
 # How far the camera must move for a result to count as having been flown
@@ -240,7 +242,7 @@ async def check_miss(page: Page, problems: list[str]) -> None:
         problems.append("a miss shows nothing at all, not even an answer")
         return
     text = (await box.first.inner_text()).lower()
-    for word in ("radars", "reservoirs", "watersheds"):
+    for word in ("radars", "rivers", "dams", "gauges", "watersheds", "burn scars"):
         if word not in text:
             problems.append(
                 f"a miss does not say {word} were searched: {text[:90]!r}")

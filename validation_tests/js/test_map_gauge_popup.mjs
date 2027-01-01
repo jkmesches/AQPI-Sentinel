@@ -34,10 +34,14 @@ export function runTests(mod) {
 
   console.log('\nthe popup says when a gauge has a forecast alone:');
   const without = gaugePopupHtml({ comid: '1' }, false);
-  check('without observations it says so', without.includes('no observations fetched'));
+  check('without observations it says so', without.includes('no recent observations'));
   check('...and still has a place for the chart', without.includes('data-slot="chart"'));
   check('with observations it says nothing',
-    !gaugePopupHtml({ comid: '1' }, true).includes('no observations'));
+    !gaugePopupHtml({ comid: '1' }, true).includes('no recent'));
+  check('a tidal gauge says what its forecast lacks',
+    gaugePopupHtml({ comid: '1', tidal: true }, true).includes('leaves out the tide')
+    && !gaugePopupHtml({ comid: '1', tidal: true, kind: 'canal' }, true).includes('the tide')
+    && !gaugePopupHtml({ comid: '1', tidal: false }, true).includes('tid'));
 
   console.log('\nthe river\'s forecast is only for gauges on the river:');
   for (const kind of ['canal', 'reservoir', 'release']) {
@@ -78,6 +82,11 @@ export function runTests(mod) {
   const canal = gaugeFlowHtml(undefined, reply('1', [1, 2]), now);
   check('observations alone are drawn', canal.includes('gc-obs"') && !/forecast/.test(canal));
   check('the unit is shown', text(alone).includes('m³/s'));
+  const note = (values, tidal) =>
+    gaugeFlowHtml(undefined, reply('1', values), now, tidal).includes('runs upstream');
+  check('a tidal gauge says what below zero means', note([5, -600], true));
+  check('...when it goes there', !note([5, 6], true));
+  check('a canal that reads a hair below zero does not', !note([0, -0.028], false));
   const both = gaugeFlowHtml(fcst, reply('1', [1, 2]), now);
   check('both series are drawn', both.includes('gc-fcst"') && both.includes('gc-obs"'));
   check('a failed forecast and no observations reads as no data',

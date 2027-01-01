@@ -14,6 +14,7 @@ export interface GaugeProps {
 	name?: string;
 	siteNo?: string;
 	kind?: string;
+	tidal?: boolean;
 }
 
 /** What a gauge measures, where that isn't a river's whole flow. */
@@ -58,7 +59,8 @@ export function gaugePopupHtml(gauge: GaugeProps, observed: boolean): string {
 	const other = hasForecast(gauge) ? '' : OTHER_KINDS[gauge.kind ?? ''];
 	const notes = [
 		other && `measures ${other}, so the river's forecast isn't shown`,
-		!observed && (other ? 'no observations fetched' : 'forecast only, no observations fetched')
+		!other && gauge.tidal && 'tidal, and the forecast leaves out the tide',
+		!observed && (other ? 'no recent observations' : 'forecast only, no recent observations')
 	].filter(Boolean).map((note) => `<div class="gauge-muted">${note}</div>`).join('');
 	const slot = observed || !other
 		? '<div class="gauge-rows"><div data-slot="chart">'
@@ -98,16 +100,21 @@ function missingHtml(
  * @param obs The observations reply, null when it couldn't be fetched, or
  *     undefined for a gauge without them.
  * @param now Milliseconds since the epoch. Injectable.
+ * @param tidal Whether the tide reaches the gauge.
  * @returns Markup for the popup's chart slot.
  */
 export function gaugeFlowHtml(
 	fcst: GaugeFetch | null | undefined,
 	obs: GaugeFetch | null | undefined,
-	now: number = Date.now()
+	now: number = Date.now(),
+	tidal = false
 ): string {
 	const readings = gaugeSeries(obs ?? null);
 	const chart = gaugeChartSvg(readings, gaugeSeries(fcst ?? null), now);
-	if (chart) return chart + missingHtml(fcst, obs);
+	// A canal at rest can read a hair below zero, which isn't a flow upstream.
+	const upstream = tidal && readings.some((p) => p.v < 0)
+		? '<div class="gauge-muted">below 0, the flow runs upstream</div>' : '';
+	if (chart) return chart + upstream + missingHtml(fcst, obs);
 	const line = (label: string, reply: GaugeFetch | null) =>
 		`<div><span class="gauge-muted">${label}:</span> ${gaugeSummaryHtml(reply)}</div>`;
 	return (fcst === undefined ? '' : line('forecast', fcst))

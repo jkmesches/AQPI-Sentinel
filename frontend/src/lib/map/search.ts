@@ -8,10 +8,10 @@
  * console has already loaded or can load from its own backend.
  *
  * What that covers is the questions actually asked of this console: where
- * a radar is, where a named reservoir or stream gauge is, and which
- * watershed a name belongs to. It does not cover street addresses, and the
- * box says so rather than returning nothing and letting the reader guess
- * whether the place or the search is at fault.
+ * a radar, a river, a dam, a stream gauge, a watershed, or a burn scar is. It
+ * does not cover street addresses, and the box says so rather than returning
+ * nothing and letting the reader guess whether the place or the search is at
+ * fault. The lists other than the radars come from `searchPlaces.ts`.
  *
  * Matching is deliberately plain. A fuzzy matcher that scores "XSCR"
  * against "Santa Cruz" above the radar named XSCR is worse than no
@@ -38,6 +38,12 @@ export interface SearchEntry {
 	 * at a fixed zoom shows either a corner of it or half the state.
 	 */
 	bounds?: Bounds;
+	/** Other names it goes by, such as a call sign, a lake, or a COMID. */
+	aliases?: string[];
+	/** The map overlay that draws it, by module id. */
+	overlay?: string;
+	/** What its popup shows, as the map feature's properties. */
+	props?: Record<string, unknown>;
 }
 
 /** West, south, east and north, in degrees. */
@@ -50,20 +56,32 @@ export interface SearchHit {
 	score: number;
 }
 
-/** An exact match on the whole name or id. */
+/** An exact match on the whole name or an alias. */
 export const SCORE_EXACT = 1000;
 
-/** The name or id starts with the query. */
+/** The name or an alias starts with the query. */
 export const SCORE_PREFIX = 500;
 
-/** A word inside the name starts with the query. */
+/** A word inside the name or an alias starts with the query. */
 export const SCORE_WORD = 250;
 
-/** The query appears somewhere in the name. */
+/** All the query's words start a word of the name, the detail, or the kind. */
+export const SCORE_WORDS = 200;
+
+/** The query appears somewhere in the name or an alias. */
 export const SCORE_SUBSTRING = 100;
 
 /** How many results the box shows at once. */
-export const MAX_HITS = 8;
+export const MAX_HITS = 12;
+
+/** Words a reader may add to a name to say what kind of place they mean. */
+const KIND_WORDS: Readonly<Record<string, string>> = {
+	dam: 'reservoir lake',
+	gauge: 'stream gage usgs comid',
+	river: 'creek stream',
+	'burn scar': 'fire',
+	watershed: 'basin huc'
+};
 
 /** Below this many characters, searching returns nothing. */
 export const MIN_QUERY = 2;
@@ -87,11 +105,32 @@ export function fold(text: string): string {
 		.trim();
 }
 
+/** An entry's text, folded once, since a list has thousands of them. */
+interface Folded {
+	/** The name and the aliases. */
+	names: string[];
+	/** The words of those, of the detail, and of the kind. */
+	words: string[];
+}
+
+const foldedEntries = new WeakMap<SearchEntry, Folded>();
+
+function foldedOf(entry: SearchEntry): Folded {
+	const known = foldedEntries.get(entry);
+	if (known) return known;
+	const names = [entry.name, ...(entry.aliases ?? [])].map(fold);
+	const rest = fold(`${entry.detail ?? ''} ${entry.kind} ${KIND_WORDS[entry.kind] ?? ''}`);
+	const folded = { names, words: [...names, rest].flatMap((t) => t.split(' ')) };
+	foldedEntries.set(entry, folded);
+	return folded;
+}
+
 /**
  * How well one entry matches a query.
  *
- * The id is compared as well as the name, since a radar is as likely to be
- * asked for by its call sign as by where it is.
+ * The aliases are compared as well as the name, since a radar is as likely to
+ * be asked for by its call sign as by where it is. Several words may be in any
+ * order, so "dry creek russian" finds the Dry Creek in the Russian watershed.
  *
  * @param entry The candidate.
  * @param query The folded query.
@@ -99,13 +138,15 @@ export function fold(text: string): string {
  */
 export function scoreEntry(entry: SearchEntry, query: string): number {
 	if (query === '') return 0;
-	const name = fold(entry.name);
-	const id = fold(entry.id);
-	if (name === query || id === query) return SCORE_EXACT;
-	if (id.startsWith(query) || name.startsWith(query)) return SCORE_PREFIX;
-	if (name.split(' ').some((w) => w.startsWith(query))) return SCORE_WORD;
-	if (name.includes(query) || id.includes(query)) return SCORE_SUBSTRING;
-	return 0;
+	const { names, words } = foldedOf(entry);
+	if (names.includes(query)) return SCORE_EXACT;
+	if (names.some((n) => n.startsWith(query))) return SCORE_PREFIX;
+	if (names.some((n) => n.includes(` ${query}`))) return SCORE_WORD;
+	const asked = query.split(' ');
+	if (asked.length > 1 && asked.every((q) => words.some((w) => w.startsWith(q)))) {
+		return SCORE_WORDS;
+	}
+	return names.some((n) => n.includes(query)) ? SCORE_SUBSTRING : 0;
 }
 
 /**

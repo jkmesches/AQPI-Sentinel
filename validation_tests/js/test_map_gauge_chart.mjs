@@ -69,6 +69,34 @@ export function runTests(mod) {
       `${top} vs ${(109 * 1.08).toFixed(2)}`);
   }
 
+  console.log('\na tidal gauge has an axis below zero:');
+  {
+    const plotBottom = GC_H - GC_PAD_B;
+    const ticks = (svg) => [...svg.matchAll(
+      /<text class="gc-tick" x="44" y="([\d.]+)" text-anchor="end">([^<]*)</g)]
+      .map(([, at, label]) => [label, Number(at)]);
+    const axisY = (svg) => Number(attr(svg, 'line class="gc-axis"', 'y1'));
+    // Middle River at Middle River, 2026-12-31.
+    const tidal = gaugeChartSvg([{ t: T0, v: -634.3 }, { t: T0 + H, v: 0 },
+      { t: T0 + 2 * H, v: 214.4 }], [], T0);
+    const p = pathPoints(tidal, 'gc-obs');
+    check('the lowest point is inside the plot', p[0][1] < plotBottom && p[0][1] > axisY(tidal),
+      String(p[0][1]));
+    check('a zero value sits on the axis line', Math.abs(p[1][1] - axisY(tidal)) < 0.1);
+    check('positive flow is above the line', p[2][1] < axisY(tidal) && p[2][1] >= GC_PAD_T);
+    check('the top, zero, and the bottom are labeled',
+      ticks(tidal).map(([label]) => label).join() === '232,0,-685', JSON.stringify(ticks(tidal)));
+    const slight = gaugeChartSvg([{ t: T0, v: -0.03 }, { t: T0 + H, v: 5.4 }], [], T0);
+    check('a bottom next to zero leaves only the zero',
+      ticks(slight).map(([label]) => label).join() === '5.83,0', JSON.stringify(ticks(slight)));
+    const reverse = gaugeChartSvg([{ t: T0, v: -50 }, { t: T0 + H, v: -40 }], [], T0);
+    check('with no positive flow, zero is the top',
+      ticks(reverse).map(([label]) => label).join() === '0,-54.00'
+      && Math.abs(axisY(reverse) - GC_PAD_T) < 0.1, JSON.stringify(ticks(reverse)));
+    const usual = gaugeChartSvg(pts(5, T0, H, (i) => i), [], T0);
+    check('other gauges keep zero at the bottom', axisY(usual) === plotBottom);
+  }
+
   console.log('\na point sits where its value says:');
   {
     const obs = [{ t: T0, v: 0 }, { t: T0 + 10 * H, v: 50 }];

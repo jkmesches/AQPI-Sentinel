@@ -63,6 +63,17 @@ export function burnScarFilter(
 }
 
 /**
+ * The smallest whole-year window that shows a fire.
+ *
+ * @param alarm The ignition date, in milliseconds since the epoch.
+ * @param now Milliseconds since the epoch. Injectable for tests.
+ * @returns Years for the slider, and 0 for a fire without a date.
+ */
+export function burnScarWindow(alarm: number, now: number = Date.now()): number {
+	return Number.isFinite(alarm) ? Math.ceil((now - alarm) / YEAR_MS) : 0;
+}
+
+/**
  * The month and year of the most recent perimeter in a collection.
  *
  * The panel prints this under the slider, so a reader can tell a layer that

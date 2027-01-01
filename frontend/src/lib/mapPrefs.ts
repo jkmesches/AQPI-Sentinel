@@ -46,14 +46,18 @@ const VERSION = 1;
 export const BURN_SCAR_YEARS_MIN = 1;
 export const BURN_SCAR_YEARS_MAX = 5;
 
+/** How far turning the terrain on tilts the camera, in degrees. */
+export const TERRAIN_PITCH = 50;
+
 /** The pre-consolidation keys, migrated once then left alone. */
 const LEGACY_BOOL_KEYS: [keyof MapPrefs, string][] = [
 	['watersheds',   'sentinel-map-watersheds'],
 	['reservoirs',   'sentinel-map-reservoirs'],
 	['terrain',      'sentinel-map-terrain'],
-	['terrain3D',    'sentinel-map-terrain-3d'],
 	['streamGauges', 'sentinel-map-stream-gauges']
 ];
+/** The 3D mesh, which had its own switch. It is a part of `terrain` now. */
+const LEGACY_TERRAIN_3D_KEY = 'sentinel-map-terrain-3d';
 const LEGACY_PANEL_KEY = 'sentinel-layers-open';
 
 export interface MapCamera {
@@ -80,9 +84,10 @@ export interface MapPrefs {
 	/** One opacity per raster layer. See $lib/map/opacity. */
 	layerOpacity: Opacities;
 	watersheds: boolean;
+	rivers: boolean;
+	/** The dams. The name is from when the layer had the largest reservoirs. */
 	reservoirs: boolean;
 	terrain: boolean;
-	terrain3D: boolean;
 	streamGauges: boolean;
 	burnScars: boolean;
 	/** Oldest scar the layer draws, in years. See BURN_SCAR_YEARS_MIN/MAX. */
@@ -102,9 +107,9 @@ export const DEFAULT_PREFS: MapPrefs = {
 	opacity: DEFAULT_OPACITIES.radars,
 	layerOpacity: { ...DEFAULT_OPACITIES },
 	watersheds: false,
+	rivers: false,
 	reservoirs: false,
 	terrain: false,
-	terrain3D: false,
 	streamGauges: false,
 	burnScars: false,
 	// Two years, not the slider's full range: the scars that matter for
@@ -191,6 +196,7 @@ function migrateLegacy(): Partial<MapPrefs> {
 			if (v === 'on') (out as Record<string, unknown>)[field] = true;
 			else if (v === 'off') (out as Record<string, unknown>)[field] = false;
 		}
+		if (localStorage.getItem(LEGACY_TERRAIN_3D_KEY) === 'on') out.terrain = true;
 	} catch { /* storage unavailable — defaults are fine */ }
 	return out;
 }
@@ -260,9 +266,10 @@ export function loadPrefs(vocab: PrefsVocabulary = {}): MapPrefs {
 		// seeds the radar layer only where no per-layer value exists yet.
 		layerOpacity: normalizeOpacities(obj.layerOpacity, obj.opacity),
 		watersheds:   bool(obj.watersheds, DEFAULT_PREFS.watersheds),
+		rivers:       bool(obj.rivers, DEFAULT_PREFS.rivers),
 		reservoirs:   bool(obj.reservoirs, DEFAULT_PREFS.reservoirs),
-		terrain:      bool(obj.terrain, DEFAULT_PREFS.terrain),
-		terrain3D:    bool(obj.terrain3D, DEFAULT_PREFS.terrain3D),
+		// `terrain3D` is from older builds, where the 3D mesh had its own switch.
+		terrain:      bool(obj.terrain, DEFAULT_PREFS.terrain) || obj.terrain3D === true,
 		streamGauges: bool(obj.streamGauges, DEFAULT_PREFS.streamGauges),
 		burnScars:    bool(obj.burnScars, DEFAULT_PREFS.burnScars),
 		burnScarYears: years(obj.burnScarYears, DEFAULT_PREFS.burnScarYears,
@@ -271,8 +278,25 @@ export function loadPrefs(vocab: PrefsVocabulary = {}): MapPrefs {
 		// Validated by the module that owns the set of legal speeds, so a
 		// speed that is dropped from that set cannot survive in storage.
 		playSpeed:    normalizeSpeed(obj.playSpeed),
-		camera:       camera(obj.camera)
+		camera:       tiltedForTerrain(camera(obj.camera), obj)
 	};
+}
+
+/**
+ * Tilt the camera of a browser whose older build showed the relief alone.
+ *
+ * The relief lay flat then. The terrain is now a 3D mesh with the imagery in
+ * the air above it, which from straight above looks like imagery out of place.
+ *
+ * @param saved The saved camera.
+ * @param obj The saved settings. Only an older build's have `terrain3D`.
+ * @returns The camera, tilted if it was flat.
+ */
+function tiltedForTerrain(
+	saved: MapCamera | null, obj: Record<string, unknown>
+): MapCamera | null {
+	const reliefAlone = obj.terrain === true && obj.terrain3D === false;
+	return saved && reliefAlone && saved.pitch === 0 ? { ...saved, pitch: TERRAIN_PITCH } : saved;
 }
 
 export function savePrefs(p: MapPrefs): void {
@@ -286,6 +310,7 @@ export function clearPrefs(vocab: PrefsVocabulary = {}): MapPrefs {
 	try {
 		localStorage.removeItem(KEY);
 		for (const [, key] of LEGACY_BOOL_KEYS) localStorage.removeItem(key);
+		localStorage.removeItem(LEGACY_TERRAIN_3D_KEY);
 		localStorage.removeItem(LEGACY_PANEL_KEY);
 	} catch { /* */ }
 	// Takes the vocabulary for the same reason loadPrefs does. Without it,

@@ -15,7 +15,8 @@
 
 export function runTests(reg, geo, terr, scars, gauges) {
   const { applyLayer, applyLayers, clearLayer } = reg;
-  const { watershedsLayer, reservoirsLayer, WATERSHEDS_URL, RESERVOIRS_URL } = geo;
+  const { watershedsLayer, reservoirsLayer, riversLayer, labelPoint,
+          WATERSHEDS_URL, RIVERS_URL, DAMS_URL } = geo;
   const { terrainLayer, TERRAIN_SOURCE, HILLSHADE_LAYER, HILLSHADE_BELOW,
           ensureTerrainSource, removeTerrainSourceIfUnused } = terr;
   const failures = [];
@@ -106,6 +107,93 @@ export function runTests(reg, geo, terr, scars, gauges) {
       check('...with its label too', !!map.getLayer('reservoir-label'));
     }
 
+    console.log('\na toggle during another overlay\'s fetch:');
+    {
+      const { LayerBuilds, buildClaims } = reg;
+      const on = { slow: 'on', quick: 'off' };
+      const gates = [];
+      const module = (id, wait) => ({
+        id, layers: [`${id}-line`], sources: [id],
+        build: async (c) => {
+          if (wait) await new Promise((resolve) => { gates.push(resolve); });
+          if (!c.alive() || c.map.getSource(id)) return;
+          c.map.addSource(id, { type: 'geojson', data: FC });
+          c.map.addLayer({ id: `${id}-line`, type: 'line', source: id }, c.before(id));
+        }
+      });
+      const modules = [module('slow', true), module('quick', false)];
+      let map = fakeMap();
+      let builds = new LayerBuilds();
+      let mapAlive = true;
+      const pass = () => {
+        const claims = builds.claim(modules, (id) => on[id]);
+        return { claims, done: buildClaims(builds, claims, (mod) => ctx(map, {
+          enabled: on[mod.id] === 'on', alive: () => mapAlive })) };
+      };
+      const first = pass();
+      on.quick = 'on';
+      const second = pass();
+      check('the second pass builds only what changed',
+        second.claims.map((c) => c.mod.id).join() === 'quick');
+      await second.done;
+      gates.forEach((open) => open());
+      const outcomes = await first.done;
+      check('both are drawn', !!map.getLayer('slow-line') && !!map.getLayer('quick-line'),
+        map.log.join(' | '));
+      check('the slow one is reported, and the replaced one is not',
+        outcomes.map((o) => o.id).join() === 'slow', outcomes.map((o) => o.id).join());
+      check('nothing is left to build', pass().claims.length === 0);
+
+      // Off and on again while the first fetch is still going.
+      gates.length = 0;
+      map = fakeMap();
+      builds = new LayerBuilds();
+      const runs = [pass()];
+      on.slow = 'off';
+      runs.push(pass());
+      gates.forEach((open) => open());
+      await Promise.all(runs.map((r) => r.done));
+      check('one turned off during its fetch is not drawn', !map.getLayer('slow-line'),
+        map.log.join(' | '));
+
+      on.slow = 'on';
+      gates.length = 0;
+      const stopped = pass();
+      mapAlive = false;
+      gates.forEach((open) => open());
+      check('a map that went away reports nothing', (await stopped.done).length === 0);
+      mapAlive = true;
+      check('...and is built on the next pass', pass().claims.length === 1);
+      builds.forget();
+      check('a new style rebuilds them all', pass().claims.length === 2);
+
+      const failing = { id: 'bad', layers: [], sources: [],
+        build: async () => { throw new Error('no file'); } };
+      const claims = builds.claim([failing], () => 'on');
+      const [bad] = await buildClaims(builds, claims, () => ctx(map));
+      check('a failed one is reported and tried again', bad.error === 'no file'
+        && builds.claim([failing], () => 'on').length === 1);
+    }
+
+    console.log('\na file is fetched once, and a bad one is refused:');
+    {
+      let calls = 0;
+      let body = FC;
+      const fetcher = async () => { calls += 1; return { ok: true, json: async () => body }; };
+      const load = geo.cachedLoader('/data/x.json');
+      const [a, b] = await Promise.all([load(fetcher), load(fetcher)]);
+      check('two passes share one fetch', calls === 1 && a === b, String(calls));
+      const other = geo.cachedLoader('/data/y.json');
+      for (const wrong of [{}, null, { features: 'x' }]) {
+        body = wrong;
+        const error = await other(fetcher).catch((e) => e.message);
+        check(`${JSON.stringify(wrong)} is an error`,
+          /not a feature collection/.test(error), error);
+      }
+      body = FC;
+      check('a failure is not kept', (await other(fetcher)) === FC);
+    }
+
     console.log('\nclearing happens before building, every pass:');
     {
       const map = fakeMap({
@@ -117,12 +205,12 @@ export function runTests(reg, geo, terr, scars, gauges) {
       check('...then the old source', map.log[1] === '-source watersheds', map.log[1]);
       check('...then the new source and layer',
         map.log[2] === '+source watersheds'
-        && map.log[3] === '+layer watershed-line before=before:watershed-line',
+        && map.log.includes('+layer watershed-line before=before:watershed-line'),
         map.log.slice(2).join(' | '));
       // Paint is theme-keyed, so an overlay that stays on across a swap has
       // to be rebuilt rather than left with the old colors.
-      check('an enabled layer is still cleared first', map.log.length === 4,
-        String(map.log.length));
+      check('an enabled layer is still cleared first',
+        map.log.findLastIndex((l) => l.startsWith('-')) === 1, map.log.join(' | '));
     }
 
     console.log('\ndisabled means cleared and not rebuilt:');
@@ -167,15 +255,67 @@ export function runTests(reg, geo, terr, scars, gauges) {
       await withFetch(async (url) => {
         asked.push(url);
         return { ok: true, json: async () => FC };
-      }, () => applyLayers([watershedsLayer, reservoirsLayer], () => ctx(map)));
-      // Cached after the earlier cases, so this may ask for nothing. What
-      // matters is that it never asks for the wrong file.
-      check('no unexpected url', asked.every(
-        (u) => u === WATERSHEDS_URL || u === RESERVOIRS_URL), asked.join(','));
+      }, () => applyLayers([watershedsLayer, riversLayer, reservoirsLayer], () => ctx(map)));
+      // The others are cached after the earlier cases, so only the rivers
+      // are asked for here.
+      check('only the rivers are fetched', asked.join() === RIVERS_URL, asked.join());
       check('the watershed file is HUC-8 norcal',
         WATERSHEDS_URL === '/data/watersheds-huc8-norcal.geojson', WATERSHEDS_URL);
-      check('the reservoir file is norcal',
-        RESERVOIRS_URL === '/data/reservoirs-norcal.json', RESERVOIRS_URL);
+      check('the dam file is norcal', DAMS_URL === '/data/dams-norcal.json', DAMS_URL);
+      // The names run along a straightened copy of the lines.
+      check('the river names have their own source',
+        map.getLayer('river-label').source === 'river-names'
+        && map.getSource('river-names').tolerance > 0);
+      check('a stream without a name has no label',
+        JSON.stringify(map.getLayer('river-label').filter).includes('["has","name"]'));
+      check('a dam of unknown storage counts as the smallest',
+        JSON.stringify(map.getLayer('reservoir-marker').filter)
+          .includes('["coalesce",["get","storage_af"],0]'));
+      for (const id of ['river-line', 'river-label', 'reservoir-marker', 'reservoir-label']) {
+        check(`${id} thins out with the zoom`,
+          JSON.stringify(map.getLayer(id).filter).includes('["zoom"]'));
+      }
+    }
+
+    console.log('\na style that was replaced during the fetch gets nothing:');
+    for (const layer of [riversLayer, reservoirsLayer, watershedsLayer]) {
+      const map = fakeMap();
+      await withFetch(okFetch(FC), () => layer.build(ctx(map, { alive: () => false })));
+      check(`${layer.id} adds nothing`, map.log.length === 0, map.log.join(' | '));
+    }
+
+    console.log('\neach overlay removes all that it adds:');
+    const gaugeList = { sites: [{ comid: '1', lat: 38, lon: -122, status: 'R' }] };
+    const all = [riversLayer, reservoirsLayer, watershedsLayer,
+      gauges.streamGaugesLayer(okFetch(gaugeList))];
+    for (const layer of all) {
+      const map = fakeMap();
+      const out = await withFetch(okFetch(FC), () => applyLayer(layer, ctx(map)));
+      if (layer.id === 'streamGauges') {
+        check('the gauge names wait for a close view',
+          map.getLayer('stream-gauge-label').minzoom === 11);
+      }
+      const added = map.log.filter((l) => l.startsWith('+')).length;
+      clearLayer(map, layer);
+      check(`${layer.id} leaves nothing behind`, !out.error && added >= 3
+        && map.layers.size === 0 && map.sources.size === 0,
+        out.error ?? `${added} added, ${[...map.layers.keys(), ...map.sources.keys()].join()}`);
+    }
+
+    console.log('\na watershed is labeled once, inside its largest part:');
+    {
+      const box = (x, y, size) => [[[x, y], [x + size, y], [x + size, y + size],
+        [x, y + size], [x, y]]];
+      const near = (p, x, y) => Math.abs(p[0] - x) < 1e-6 && Math.abs(p[1] - y) < 1e-6;
+      check('a polygon is labeled at its centroid',
+        near(labelPoint({ type: 'Polygon', coordinates: box(-122, 38, 1) }), -121.5, 38.5));
+      const islands = { type: 'MultiPolygon', coordinates: [box(0, 0, 0.1), box(-122, 38, 1)] };
+      check('an island does not take the label', near(labelPoint(islands), -121.5, 38.5));
+      check('a clockwise ring gives the same point', near(labelPoint({ type: 'Polygon',
+        coordinates: [box(-122, 38, 1)[0].reverse()] }), -121.5, 38.5));
+      check('no shape, no label', labelPoint(null) === null
+        && labelPoint({ type: 'Point', coordinates: [1, 2] }) === null
+        && labelPoint({ type: 'Polygon', coordinates: [] }) === null);
     }
 
     console.log('\na failed fetch is an error, not an empty layer:');
@@ -412,8 +552,9 @@ export function runTests(reg, geo, terr, scars, gauges) {
       check('the coordinates are lon then lat',
         geo.features[0].geometry.coordinates.join(',') === '-122.3,37.5',
         geo.features[0].geometry.coordinates.join(','));
-      check('only the two fields the map reads',
-        Object.keys(geo.features[0].properties).sort().join(',') === 'comid,kind,name,siteNo,status',
+      check('only the fields the map reads',
+        Object.keys(geo.features[0].properties).sort().join()
+          === 'comid,kind,name,siteNo,status,tidal',
         Object.keys(geo.features[0].properties).join(','));
       check('an empty list is still a collection',
         gauges.gaugesToGeo([]).type === 'FeatureCollection');

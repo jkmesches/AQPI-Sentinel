@@ -19,6 +19,7 @@
  * MapLibre's MercatorCoordinate needs a browser and the corner
  * arithmetic is what goes wrong.
  */
+import { productCategory } from '../../format';
 
 /** One corner of an image overlay. */
 export interface Corner {
@@ -66,6 +67,19 @@ export const MAX_ALTITUDE_M = 12_000;
  * network's view, so the sheet reads as being in the air at any pitch.
  */
 export const DEFAULT_ALTITUDE_M = 2000;
+
+/**
+ * Whether a composite belongs on the terrain rather than on the sheet.
+ *
+ * The CoSMoS products give the level and the depth of water on the ground. The
+ * others are measured or forecast in the air.
+ *
+ * @param productId The composite's product id.
+ * @returns True for the four CoSMoS products.
+ */
+export function liesOnGround(productId: string): boolean {
+	return productCategory(productId) === 'cosmos';
+}
 
 /**
  * Hold an altitude inside what the layer will draw.

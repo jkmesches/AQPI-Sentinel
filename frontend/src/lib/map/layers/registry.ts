@@ -227,3 +227,92 @@ export async function applyLayers(
 ): Promise<LayerOutcome[]> {
 	return Promise.all(modules.map((mod) => applyLayer(mod, ctxFor(mod))));
 }
+
+/** One build that a module is due for. */
+export interface LayerClaim {
+	mod: LayerModule;
+	/** What it is built for, such as the theme and whether it is on. */
+	want: string;
+}
+
+/**
+ * Remembers what each overlay was last built for, and which build is its newest.
+ *
+ * `applyLayer` removes a layer before it builds, so an overlay that hasn't
+ * changed is left alone, or it would blink. Each module has its own newest
+ * build, because a toggle of one must not stop another that is still fetching.
+ */
+export class LayerBuilds {
+	#newest = new Map<string, LayerClaim>();
+
+	/**
+	 * Claim a build for each module that isn't built, or building, as wanted.
+	 *
+	 * @param modules The overlays.
+	 * @param wantOf What each should be built for, by module id.
+	 * @returns One claim per module to build. It replaces the module's older ones.
+	 */
+	claim(modules: readonly LayerModule[], wantOf: (id: string) => string): LayerClaim[] {
+		return modules.flatMap((mod) => {
+			const want = wantOf(mod.id);
+			if (this.#newest.get(mod.id)?.want === want) return [];
+			const claim = { mod, want };
+			this.#newest.set(mod.id, claim);
+			return [claim];
+		});
+	}
+
+	/**
+	 * Tell whether a claim is still its module's newest.
+	 *
+	 * @param claim The claim.
+	 * @returns False once a later claim or `forget` has replaced it.
+	 */
+	isNewest(claim: LayerClaim): boolean {
+		return this.#newest.get(claim.mod.id) === claim;
+	}
+
+	/**
+	 * Forget a build that failed or stopped, so the next pass tries it again.
+	 *
+	 * @param claim The claim. Nothing happens if it isn't the newest.
+	 */
+	release(claim: LayerClaim): void {
+		if (this.isNewest(claim)) this.#newest.delete(claim.mod.id);
+	}
+
+	/** Forget everything, for a new style that has none of the layers. */
+	forget(): void {
+		this.#newest.clear();
+	}
+}
+
+/**
+ * Carry out claimed builds.
+ *
+ * @param builds Where the claims are from.
+ * @param claims What to build.
+ * @param ctxFor What each module needs. Its `alive` is about the map alone.
+ * @returns The outcomes of the builds that no later one replaced. A build that
+ *     failed, or whose map went away, is released.
+ */
+export async function buildClaims(
+	builds: LayerBuilds,
+	claims: readonly LayerClaim[],
+	ctxFor: (mod: LayerModule) => LayerCtx
+): Promise<LayerOutcome[]> {
+	const claimOf = new Map(claims.map((claim) => [claim.mod.id, claim]));
+	const outcomes = await applyLayers(claims.map((claim) => claim.mod), (mod) => {
+		const ctx = ctxFor(mod);
+		const claim = claimOf.get(mod.id);
+		return {
+			...ctx, alive: () => claim !== undefined && builds.isNewest(claim) && ctx.alive()
+		};
+	});
+	return outcomes.filter((outcome, i) => {
+		if (!builds.isNewest(claims[i])) return false;
+		const alive = ctxFor(claims[i].mod).alive();
+		if (outcome.error || !alive) builds.release(claims[i]);
+		return alive;
+	});
+}

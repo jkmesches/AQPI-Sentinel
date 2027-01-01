@@ -288,6 +288,13 @@ svg.spark path.stroke { opacity: 0.95; }
 }
 .gauge-popup .gauge-muted { color: var(--color-muted); }
 .gauge-popup .gauge-rows { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.gauge-popup .dam-rows {
+	margin-top: 6px; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px;
+}
+
+/* A dam's ring, as layers/geography.ts draws it on the map. */
+:root, [data-theme="dark"] { --color-dam: #e0b070; }
+[data-theme="light"] { --color-dam: #7a4b12; }
 
 /* The lines of a server's charts, in order. At least 3.2:1 on surface-hi, and
    the closest pair is 18.3 apart in dark and 17.4 in light as OKLab distance

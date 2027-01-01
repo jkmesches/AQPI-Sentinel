@@ -26,15 +26,16 @@ export function runTests(mod) {
 
   console.log('the stack is declared, bottom to top:');
   {
-    check('six overlays', VECTOR_STACK.length === 6, String(VECTOR_STACK.length));
+    check('ten layers', VECTOR_STACK.length === 10, String(VECTOR_STACK.length));
     check('no duplicates', new Set(VECTOR_STACK).size === VECTOR_STACK.length);
     const at = (id) => VECTOR_STACK.indexOf(id);
     check('fills sit under lines', at('burn-scar-fill') < at('burn-scar-line'));
     check('lines sit under point markers',
       at('watershed-line') < at('reservoir-marker')
       && at('burn-scar-line') < at('stream-gauge-marker'));
-    check('labels sit on top of every marker',
-      at('reservoir-label') === VECTOR_STACK.length - 1, String(at('reservoir-label')));
+    const labels = VECTOR_STACK.filter((id) => id.endsWith('-label'));
+    check('labels sit on top of every marker', labels.length === 4
+      && labels.join() === VECTOR_STACK.slice(-4).join(), labels.join());
     check('the markers are the ceiling', MARKER_TOP === 'radar-halo', MARKER_TOP);
     check('...and are not themselves in the stack',
       !VECTOR_STACK.includes(MARKER_TOP));
@@ -125,9 +126,21 @@ export function runTests(mod) {
        'burn-scar-line', 'stream-gauge-marker']
     ];
     for (const [i, order] of shuffles.entries()) {
-      check(`shuffle ${i + 1} gives the declared stack`, build(order) === declared,
+      const expected = [...VECTOR_STACK.filter((id) => order.includes(id)), MARKER_TOP].join();
+      check(`shuffle ${i + 1} gives the declared order`, build(order) === expected,
         build(order));
     }
+    const at = (id) => VECTOR_STACK.indexOf(id);
+    check('a river runs under the dams and gauges on it',
+      at('river-line') < at('reservoir-marker') && at('river-line') < at('stream-gauge-marker'));
+    check('the names are over all the lines and markers',
+      VECTOR_STACK.findLastIndex((id) => !id.endsWith('-label'))
+        < VECTOR_STACK.findIndex((id) => id.endsWith('-label')));
+    // The rivers are the largest file, so they usually arrive last.
+    const rivers = VECTOR_STACK.filter((id) => id.startsWith('river-'));
+    const others = VECTOR_STACK.filter((id) => !id.startsWith('river-'));
+    check('rivers that arrive last', build([...others, ...rivers]) === declared,
+      build([...others, ...rivers]));
   }
 
   console.log('\na partial set still stacks correctly:');

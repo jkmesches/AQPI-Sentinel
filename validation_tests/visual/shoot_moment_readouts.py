@@ -272,10 +272,11 @@ async def look(page: Page, tab: str, showing: str) -> dict[str, Any]:
 
     Returns:
         The moment, the legend's title and the ramp, or a note that the
-        tab is disabled.
+        radar doesn't have it.
     """
-    button = page.locator("[data-dock-slot] button", has_text=tab).first
-    if await button.is_disabled():
+    tabs = page.locator("[data-moments] button")
+    button = tabs.get_by_text(tab, exact=True)
+    if await button.count() == 0:
         return {"tab": "disabled"}
     # Away and back when the pane is already on this moment. Clicking
     # the tab it is on changes nothing and so refetches nothing, which
@@ -285,8 +286,7 @@ async def look(page: Page, tab: str, showing: str) -> dict[str, Any]:
     # scale, which looks exactly like the fault this checks for.
     if showing == tab:
         other = next(t for t, _ in MOMENTS if t != tab)
-        await page.locator(
-            "[data-dock-slot] button", has_text=other).first.click()
+        await tabs.get_by_text(other, exact=True).click()
         await page.wait_for_timeout(1200)
     await button.click()
     await page.wait_for_timeout(MOMENT_SETTLE_MS)

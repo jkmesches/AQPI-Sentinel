@@ -1,0 +1,270 @@
+/**
+ * What the map's search box can find, apart from the radars.
+ *
+ * Each dataset becomes a list of entries for `search.ts`. A profile searches
+ * only the overlays it carries, so a Southern California map never flies to a
+ * Northern California dam.
+ */
+import { BURN_SCAR_YEARS_MAX } from '$lib/mapPrefs';
+import { ALARM_DATE, burnScarWindow } from './burnScars';
+import { svgEsc } from './gaugeChart';
+import { DAMS_URL, WATERSHEDS_URL } from './layers/geography';
+import { burnScarUrl } from './layers/burnScars';
+import { GAUGES_URL, gaugesToGeo, type GaugeSite } from './layers/streamGauges';
+import { boundsCenter, coordinateBounds, type Bounds, type SearchEntry } from './search';
+
+/** The named rivers, one point each. Much smaller than the lines. */
+export const RIVER_NAMES_URL = '/data/river-names-norcal.json';
+
+type Props = Record<string, unknown>;
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+const acresText = (acres: unknown): string => (typeof acres === 'number'
+	? `${Math.round(acres).toLocaleString('en-US')} acres` : '');
+
+/** A point feature's position, or null for another shape. */
+function pointOf(feature: GeoJSON.Feature): { lng: number; lat: number } | null {
+	if (feature.geometry?.type !== 'Point') return null;
+	const [lng, lat] = feature.geometry.coordinates;
+	return { lng, lat };
+}
+
+/**
+ * List the dams, which can also be found by their other names, such as the lake's.
+ *
+ * @param dams The dam list.
+ * @returns One entry per dam.
+ */
+export function damPlaces(dams: GeoJSON.FeatureCollection): SearchEntry[] {
+	return dams.features.flatMap((f, i) => {
+		const at = pointOf(f);
+		const p: Props = f.properties ?? {};
+		const name = text(p.name);
+		if (!at || !name) return [];
+		const also = text(p.also);
+		return [{
+			id: `dam-${i}`, name, kind: 'dam', ...at, aliases: also ? [also] : [],
+			detail: also || text(p.river) || undefined, zoom: 12, overlay: 'reservoirs', props: p
+		}];
+	});
+}
+
+/**
+ * List the named rivers, larger ones first among those with one name.
+ *
+ * @param rivers The river names, each with its bounds, its watershed, and the
+ *     river it flows into.
+ * @returns One entry per river.
+ */
+export function riverPlaces(rivers: GeoJSON.FeatureCollection): SearchEntry[] {
+	return rivers.features.flatMap((f, i) => {
+		const at = pointOf(f);
+		const p: Props = f.properties ?? {};
+		const name = text(p.name);
+		if (!at || !name) return [];
+		const basin = text(p.basin);
+		const into = text(p.into);
+		return [{
+			id: `river-${i}`, name, kind: 'river', ...at, overlay: 'rivers',
+			detail: [into && `into ${into}`, basin && `${basin} watershed`]
+				.filter(Boolean).join(', ') || undefined,
+			bounds: Array.isArray(p.bounds) ? p.bounds as Bounds : undefined
+		}];
+	});
+}
+
+/**
+ * List the watersheds.
+ *
+ * @param watersheds The outlines.
+ * @returns One entry per watershed.
+ */
+export function watershedPlaces(watersheds: GeoJSON.FeatureCollection): SearchEntry[] {
+	return watersheds.features.flatMap((f) => {
+		const p: Props = f.properties ?? {};
+		const bounds = coordinateBounds((f.geometry as { coordinates?: unknown })?.coordinates);
+		const name = text(p.NAME);
+		if (!name || !bounds) return [];
+		const huc = text(p.HUC8);
+		return [{
+			id: `huc-${huc || name}`, name, kind: 'watershed', ...boundsCenter(bounds),
+			aliases: huc ? [huc] : [], detail: huc ? `HUC-8 ${huc}` : undefined,
+			bounds, overlay: 'watersheds'
+		}];
+	});
+}
+
+/**
+ * List the stream gauges, which can also be found by USGS number or COMID.
+ *
+ * @param sites The gauge list.
+ * @returns One entry per gauge.
+ */
+export function gaugePlaces(sites: readonly GaugeSite[]): SearchEntry[] {
+	return gaugesToGeo(sites).features.flatMap((f) => {
+		const at = pointOf(f);
+		if (!at) return [];
+		const p = f.properties as Record<string, string>;
+		return [{
+			id: `gauge-${p.siteNo || p.comid}`, name: p.name || `COMID ${p.comid}`,
+			kind: 'gauge', ...at, aliases: [p.siteNo, p.comid].filter(Boolean),
+			detail: p.siteNo ? `USGS ${p.siteNo}` : undefined,
+			zoom: 13, overlay: 'streamGauges', props: p
+		}];
+	});
+}
+
+/**
+ * List the burn scars by the name of the fire.
+ *
+ * The file goes back further than the slider, so a fire the map can't draw is
+ * left out.
+ *
+ * @param scars The fire perimeters, whose names are in capitals.
+ * @param now Milliseconds since the epoch. Injectable for tests.
+ * @returns One entry per fire.
+ */
+export function firePlaces(
+	scars: GeoJSON.FeatureCollection, now: number = Date.now()
+): SearchEntry[] {
+	return scars.features.flatMap((f, i) => {
+		const p: Props = f.properties ?? {};
+		const alarm = p[ALARM_DATE];
+		if (typeof alarm !== 'number' || burnScarWindow(alarm, now) > BURN_SCAR_YEARS_MAX) return [];
+		const bounds = coordinateBounds((f.geometry as { coordinates?: unknown })?.coordinates);
+		const fire = text(p.FIRE_NAME).toLowerCase().replace(/(^|[^a-z'])[a-z]/g,
+			(start) => start.toUpperCase());
+		if (!fire || !bounds) return [];
+		return [{
+			id: `fire-${i}`, name: `${fire} Fire`, kind: 'burn scar', ...boundsCenter(bounds),
+			detail: [p.YEAR_ && String(p.YEAR_), acresText(p.GIS_ACRES)].filter(Boolean).join(', ')
+				|| undefined,
+			bounds, overlay: 'burnScars', props: p
+		}];
+	});
+}
+
+/**
+ * Write a list in words, such as "radars, rivers, and dams".
+ *
+ * @param items What to list.
+ * @returns The text, empty for an empty list.
+ */
+export function listOf(items: readonly string[]): string {
+	if (items.length < 3) return items.join(' and ');
+	return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+/**
+ * Lay out the popup of a place that has only a name, such as a river.
+ *
+ * @param entry The place.
+ * @returns Markup for a MapLibre popup.
+ */
+export function placePopupHtml(entry: SearchEntry): string {
+	const note = entry.detail ?? entry.kind;
+	return `<div class="gauge-popup"><div class="gauge-title">${svgEsc(entry.name)}</div>`
+		+ `<div class="gauge-muted">${svgEsc(note)}</div></div>`;
+}
+
+/** The lists `loadPlaces` read, and the ones it couldn't. */
+export interface PlacesResult {
+	places: SearchEntry[];
+	/** The kinds whose file couldn't be read, so the box can say so. */
+	missing: string[];
+}
+
+/**
+ * Load each dataset this deployment has into search entries.
+ *
+ * A file that can't be read costs its own entries and no others.
+ *
+ * @param overlays The profile's overlays.
+ * @param profile The profile's slug, which names its burn scar file.
+ * @param fetcher The fetch to use. Overridable for tests.
+ * @param only The kinds to read, as `missing` names them. All of them if absent.
+ * @returns The entries, and the kinds that are missing.
+ */
+export async function loadPlaces(
+	overlays: readonly string[],
+	profile: string,
+	fetcher: typeof fetch = fetch,
+	only?: readonly string[]
+): Promise<PlacesResult> {
+	const collection = (read: (data: GeoJSON.FeatureCollection) => SearchEntry[]) =>
+		(body: unknown) => read(body as GeoJSON.FeatureCollection);
+	const sources: [string, string, string, (body: unknown) => SearchEntry[]][] = [
+		['rivers', 'rivers', RIVER_NAMES_URL, collection(riverPlaces)],
+		['reservoirs', 'dams', DAMS_URL, collection(damPlaces)],
+		['stream_gauges', 'gauges', GAUGES_URL,
+			(body) => gaugePlaces((body as { sites: GaugeSite[] }).sites)],
+		['watersheds', 'watersheds', WATERSHEDS_URL, collection(watershedPlaces)],
+		['burn_scars', 'burn scars', burnScarUrl(profile), collection(firePlaces)]
+	];
+	const missing: string[] = [];
+	const lists = await Promise.all(sources
+		.filter(([overlay, kind]) => overlays.includes(overlay) && (only?.includes(kind) ?? true))
+		.map(async ([, kind, url, read]) => {
+			try {
+				const reply = await fetcher(url);
+				if (!reply.ok) throw new Error(`${url} returned HTTP ${reply.status}`);
+				return read(await reply.json());
+			} catch (e) {
+				console.warn('search: could not read', url, e);
+				missing.push(kind);
+				return [];
+			}
+		}));
+	return { places: lists.flat(), missing };
+}
+
+/** How long after a list fails before it is asked for again. */
+export const RETRY_MS = 30_000;
+
+/**
+ * The lists the search box has read so far.
+ *
+ * The box asks on each keystroke, and this decides when that fetches anything.
+ */
+export class PlaceLists {
+	places: SearchEntry[] = [];
+	/** The kinds whose file couldn't be read. */
+	missing: string[] = [];
+	#busy = false;
+	#retryAt = 0;
+
+	/**
+	 * Tell whether a load would fetch anything now.
+	 *
+	 * @param now Milliseconds since the epoch. Injectable for tests.
+	 * @returns True before the first load, and again some time after a list failed.
+	 */
+	due(now: number = Date.now()): boolean {
+		return !this.#busy && now >= this.#retryAt;
+	}
+
+	/**
+	 * Read all the lists the first time, and then only the ones that failed.
+	 *
+	 * @param overlays The profile's overlays.
+	 * @param profile The profile's slug.
+	 * @param fetcher The fetch to use. Overridable for tests.
+	 * @param clock Gives milliseconds since the epoch. Overridable for tests.
+	 */
+	async load(
+		overlays: readonly string[],
+		profile: string,
+		fetcher: typeof fetch = fetch,
+		clock: () => number = Date.now
+	): Promise<void> {
+		if (!this.due(clock())) return;
+		this.#busy = true;
+		const only = this.missing.length > 0 ? this.missing : undefined;
+		const { places, missing } = await loadPlaces(overlays, profile, fetcher, only);
+		this.places = [...this.places, ...places];
+		this.missing = missing;
+		this.#retryAt = missing.length > 0 ? clock() + RETRY_MS : Infinity;
+		this.#busy = false;
+	}
+}

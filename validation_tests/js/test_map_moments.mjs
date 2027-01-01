@@ -44,7 +44,26 @@ export function runTests(mod) {
     if (!cond) failures.push(label);
   };
 
-  console.log('each profile offers its own labels:');
+  console.log('only the moments on view are offered:');
+  {
+    const table = { ...AQPI, KMUX: { 'Reflectivity': 'Reflectivity' } };
+    const all = momentChoices(table, LEGACY);
+    const inView = (radars, tilt = null, prefixes = table) =>
+      mod.momentsInView(all, prefixes, radars, tilt).map((c) => c.short).join();
+    check('an X-band has five', inView(['XEBY']) === 'Z,V,Zdr,ΦDP,ρhv', inView(['XEBY']));
+    check('a NEXRAD site has reflectivity', inView(['KMUX']) === 'Z', inView(['KMUX']));
+    check('two radars offer what either has', inView(['KMUX', 'XEBY']) === 'Z,V,Zdr,ΦDP,ρhv');
+    const tilt = (key) => ['Reflectivity', 'Velocity', 'RhoHV'].includes(key);
+    check('a tilt leaves out what it lacks', inView(['XEBY'], tilt) === 'Z,V,ρhv',
+      inView(['XEBY'], tilt));
+    check('no radar, no moments', inView([]) === '');
+    check('before the table arrives all are offered',
+      inView(['XEBY'], null, null) === 'Z,V,Zdr,ΦDP,ρhv');
+    check('a radar missing from the table is not cut short',
+      inView(['NEW1']) === 'Z,V,Zdr,ΦDP,ρhv');
+  }
+
+  console.log('\neach profile offers its own labels:');
   {
     const a = momentChoices(AQPI, LEGACY).map((c) => c.key);
     check('AQPI offers five', a.length === 5, a.join(' | '));

@@ -95,6 +95,27 @@ export function momentChoices(
 }
 
 /**
+ * The moments that would show something for the selected radars.
+ *
+ * @param choices The deployment's moments.
+ * @param prefixes The table from /api/version, or null before it arrives.
+ * @param radars The selected radar ids. One that the table doesn't list may
+ *     have any moment.
+ * @param inTilt Whether the tilt on screen has a moment, or null without a tilt.
+ * @returns The moments that at least one of the radars publishes.
+ */
+export function momentsInView(
+	choices: readonly MomentChoice[],
+	prefixes: MomentPrefixes | null,
+	radars: readonly string[],
+	inTilt: ((key: string) => boolean) | null
+): MomentChoice[] {
+	return choices.filter(({ key }) =>
+		radars.some((id) => !prefixes?.[id] || prefixFor(prefixes, id, key) !== null)
+		&& (inTilt === null || inTilt(key)));
+}
+
+/**
  * The published prefix for one radar's moment, or null when it has none.
  *
  * Null for a moment that radar does not carry, which is the honest answer for

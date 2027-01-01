@@ -121,10 +121,30 @@ export function gapNote(obs: GaugePoint[], fcst: GaugePoint[]): string {
 }
 
 /**
+ * Label the top, zero, and a bottom below zero.
+ *
+ * Zero always has its label. An end that is too close to it goes without.
+ *
+ * @param top The value at the top.
+ * @param bottom The value at the bottom, zero or less.
+ * @param y Where a value sits.
+ * @returns The labels as SVG text.
+ */
+function yTicks(top: number, bottom: number, y: (v: number) => number): string {
+	const baseline = (v: number) => (v === top ? GC_PAD_T + TICK_CAP
+		: v === bottom ? GC_H - GC_PAD_B : y(v) + TICK_CAP / 2);
+	const apart = (v: number) => v === 0 || Math.abs(baseline(v) - baseline(0)) > TICK_CAP + 2;
+	return [...new Set([top, 0, bottom])].filter(apart).map((v) =>
+		`<text class="gc-tick" x="${GC_PAD_L - 4}" y="${baseline(v).toFixed(1)}"`
+		+ ` text-anchor="end">${svgEsc(gaugeNum(v))}</text>`).join('');
+}
+
+/**
  * Draw observed and forecast flow as one hydrograph.
  *
- * One y axis, because both series are the same measure, and it starts at
- * zero because flow has a true zero. Forecast is dashed as well as
+ * One y axis, because both series are the same measure, and it includes zero
+ * because flow has a true zero. It goes below zero only for a gauge where the
+ * water runs upstream at times, as it does with the tide. Forecast is dashed as well as
  * differently colored, so the two are told apart without relying on hue. A
  * dotted rule marks now, which is the only thing separating the measured
  * part of the line from the predicted part.
@@ -148,14 +168,15 @@ export function gaugeChartSvg(
 	const t0 = Math.min(...all.map((p) => p.t));
 	const t1 = Math.max(...all.map((p) => p.t));
 	const vmax = Math.max(...all.map((p) => p.v));
+	const bottom = Math.min(0, ...all.map((p) => p.v)) * TOP_HEADROOM;
 	if (!(t1 > t0)) return '';
 	// A flat-zero series still deserves a readable axis rather than a
 	// divide-by-zero, so give it a nominal top.
-	const top = vmax > 0 ? vmax * TOP_HEADROOM : 1;
+	const top = vmax > 0 ? vmax * TOP_HEADROOM : bottom < 0 ? 0 : 1;
 	const x = (t: number) =>
 		GC_PAD_L + ((t - t0) / (t1 - t0)) * (GC_W - GC_PAD_L - GC_PAD_R);
 	const y = (v: number) =>
-		GC_H - GC_PAD_B - (v / top) * (GC_H - GC_PAD_T - GC_PAD_B);
+		GC_H - GC_PAD_B - ((v - bottom) / (top - bottom)) * (GC_H - GC_PAD_T - GC_PAD_B);
 	const path = (pts: GaugePoint[]) =>
 		pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(p.v).toFixed(1)}`)
 			.join(' ');
@@ -194,12 +215,9 @@ export function gaugeChartSvg(
 	return `
 			<svg class="gauge-chart" viewBox="0 0 ${GC_W} ${GC_H}" role="img"
 			     aria-label="${series.join(' and ')} flow, ${svgEsc(hhmm(t0))} to ${svgEsc(hhmm(t1))}">
-				<line class="gc-axis" x1="${GC_PAD_L}" y1="${GC_H - GC_PAD_B}"
-				      x2="${GC_W - GC_PAD_R}" y2="${GC_H - GC_PAD_B}"></line>
-				<text class="gc-tick" x="${GC_PAD_L - 4}" y="${GC_PAD_T + TICK_CAP}"
-				      text-anchor="end">${svgEsc(gaugeNum(top))}</text>
-				<text class="gc-tick" x="${GC_PAD_L - 4}" y="${GC_H - GC_PAD_B}"
-				      text-anchor="end">0</text>
+				<line class="gc-axis" x1="${GC_PAD_L}" y1="${y(0).toFixed(1)}"
+				      x2="${GC_W - GC_PAD_R}" y2="${y(0).toFixed(1)}"></line>
+				${yTicks(top, bottom, y)}
 				<text class="gc-tick" x="${GC_PAD_L}" y="${GC_H - 3}">${svgEsc(hhmm(t0))}</text>
 				<text class="gc-tick" x="${GC_W - GC_PAD_R}" y="${GC_H - 3}"
 				      text-anchor="end">${svgEsc(hhmm(t1))}</text>

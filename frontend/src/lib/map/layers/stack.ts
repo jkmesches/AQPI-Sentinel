@@ -23,13 +23,19 @@
  * and labels last so a marker never covers its own name. The burn-scar fill
  * is the only large translucent area, and anything under it would be read
  * through a wash of color.
+ *
+ * Where two labels collide, MapLibre keeps the one higher in this list.
  */
 export const VECTOR_STACK = [
 	'burn-scar-fill',
 	'burn-scar-line',
 	'watershed-line',
+	'river-line',
 	'reservoir-marker',
 	'stream-gauge-marker',
+	'watershed-label',
+	'river-label',
+	'stream-gauge-label',
 	'reservoir-label'
 ] as const;
 

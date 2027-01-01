@@ -41,7 +41,17 @@ export function runTests(mod) {
     return out;
   };
 
-  console.log('the sheet sits at a usable altitude:');
+  console.log('water on the ground is drawn on the ground:');
+  {
+    const ground = ['water_level', 'water_depth', 'max_water_level', 'max_water_depth'];
+    for (const id of ground) check(`${id} lies on the terrain`, mod.liesOnGround(id));
+    const air = ['comp_ref', 'comp_now', 'qpe_15min', 'qpe_1hr', 'precip_rate_radar',
+      'fcst_total_precip', 'fcst_total_precip_cum', 'fcst_precip_rate', 'fcst_temp',
+      'composite_ref', 'none'];
+    for (const id of air) check(`${id} stays on the sheet`, !mod.liesOnGround(id));
+  }
+
+  console.log('\nthe sheet sits at a usable altitude:');
   {
     check('the default is inside the range',
       DEFAULT_ALTITUDE_M >= MIN_ALTITUDE_M

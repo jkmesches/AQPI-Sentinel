@@ -173,6 +173,8 @@ export function runTests(mod) {
         JSON.stringify(r.overlays));
     }
     {
+      check('the rivers are a known one',
+        (await run({ map_overlays: ['rivers'] })).overlays.join() === 'rivers');
       // burn_scars is the one overlay whose asset is per profile, so a
       // profile that lists it alone must keep it rather than fall through
       // to the "absent key" default of every overlay.

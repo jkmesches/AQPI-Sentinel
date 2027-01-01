@@ -20,7 +20,7 @@
 	import { getSite, ALL_OVERLAYS, type HomeView, type Overlay,
 	         type Extent, type Product,
 	         type MomentPrefixes, type UnitTable } from '$lib/site';
-	import { momentChoices, momentDisplay, defaultMoment,
+	import { momentChoices, momentDisplay, momentsInView, defaultMoment,
 	         prefixFor } from '$lib/map/moments';
 	import { rampFor, rampForProduct, tiltRampFor } from '$lib/map/ramps/registry';
 	import { rampInUnit } from '$lib/map/ramps/convert';
@@ -47,7 +47,7 @@
 	} from '$lib/map/layers/elevatedRingLayer';
 	import {
 		DEFAULT_ALTITUDE_M, MAX_ALTITUDE_M, MIN_ALTITUDE_M, clampAltitude,
-		type Beam, type Corners
+		liesOnGround, type Beam, type Corners
 	} from '$lib/map/layers/elevatedRaster';
 	import {
 		addPin, nextPinId, pinLabel, removePin, type Pin
@@ -55,10 +55,11 @@
 	import { resetCamera } from '$lib/map/compass';
 	import { barLayout, legendGradient } from '$lib/map/ramps/legend';
 	import {
-		boundsCenter, buildIndex, coordinateBounds, searchEntries, stepHit,
-		type SearchEntry
+		buildIndex, MAX_HITS, searchEntries, stepHit, type SearchEntry
 	} from '$lib/map/search';
-	import { RESERVOIRS_URL, WATERSHEDS_URL } from '$lib/map/layers/geography';
+	import { PlaceLists, listOf, placePopupHtml } from '$lib/map/searchPlaces';
+	import { damPopupHtml, type DamProps } from '$lib/map/damPopup';
+	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
 	import {
 		exportCaption, exportFileName, exportLayout, type Box as ExportBox
@@ -179,7 +180,7 @@
 	import { diag } from '$lib/diag';
 	import { nexradImageUrl, unionExtent } from '$lib/map/nexrad';
 	import {
-		burnScarAge, burnScarFilter, newestBurnScar,
+		burnScarAge, burnScarFilter, burnScarWindow, newestBurnScar,
 		BURN_SCAR_SOURCE, BURN_SCAR_FILL, BURN_SCAR_LINE
 	} from '$lib/map/burnScars';
 	import { gaugeFlowHtml, gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
@@ -195,22 +196,22 @@
 		type ImageCorners
 	} from '$lib/map/frames';
 	import {
-		applyLayers, prepareFrame,
+		LayerBuilds, buildClaims, prepareFrame,
 		type FrameApply, type LayerModule
 	} from '$lib/map/layers/registry';
-	import { reservoirsLayer, watershedsLayer } from '$lib/map/layers/geography';
+	import { reservoirsLayer, riversLayer, watershedsLayer } from '$lib/map/layers/geography';
 	import {
 		ensureTerrainSource, removeTerrainSourceIfUnused, terrainLayer
 	} from '$lib/map/layers/terrain';
 	import { burnScarsLayer } from '$lib/map/layers/burnScars';
-	import { LIVE_STATUS, streamGaugesLayer } from '$lib/map/layers/streamGauges';
+	import { GAUGE_LAYER, LIVE_STATUS, streamGaugesLayer } from '$lib/map/layers/streamGauges';
 	import {
 		frameExtent, isSelectable, radarPointsGeo, radarRangesGeo, rangeSpanDeg,
 		ringShown, shownRadars
 	} from '$lib/radarGeo';
 	import { buildSharedTimeline } from '$lib/radarTimeline';
 	import { loadPrefs, savePrefs, clearPrefs, DEFAULT_PREFS,
-	         BURN_SCAR_YEARS_MIN, BURN_SCAR_YEARS_MAX } from '$lib/mapPrefs';
+	         BURN_SCAR_YEARS_MIN, BURN_SCAR_YEARS_MAX, TERRAIN_PITCH } from '$lib/mapPrefs';
 	import { parseStepTs } from '$lib/gaugeSeries';
 	import type { GaugePoint, GaugeFetch } from '$lib/gaugeSeries';
 
@@ -360,13 +361,12 @@
 	const overlayOpacity = $derived(layerOpacity.radars);
 
 
-	// Geographic reference layers — watersheds (HUC-8 outlines) + major
-	// flood-relevant reservoirs. Both off by default; persisted across
-	// reloads under the same scheme as the panel-open state.
+	// Geographic reference layers, all off by default and persisted across
+	// reloads. `reservoirsOn` is the dams.
 	let watershedsOn = $state(false);
+	let riversOn = $state(false);
 	let reservoirsOn = $state(false);
 	let terrainOn = $state(false);
-	let terrain3DOn = $state(false);
 	let streamGaugesOn = $state(false);
 	let burnScarsOn = $state(false);
 	// Oldest scar drawn, in years since ignition. Bounded by the constants
@@ -375,7 +375,6 @@
 	const WATERSHEDS_KEY = 'sentinel-map-watersheds';
 	const RESERVOIRS_KEY = 'sentinel-map-reservoirs';
 	const TERRAIN_KEY = 'sentinel-map-terrain';
-	const TERRAIN_3D_KEY = 'sentinel-map-terrain-3d';
 	const STREAM_GAUGES_KEY = 'sentinel-map-stream-gauges';
 
 	// Lazy-loaded GeoJSON data, fetched the first time a layer is enabled.
@@ -416,6 +415,7 @@
 	// something else triggered a pass. A module each ends that.
 	const OVERLAY_MODULES: LayerModule[] = [
 		watershedsLayer,
+		riversLayer,
 		reservoirsLayer,
 		terrainLayer(),
 		streamGaugesLayer(),
@@ -431,8 +431,8 @@
 	/** Whether each overlay should be on, by module id. */
 	const overlayEnabled = (id: string) =>
 		({
-			watersheds: watershedsOn, reservoirs: reservoirsOn, terrain: terrainOn,
-			streamGauges: streamGaugesOn, burnScars: burnScarsOn
+			watersheds: watershedsOn, rivers: riversOn, reservoirs: reservoirsOn,
+			terrain: terrainOn, streamGauges: streamGaugesOn, burnScars: burnScarsOn
 		})[id] ?? false;
 
 	// What failed in the last pass, by module id.
@@ -443,20 +443,8 @@
 	// instead of as a map quietly missing an overlay.
 	let overlayErrors = $state<Record<string, string>>({});
 
-	// Invalidates an in-flight pass. A theme swap replaces the style, and a
-	// fetch that started before it must not attach to the new one.
-	let overlayPass = 0;
-
-	/**
-	 * What each overlay was last built with.
-	 *
-	 * `applyLayer` tears a module down and rebuilds it, and the rebuild is
-	 * asynchronous, so a module reapplied for no reason disappears and
-	 * comes back a moment later. Running the whole set on every toggle
-	 * made turning Watersheds on flicker the reservoirs, the terrain, the
-	 * gauges and the burn scars, which is what Joseph saw.
-	 */
-	const overlayBuiltWith = new Map<string, string>();
+	/** What each overlay was last built with, so a toggle rebuilds only its own. */
+	const layerBuilds = new LayerBuilds();
 
 	/** How many passes each overlay has been through, for the probe. */
 	let overlayBuilds = $state<Record<string, number>>({});
@@ -473,46 +461,29 @@
 	): Promise<void> {
 		if (!map || !styleReady) return;
 		const m = map;
-		const pass = ++overlayPass;
-		const alive = () => pass === overlayPass && map === m && styleReady;
-		if (all) overlayBuiltWith.clear();
-		const wantOf = (id: string) => `${t}:${overlayEnabled(id) ? 'on' : 'off'}`;
-		const todo = OVERLAY_MODULES.filter(
-			(mod) => overlayBuiltWith.get(mod.id) !== wantOf(mod.id));
-		if (todo.length === 0) return;
-		// Recorded before the build rather than after it, so a second
-		// toggle during the await does not queue a duplicate pass. A pass
-		// that loses the `alive` race clears what it claimed below.
-		for (const mod of todo) overlayBuiltWith.set(mod.id, wantOf(mod.id));
+		if (all) layerBuilds.forget();
+		const claims = layerBuilds.claim(OVERLAY_MODULES,
+			(id) => `${t}:${overlayEnabled(id) ? 'on' : 'off'}`);
+		if (claims.length === 0) return;
 		// Untracked, both here and for the errors below. This runs inside
 		// the effect that watches the overlay toggles, so reading state it
 		// goes on to write would make that effect depend on its own
 		// output. Svelte reruns such an effect until it gives up, which
 		// was 1,002 rebuild passes of all five overlays from one click.
 		const counts = { ...untrack(() => overlayBuilds) };
-		for (const mod of todo) counts[mod.id] = (counts[mod.id] ?? 0) + 1;
+		for (const { mod } of claims) counts[mod.id] = (counts[mod.id] ?? 0) + 1;
 		overlayBuilds = counts;
-		const outcomes = await applyLayers(todo, (mod) => ({
+		const outcomes = await buildClaims(layerBuilds, claims, (mod) => ({
 			map: m,
 			theme: t,
 			enabled: overlayEnabled(mod.id),
 			before: vectorBefore,
-			alive
+			alive: () => map === m && styleReady
 		}));
-		if (!alive()) {
-			for (const mod of todo) overlayBuiltWith.delete(mod.id);
-			return;
-		}
 		const errors: Record<string, string> = { ...untrack(() => overlayErrors) };
 		for (const o of outcomes) {
-			if (o.error) {
-				errors[o.id] = o.error;
-				// A module that failed is not built, whatever was recorded
-				// above, so the next pass tries it again.
-				overlayBuiltWith.delete(o.id);
-			} else {
-				delete errors[o.id];
-			}
+			if (o.error) errors[o.id] = o.error;
+			else delete errors[o.id];
 		}
 		overlayErrors = errors;
 	}
@@ -825,15 +796,16 @@
 	// Over this deployment's own datasets, with no geocoder. The CSU
 	// namespace has no public internet route, so a search that called one
 	// would work here and fail there, which is the worst place for a
-	// feature to differ. Stream gauges are left out on purpose: they come
-	// from upstream, which has returned 502 in this console's own tests,
-	// and a search that is sometimes missing a third of its answers is
-	// harder to trust than one whose scope is fixed.
+	// feature to differ.
 	let searchText = $state('');
 	let searchOpen = $state(false);
 	let searchHit = $state(-1);
-	let searchPlaces = $state<SearchEntry[]>([]);
-	let searchLoaded = false;
+	// Raw, because a proxy around each of several thousand entries is slow.
+	let searchPlaces = $state.raw<SearchEntry[]>([]);
+	/** The kinds whose list couldn't be read. */
+	let searchMissing = $state.raw<string[]>([]);
+	let searchLoading = $state(false);
+	const placeLists = new PlaceLists();
 	let searchInput: HTMLInputElement | undefined = $state();
 
 	const searchIndex = $derived(buildIndex([
@@ -844,79 +816,70 @@
 			lng: r.lon,
 			lat: r.lat,
 			detail: r.id,
+			aliases: [r.id],
 			zoom: 9
 		})),
 		...searchPlaces
 	]));
-	const searchHits = $derived(searchEntries(searchIndex, searchText));
+	const searchMatches = $derived(searchEntries(searchIndex, searchText, Infinity));
+	const searchHits = $derived(searchMatches.slice(0, MAX_HITS));
+
+	/** What the box finds here, for the message when nothing matches. */
+	const searchKinds = $derived(['radars', ...([
+		['rivers', 'rivers'], ['reservoirs', 'dams'], ['stream_gauges', 'gauges'],
+		['watersheds', 'watersheds'], ['burn_scars', 'burn scars']
+	] as [Overlay, string][]).filter(([o]) => hasOverlay(o)).map(([, kind]) => kind)]);
 
 	/**
-	 * Read the reservoir and watershed files into the search index.
+	 * Read the place lists into the search index.
 	 *
-	 * Once, on the first use of the box, rather than at load. Neither file
-	 * is needed to draw a map and together they are about a megabyte, so
-	 * fetching them for every visit would cost every reader for a feature
-	 * most of them never open.
+	 * On the first use of the box rather than at load, since most visits never
+	 * search.
 	 */
 	async function loadSearchPlaces(): Promise<void> {
-		if (searchLoaded) return;
-		searchLoaded = true;
-		const found: SearchEntry[] = [];
-		try {
-			const res = await fetch(RESERVOIRS_URL);
-			if (res.ok) {
-				const fc = await res.json() as GeoJSON.FeatureCollection;
-				for (const f of fc.features ?? []) {
-					const p = (f.properties ?? {}) as
-						{ name?: string; river?: string };
-					const g = f.geometry as GeoJSON.Point;
-					if (!p.name || g?.type !== 'Point') continue;
-					found.push({
-						id: `res-${p.name}`,
-						name: `${p.name} Reservoir`,
-						kind: 'reservoir',
-						lng: g.coordinates[0],
-						lat: g.coordinates[1],
-						detail: p.river ? `${p.river} River` : undefined,
-						zoom: 11
-					});
-				}
-			}
-		} catch { /* the box works over the radars alone */ }
-		try {
-			const res = await fetch(WATERSHEDS_URL);
-			if (res.ok) {
-				const fc = await res.json() as GeoJSON.FeatureCollection;
-				for (const f of fc.features ?? []) {
-					const p = (f.properties ?? {}) as
-						{ NAME?: string; HUC8?: string };
-					const bounds = coordinateBounds(
-						(f.geometry as { coordinates?: unknown })?.coordinates);
-					if (!p.NAME || !bounds) continue;
-					const center = boundsCenter(bounds);
-					found.push({
-						id: `huc-${p.HUC8 ?? p.NAME}`,
-						name: p.NAME,
-						kind: 'watershed',
-						lng: center.lng,
-						lat: center.lat,
-						detail: p.HUC8 ? `HUC-8 ${p.HUC8}` : undefined,
-						bounds
-					});
-				}
-			}
-		} catch { /* as above */ }
-		searchPlaces = found;
+		if (!placeLists.due()) return;
+		searchLoading = true;
+		await placeLists.load(overlays, siteProfile);
+		searchPlaces = placeLists.places;
+		searchMissing = placeLists.missing;
+		searchLoading = false;
 	}
 
-	/** Move the camera to a result and close the box. */
+	/** Turn on the overlay that draws a search result. */
+	function showOverlayOf(entry: SearchEntry): void {
+		if (entry.overlay === 'watersheds') watershedsOn = true;
+		if (entry.overlay === 'rivers') riversOn = true;
+		if (entry.overlay === 'reservoirs') reservoirsOn = true;
+		if (entry.overlay === 'streamGauges') streamGaugesOn = true;
+		if (entry.overlay === 'burnScars') {
+			burnScarsOn = true;
+			const years = burnScarWindow(Number(entry.props?.ALARM_DATE));
+			burnScarYears = Math.min(BURN_SCAR_YEARS_MAX, Math.max(burnScarYears, years));
+		}
+	}
+
+	/** Open a search result's popup. A radar's pin already has its name. */
+	function openPlace(entry: SearchEntry): void {
+		const at: [number, number] = [entry.lng, entry.lat];
+		if (entry.kind === 'gauge') {
+			void openGauge(entry.props as unknown as GaugeProps & { status: string }, at);
+		} else if (entry.kind === 'dam') {
+			openPopup(at, damPopupHtml(entry.props as unknown as DamProps));
+		} else if (entry.kind !== 'radar') {
+			openPopup(at, placePopupHtml(entry));
+		}
+	}
+
+	/** Show a search result, move the camera to it, and close the box. */
 	function goToPlace(entry: SearchEntry): void {
 		if (!map || !mapAlive()) return;
+		showOverlayOf(entry);
+		openPlace(entry);
 		if (entry.bounds) {
 			map.fitBounds(
 				[[entry.bounds[0], entry.bounds[1]],
 					[entry.bounds[2], entry.bounds[3]]],
-				{ padding: 48, duration: 600 });
+				{ padding: 48, duration: 600, maxZoom: 13 });
 		} else {
 			map.flyTo({
 				center: [entry.lng, entry.lat],
@@ -1274,6 +1237,16 @@
 	// Reactive view of the tilt eligibility, consumed by the panel UI.
 	const tiltRadarMeta = $derived.by(() => singleTiltRadar());
 	const tiltEngaged = $derived(tiltEl >= 1 && !!tiltRadarMeta);
+	/** The moments the selected radars have, which are the ones to offer. */
+	const shownMoments = $derived.by(() => momentsInView(MOMENTS, momentPrefixes, activeRadars,
+		tiltEngaged ? (key) => tiltSourceFor(key as Moment) !== null : null));
+	// A selection that doesn't have the current moment would show an empty map
+	// with no button lit, so it goes to one the selection has.
+	$effect(() => {
+		if (shownMoments.length === 0) return;
+		if (shownMoments.some((m) => m.key === currentMoment)) return;
+		currentMoment = defaultMoment(shownMoments) ?? currentMoment;
+	});
 
 	// time controls — owned by MapView, drive composite overlay frame
 	interface Step { i: number; ts: string | null; imageName: string; day: string; date: string; time: string }
@@ -1462,9 +1435,9 @@
 		nexradEnabled   = p.nexrad;
 		layerOpacity    = normalizeOpacities(p.layerOpacity, p.opacity);
 		watershedsOn    = p.watersheds;
+		riversOn        = p.rivers;
 		reservoirsOn    = p.reservoirs;
 		terrainOn       = p.terrain;
-		terrain3DOn     = p.terrain3D;
 		streamGaugesOn  = p.streamGauges;
 		burnScarsOn     = p.burnScars;
 		burnScarYears   = p.burnScarYears;
@@ -1482,8 +1455,8 @@
 			composite, moment: currentMoment, activeRadars: [...activeRadars],
 			nexrad: nexradEnabled, nexradSites: nexradSitesOn, opacity: overlayOpacity,
 			layerOpacity: { ...layerOpacity },
-			watersheds: watershedsOn, reservoirs: reservoirsOn, terrain: terrainOn,
-			terrain3D: terrain3DOn, streamGauges: streamGaugesOn,
+			watersheds: watershedsOn, rivers: riversOn, reservoirs: reservoirsOn,
+			terrain: terrainOn, streamGauges: streamGaugesOn,
 			burnScars: burnScarsOn, burnScarYears, tiltEl, playSpeed,
 			camera: c && map
 				? { lng: c.lng, lat: c.lat, zoom: map.getZoom(),
@@ -1498,8 +1471,8 @@
 	$effect(() => {
 		void composite; void currentMoment; void activeRadars; void nexradEnabled;
 		void nexradSitesOn;
-		void layerOpacity; void watershedsOn; void reservoirsOn;
-		void terrainOn; void terrain3DOn; void streamGaugesOn; void tiltEl;
+		void layerOpacity; void watershedsOn; void riversOn; void reservoirsOn;
+		void terrainOn; void streamGaugesOn; void tiltEl;
 		void burnScarsOn; void burnScarYears; void playSpeed;
 		if (!prefsReady || !isPrimary) return;
 		savePrefs(currentPrefs());
@@ -1645,8 +1618,8 @@
 	// layer twice on one bar.
 	const referenceOnCount = $derived(
 		(nexradEnabled ? 1 : 0)
-		+ (watershedsOn ? 1 : 0) + (reservoirsOn ? 1 : 0)
-		+ (terrainOn ? 1 : 0) + (terrain3DOn ? 1 : 0)
+		+ (watershedsOn ? 1 : 0) + (riversOn ? 1 : 0) + (reservoirsOn ? 1 : 0)
+		+ (terrainOn ? 1 : 0)
 		+ (streamGaugesOn ? 1 : 0) + (burnScarsOn ? 1 : 0)
 	);
 
@@ -2093,6 +2066,8 @@
 					id: 'comp-overlay-layer',
 					type: 'raster',
 					source: 'comp-overlay',
+					// refreshSheets may have run before this layer existed.
+					layout: { visibility: compIsDraped() ? 'visible' : 'none' },
 					// MapLibre's ImageSource.updateImage docs: a raster layer
 					// fades a replaced image in unless this is 0. Every
 					// overlay here swaps its image on each step.
@@ -2763,9 +2738,9 @@
 	function overlayNames(): string[] {
 		const on: string[] = [];
 		if (watershedsOn) on.push('watersheds');
+		if (riversOn) on.push('rivers');
 		if (reservoirsOn) on.push('reservoirs');
 		if (terrainOn) on.push('terrain');
-		if (terrain3DOn) on.push('terrain-3d');
 		if (streamGaugesOn) on.push('stream-gauges');
 		if (burnScarsOn) on.push('burn-scars');
 		if (nexradEnabled) on.push('nexrad');
@@ -2784,9 +2759,10 @@
 	function applyOverlayNames(names: readonly string[]): void {
 		const has = (n: string) => names.includes(n);
 		watershedsOn = has('watersheds');
+		riversOn = has('rivers');
 		reservoirsOn = has('reservoirs');
-		terrainOn = has('terrain');
-		terrain3DOn = has('terrain-3d');
+		// Older links named the relief and the 3D mesh separately.
+		terrainOn = has('terrain') || has('terrain-3d');
 		streamGaugesOn = has('stream-gauges');
 		burnScarsOn = has('burn-scars');
 		nexradEnabled = has('nexrad');
@@ -3213,8 +3189,8 @@
 	$effect(() => {
 		void composite; void currentUnit; void currentMoment;
 		void activeRadars; void stepIdx; void steps;
-		void watershedsOn; void reservoirsOn; void terrainOn;
-		void terrain3DOn; void streamGaugesOn; void burnScarsOn;
+		void watershedsOn; void riversOn; void reservoirsOn; void terrainOn;
+		void streamGaugesOn; void burnScarsOn;
 		void nexradEnabled;
 		if (!prefsReady) return;
 		writeLinkSoon();
@@ -3279,16 +3255,16 @@
 	// layer appears / disappears without a full re-mount.
 	$effect(() => {
 		void watershedsOn;
+		void riversOn;
 		void reservoirsOn;
 		void terrainOn;
 		void streamGaugesOn;
 		void burnScarsOn;
 		void applyOverlays(theme.resolved);
 	});
-	// 3D terrain mesh toggle — drapes the scene + pitches the camera.
-	// Independent from hillshade; the underlying DEM source is shared.
+	// The terrain's 3D mesh, which shares its source with the hillshade.
 	$effect(() => {
-		void terrain3DOn;
+		void terrainOn;
 		refreshTerrain3D();
 	});
 	// The age slider only pushes a new filter, so dragging it does not
@@ -3504,21 +3480,25 @@
 	 * Falls back one hour when the current one is not published yet, which the
 	 * upstream reports as a `status: unavailable` body rather than an error.
 	 *
-	 * @param comid The USGS site id.
+	 * @param gauge The gauge. The archive has observations by USGS number, and
+	 *     radarca by COMID.
 	 * @param now The current time.
 	 * @returns The reply, or null when neither hour could be fetched.
 	 */
-	async function fetchObserved(comid: string, now: Date): Promise<GaugeFetch | null> {
-		const first = await fetchGaugeData(comid, 'observed', utcHourString(now));
+	async function fetchObserved(gauge: GaugeProps, now: Date): Promise<GaugeFetch | null> {
+		const first = await fetchGaugeData(gauge, 'observed', utcHourString(now));
 		if (first?.headers && first.headers.length > 1) return first;
 		const prev = new Date(now.getTime() - 3_600_000);
-		return fetchGaugeData(comid, 'observed', utcHourString(prev));
+		return fetchGaugeData(gauge, 'observed', utcHourString(prev));
 	}
-	async function fetchGaugeData(comid: string, kind: 'forecast' | 'observed', ts: string): Promise<GaugeFetch | null> {
+	async function fetchGaugeData(
+		gauge: GaugeProps, kind: 'forecast' | 'observed', ts: string
+	): Promise<GaugeFetch | null> {
+		const query = new URLSearchParams(
+			{ comid: gauge.comid, site: gauge.siteNo ?? '', kind, ts });
 		try {
-			const r = await fetch(
-				`/api/upstream/stream_data?comid=${encodeURIComponent(comid)}&kind=${kind}&ts=${ts}`
-			);
+			const r = await fetch(`/api/upstream/stream_data?${query}`,
+				{ signal: AbortSignal.timeout(30_000) });
 			if (!r.ok) return null;
 			return (await r.json()) as GaugeFetch;
 		} catch {
@@ -3530,59 +3510,76 @@
 	// component, because the popup belongs to MapLibre and may be torn
 	// down at any moment, and the geometry is testable on its own.
 
-	async function onStreamGaugeClick(e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
-		if (!e.features || e.features.length === 0 || !map) return;
-		const f = e.features[0];
-		const props = f.properties as GaugeProps & { status: string };
-		const coords = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
-		const observed = props.status === LIVE_STATUS;
-		const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '320px' })
-			.setLngLat(coords)
-			.setHTML(gaugePopupHtml(props, observed))
+	let placePopup: maplibregl.Popup | null = null;
+
+	/** Open a popup on the map, in place of the one before it. */
+	function openPopup(at: [number, number], html: string): maplibregl.Popup | null {
+		placePopup?.remove();
+		placePopup = null;
+		if (!map) return null;
+		placePopup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '320px' })
+			.setLngLat(at)
+			.setHTML(html)
 			.addTo(map);
-		const forecast = hasForecast(props);
-		if (!forecast && !observed) return;
-		const now = new Date();
-		const [fcst, obs] = await Promise.all([
-			forecast ? fetchGaugeData(props.comid, 'forecast', utcHourString(now)) : undefined,
-			observed ? fetchObserved(props.comid, now) : undefined
-		]);
-		const slot = popup.getElement()?.querySelector('[data-slot="chart"]');
-		// code-check: ok TS008 gaugePopup.ts escapes the names and figures
-		if (slot) slot.innerHTML = gaugeFlowHtml(fcst, obs);
+		return placePopup;
 	}
 
-	// Terrain stack — DEM source from AWS Open Data terrarium-format
-	// tiles, consumed by two independent toggles:
+	type MarkerClick = maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] };
+
+	/** Open the popup of the gauge or the dam that was clicked. */
+	function onPlaceClick(e: MarkerClick): void {
+		const f = e.features?.[0];
+		if (!f) return;
+		const at = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
+		if (f.layer.id === GAUGE_LAYER) {
+			void openGauge(f.properties as GaugeProps & { status: string }, at);
+		} else {
+			openPopup(at, damPopupHtml(f.properties as DamProps));
+		}
+	}
+
+	/** Open a gauge's popup, then fill in its flow. */
+	async function openGauge(
+		props: GaugeProps & { status: string }, at: [number, number]
+	): Promise<void> {
+		const observed = props.status === LIVE_STATUS;
+		const popup = openPopup(at, gaugePopupHtml(props, observed));
+		const forecast = hasForecast(props);
+		if (!popup || (!forecast && !observed)) return;
+		const now = new Date();
+		const [fcst, obs] = await Promise.all([
+			forecast ? fetchGaugeData(props, 'forecast', utcHourString(now)) : undefined,
+			observed ? fetchObserved(props, now) : undefined
+		]);
+		const slot = popup.getElement()?.querySelector('[data-slot="chart"]');
+		const flow = gaugeFlowHtml(fcst, obs, Date.now(), props.tidal === true);
+		if (slot) slot.innerHTML = flow; // code-check: ok TS008 gaugePopup.ts escapes the text
+	}
+
+	// Terrain: elevation tiles from AWS Open Data, which the one switch
+	// shows in two ways.
 	//
-	//   - Hillshade (terrainOn): a flat raster layer drawn before
-	//     'range-fill', so the relief sits below every overlay. CoSMoS
-	//     water-depth composites render ON TOP of the shading and read
-	//     as "where would this water actually pool given the topography."
-	//   - 3D mesh (terrain3DOn): toggles map.setTerrain() to drape the
-	//     scene onto a real elevation mesh + eases the camera to a
-	//     pitched view. Off → pitch returns to 0 (top-down). Note that
-	//     raster overlays draped on the mesh distort at the edges; this
-	//     is an A/B exploration knob, not a default.
+	//   - The hillshade is a raster layer drawn before 'range-fill', so
+	//     the relief sits below the overlays. A CoSMoS water depth over
+	//     it reads as where the water would pool.
+	//   - The 3D mesh is map.setTerrain(), and turning it on pitches the
+	//     camera. Turning it off returns to the view from above.
 	//
 	// One source, shared. The tiles and the hillshade layer live in
 	// $lib/map/layers/terrain; the mesh stays here, beside the camera
 	// pitch it moves with.
 
-	// 3D mesh terrain — drape the whole scene over the DEM.
-	const PITCH_3D = 50;
-
 	/**
-	 * Make the map's terrain match `terrain3DOn`, without moving the camera.
+	 * Make the map's terrain match `terrainOn`, without moving the camera.
 	 *
-	 * The pitch lives in toggleTerrain3D instead, because this runs at load
+	 * The pitch lives in toggleTerrain instead, because this runs at load
 	 * and on every theme swap as well as on a toggle. Pitching from here
 	 * flattened any saved pitch on arrival, and the `moveend` handler then
 	 * persisted the flattened camera, so a pitched view could not be kept.
 	 */
 	function refreshTerrain3D() {
 		if (!map || !styleReady) return;
-		if (terrain3DOn) {
+		if (terrainOn) {
 			ensureTerrainSource(map);
 			map.setTerrain({ source: 'terrain-dem', exaggeration: 1.2 });
 		} else {
@@ -3601,7 +3598,8 @@
 	//
 	// With the mesh on, the raster layers are hidden and the same frames
 	// are drawn as flat sheets at an altitude by a custom 3D layer; see
-	// $lib/map/layers/elevatedLayer. With the mesh off the map is flat,
+	// $lib/map/layers/elevatedLayer. The CoSMoS composites stay draped,
+	// because they show water on the ground. With the mesh off the map is flat,
 	// there is nothing to drape onto, and the ordinary layers are right.
 
 	/** How high the sheets sit. Nominal, and the reader can move it. */
@@ -3677,7 +3675,7 @@
 	/** Put the rings in the air, or take them back to the ground. */
 	function refreshRings(): void {
 		if (!map || !styleReady) return;
-		const want = terrain3DOn;
+		const want = terrainOn;
 		if (want && !elevatedRings) {
 			elevatedRings = new ElevatedRings(RINGS_LAYER);
 			addOverlayBelowMarkers(map, elevatedRings);
@@ -3706,6 +3704,9 @@
 		beam?: Beam | null;
 	}
 
+	/** Whether the composite is painted on the ground, and not on a sheet. */
+	const compIsDraped = () => !terrainOn || liesOnGround(compFrame?.product ?? composite);
+
 	/** The overlays that would otherwise be draped onto the mesh. */
 	function sheetSpecs(): SheetDraw[] {
 		const out: SheetDraw[] = [];
@@ -3719,7 +3720,7 @@
 		// the sheet and the number beside the cursor can never be one
 		// step apart.
 		const comp = compSampler.frame;
-		if (composite !== 'none' && compFrame && comp) {
+		if (composite !== 'none' && compFrame && comp && !liesOnGround(compFrame.product)) {
 			out.push({
 				id: 'sheet-composite',
 				corners: ring(compFrame.extent),
@@ -3777,7 +3778,7 @@
 	 */
 	function refreshSheets(): void {
 		if (!map || !styleReady) return;
-		const want = terrain3DOn ? sheetSpecs() : [];
+		const want = terrainOn ? sheetSpecs() : [];
 		const keep = new Set(want.map((w) => w.id));
 		for (const [id, sheet] of [...sheets]) {
 			if (keep.has(id)) continue;
@@ -3803,18 +3804,17 @@
 		// The draped copies are hidden rather than removed, so turning
 		// the mesh off brings them straight back without refetching a
 		// frame the browser already has.
-		const drapedOff = terrain3DOn;
 		for (const layer of ['comp-overlay-layer', 'tilt-overlay-layer',
 			...activeRadars.map((id) => radarLayerId(id))]) {
 			if (!map.getLayer(layer)) continue;
-			map.setLayoutProperty(layer, 'visibility',
-				drapedOff ? 'none' : 'visible');
+			const draped = layer === 'comp-overlay-layer' ? compIsDraped() : !terrainOn;
+			map.setLayoutProperty(layer, 'visibility', draped ? 'visible' : 'none');
 		}
 	}
 
 	$effect(() => {
-		void terrain3DOn; void composite; void paintedTs; void activeRadars;
-		void layerOpacity; void sheetAltitudeM; void styleReady;
+		void terrainOn; void composite; void paintedTs; void activeRadars;
+		void layerOpacity; void sheetAltitudeM; void styleReady; void compFrame;
 		void _tiltShown; void tiltEngaged; void tiltAngleDeg;
 		void radarStatus; void radars;
 		refreshSheets();
@@ -3822,15 +3822,15 @@
 	});
 
 	/**
-	 * Flip the 3D mesh and pitch the camera to match.
+	 * Flip the terrain and pitch the camera to match.
 	 *
-	 * Turning it on tilts to PITCH_3D so the relief reads; turning it off
+	 * Turning it on tilts to TERRAIN_PITCH so the relief reads; turning it off
 	 * returns to top-down. A saved camera is left alone on load, so a view
 	 * the operator pitched by hand comes back as they left it.
 	 */
-	function toggleTerrain3D() {
-		terrain3DOn = !terrain3DOn;
-		map?.easeTo({ pitch: terrain3DOn ? PITCH_3D : 0, duration: 600 });
+	function toggleTerrain() {
+		terrainOn = !terrainOn;
+		map?.easeTo({ pitch: terrainOn ? TERRAIN_PITCH : 0, duration: 600 });
 	}
 
 	// Burn scars — CAL FIRE perimeters, shaded by how long ago each burned.
@@ -3899,7 +3899,8 @@
 	/** The fixed sources this component adds. A layer on one of these is ours. */
 	const PROBE_SOURCES = [
 		'comp-overlay', 'tilt-overlay', 'nexrad', 'radars', 'ranges',
-		'stream-gauges', 'watersheds', 'reservoirs', 'terrain-dem', 'burn-scars'
+		'stream-gauges', 'watersheds', 'watershed-names', 'rivers', 'river-names', 'reservoirs',
+		'terrain-dem', 'burn-scars'
 	];
 
 	/** The per-radar overlay sources, which are named from the radar id. */
@@ -3936,13 +3937,14 @@
 
 	function probeSnapshot(): Record<string, unknown> | null {
 		if (!map) return null;
-		let style: maplibregl.StyleSpecification;
+		// Between a style swap and its load event this throws or gives nothing.
+		let style: maplibregl.StyleSpecification | undefined;
 		try {
 			style = map.getStyle();
 		} catch {
-			// Called between a style swap and its load event.
 			return null;
 		}
+		if (!style) return null;
 		const all = style.layers ?? [];
 		const sources: Record<string, unknown> = {};
 		for (const [id, s] of Object.entries(style.sources ?? {})) {
@@ -3971,7 +3973,7 @@
 				composite, moment: currentMoment, activeRadars: [...activeRadars],
 				nexradEnabled, nexradSitesOn, overlayOpacity,
 				layerOpacity: { ...layerOpacity }, tiltEl,
-				watershedsOn, reservoirsOn, terrainOn, terrain3DOn,
+				watershedsOn, riversOn, reservoirsOn, terrainOn,
 				streamGaugesOn, burnScarsOn, burnScarYears, burnScarThrough,
 				stepIdx, stepCount: steps.length, stepsFor, playing,
 				// How many of the published steps repeated a time that
@@ -4071,6 +4073,7 @@
 		// dropping them first just hands the value back. The toggle then reads
 		// on with its row hidden, which leaves no way to turn it off.
 		if (!hasOverlay('watersheds')) watershedsOn = false;
+		if (!hasOverlay('rivers')) riversOn = false;
 		if (!hasOverlay('reservoirs')) reservoirsOn = false;
 		if (!hasOverlay('stream_gauges')) streamGaugesOn = false;
 		if (!hasOverlay('burn_scars')) burnScarsOn = false;
@@ -4092,7 +4095,7 @@
 			style: styleUrl(),
 			center: cam ? [cam.lng, cam.lat] : home.center,
 			zoom: cam ? cam.zoom : home.zoom,
-			pitch: cam ? cam.pitch : 0,
+			pitch: cam ? cam.pitch : terrainOn ? TERRAIN_PITCH : 0,
 			bearing: cam ? cam.bearing : defaultBearingFromRadars(radars),
 			attributionControl: { compact: true },
 			// preserveDrawingBuffer is what lets the export read the canvas
@@ -4192,9 +4195,10 @@
 				const p = f.properties as { id: string; clickable?: boolean };
 				if (p.clickable) toggleRadar(p.id);
 			});
-			map.on('click', 'stream-gauge-marker', (e) => {
-				if (measuring) return;
-				void onStreamGaugeClick(e);
+			// One handler for both, so where a gauge covers a dam the click
+			// opens the gauge, which is drawn on top, and not both.
+			map.on('click', ['stream-gauge-marker', 'reservoir-marker'], (e) => {
+				if (!measuring) onPlaceClick(e);
 			});
 			map.on('click', (e) => {
 				if (measuring) {
@@ -4210,7 +4214,9 @@
 						nextPinId());
 				}
 			});
-			for (const layer of ['radar-point', 'radar-label', 'stream-gauge-marker']) {
+			for (const layer of [
+				'radar-point', 'radar-label', 'stream-gauge-marker', 'reservoir-marker'
+			]) {
 				map.on('mouseenter', layer, () => {
 					if (map) map.getCanvas().style.cursor = 'pointer';
 				});
@@ -4848,7 +4854,9 @@
 				bind:this={searchInput}
 				data-place-search
 				type="search"
-				placeholder="find a radar, reservoir or watershed"
+				placeholder={hasOverlay('rivers') ? 'find a river, dam, gauge, or radar'
+					: 'find a radar or burn scar'}
+				aria-label="Find a place on the map"
 				class="w-full rounded-sm border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] text-[var(--color-bright)] placeholder:text-[var(--color-faint)] focus:border-[var(--color-info)] focus:outline-none"
 				value={searchText}
 				oninput={(e) => {
@@ -4863,34 +4871,50 @@
 			{#if searchOpen && searchText.trim().length > 0}
 				<div
 					data-search-results
-					class="absolute left-0 right-0 top-[calc(100%+0.25rem)] z-50 max-h-[18rem] overflow-y-auto rounded-sm border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow-xl"
+					class="absolute left-0 right-0 top-[calc(100%+0.25rem)] z-50 max-h-[min(24rem,60vh)] overflow-y-auto rounded-sm border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow-xl"
 				>
 					{#if searchHits.length === 0}
 						<!-- Says what is searched, so a miss reads as "not in
 						     these datasets" rather than as a broken box. -->
-						<div class="px-2 py-1.5 text-[12px] text-[var(--color-faint)]">
-							nothing by that name among the radars, reservoirs
-							and watersheds this deployment carries
+						<div class="px-2 py-1.5 text-[12px] text-[var(--color-muted)]">
+							{#if searchLoading}
+								Loading the places on this map…
+							{:else}
+								No match among the {listOf(searchKinds)} on this map.
+							{/if}
 						</div>
 					{:else}
 						{#each searchHits as hit, i (hit.entry.kind + hit.entry.id)}
 							<button
-								class="flex w-full items-baseline gap-2 px-2 py-1 text-left text-[12px] {i === searchHit
+								class="flex w-full items-baseline gap-2 px-2 py-1.5 text-left text-[12px] {i === searchHit
 									? 'bg-[var(--color-elevated)] text-[var(--color-bright)]'
 									: 'text-[var(--color-default)] hover:bg-[var(--color-elevated)]'}"
 								onclick={() => goToPlace(hit.entry)}
 							>
-								<span class="flex-1 truncate">{hit.entry.name}</span>
-								{#if hit.entry.detail}
-									<span class="num shrink-0 text-[12px] text-[var(--color-faint)]">
-										{hit.entry.detail}
-									</span>
-								{/if}
-								<span class="shrink-0 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">
+								<span class="min-w-0 flex-1">
+									<span class="block">{hit.entry.name}</span>
+									{#if hit.entry.detail}
+										<span class="block text-[var(--color-muted)]">
+											{hit.entry.detail}
+										</span>
+									{/if}
+								</span>
+								<span class="shrink-0 uppercase tracking-wider text-[var(--color-muted)]">
 									{hit.entry.kind}
 								</span>
 							</button>
 						{/each}
+					{/if}
+					{#if searchMatches.length > searchHits.length}
+						<div class="border-t border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-muted)]">
+							{searchMatches.length - searchHits.length} more. Add a word, such as the
+							watershed, to narrow the list.
+						</div>
+					{/if}
+					{#if searchMissing.length > 0}
+						<div class="border-t border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-warn)]">
+							Couldn't load the {listOf(searchMissing)}, so this list leaves them out.
+						</div>
 					{/if}
 				</div>
 			{/if}
@@ -4989,54 +5013,18 @@
 			</span>
 		</button>
 
-		<!-- Geographic reference — flood-relevant context for radar coverage.
-		     Outlines for HUC-8 subbasins and markers for the major NorCal
-		     reservoirs (Shasta, Oroville, Folsom, …). Both off by default;
-		     persisted so a reload restores the user's choice. -->
+		<HydrologyControls
+			{overlays}
+			bind:rivers={riversOn} bind:dams={reservoirsOn}
+			bind:gauges={streamGaugesOn} bind:watersheds={watershedsOn}
+		/>
 		<div class="px-3 pt-2 pb-1">
-			<span class="label">Geography</span>
+			<span class="label">Land</span>
 		</div>
-		{#if hasOverlay('watersheds')}
 		<button
 			class="flex items-center justify-between px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={() => (watershedsOn = !watershedsOn)}
-		>
-			<span class="flex items-center gap-2">
-				<span
-					class="inline-block h-2 w-2 rounded-full {watershedsOn
-						? 'bg-[var(--color-info)]'
-						: 'bg-[var(--color-faint)]'}"
-				></span>
-				<span class="text-[var(--color-default)]">Watersheds</span>
-				<span class="text-[12px] text-[var(--color-faint)]">HUC-8</span>
-			</span>
-			<span class="num text-[12px] {watershedsOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
-				{watershedsOn ? 'ON' : 'OFF'}
-			</span>
-		</button>
-		{/if}
-		{#if hasOverlay('reservoirs')}
-		<button
-			class="flex items-center justify-between px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={() => (reservoirsOn = !reservoirsOn)}
-		>
-			<span class="flex items-center gap-2">
-				<span
-					class="inline-block h-2 w-2 rounded-full {reservoirsOn
-						? 'bg-[var(--color-info)]'
-						: 'bg-[var(--color-faint)]'}"
-				></span>
-				<span class="text-[var(--color-default)]">Reservoirs</span>
-				<span class="text-[12px] text-[var(--color-faint)]">major dams</span>
-			</span>
-			<span class="num text-[12px] {reservoirsOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
-				{reservoirsOn ? 'ON' : 'OFF'}
-			</span>
-		</button>
-		{/if}
-		<button
-			class="flex items-center justify-between px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={() => (terrainOn = !terrainOn)}
+			onclick={toggleTerrain}
+			title="Shaded relief in 3D. Pitches the camera and puts the basemap on an elevation mesh. The radar imagery is drawn as a flat sheet in the air above it rather than draped on it, because a composite is measured aloft and is not a property of the ground. The CoSMoS water level and depth stay on the ground."
 		>
 			<span class="flex items-center gap-2">
 				<span
@@ -5045,31 +5033,13 @@
 						: 'bg-[var(--color-faint)]'}"
 				></span>
 				<span class="text-[var(--color-default)]">Terrain</span>
-				<span class="text-[12px] text-[var(--color-faint)]">hillshade</span>
+				<span class="text-[12px] text-[var(--color-faint)]">shaded, 3D</span>
 			</span>
 			<span class="num text-[12px] {terrainOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
 				{terrainOn ? 'ON' : 'OFF'}
 			</span>
 		</button>
-		<button
-			class="flex items-center justify-between px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={toggleTerrain3D}
-			title="3D terrain mesh. Pitches the camera and puts the basemap on an elevation mesh. The radar imagery is drawn as a flat sheet in the air above it rather than draped on it, because a composite is measured aloft and is not a property of the ground."
-		>
-			<span class="flex items-center gap-2">
-				<span
-					class="inline-block h-2 w-2 rounded-full {terrain3DOn
-						? 'bg-[var(--color-info)]'
-						: 'bg-[var(--color-faint)]'}"
-				></span>
-				<span class="text-[var(--color-default)]">3D terrain</span>
-				<span class="text-[12px] text-[var(--color-faint)]">pitched mesh</span>
-			</span>
-			<span class="num text-[12px] {terrain3DOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
-				{terrain3DOn ? 'ON' : 'OFF'}
-			</span>
-		</button>
-		{#if terrain3DOn}
+		{#if terrainOn}
 			<!-- How high the imagery floats. The height is nominal, because a
 			     composite is a column maximum or a lowest unblocked tilt
 			     depending on the product and so has no one altitude. A single
@@ -5099,25 +5069,6 @@
 					{(sheetAltitudeM / 1000).toFixed(2)} km
 				</span>
 			</div>
-		{/if}
-		{#if hasOverlay('stream_gauges')}
-		<button
-			class="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1.5 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={() => (streamGaugesOn = !streamGaugesOn)}
-		>
-			<span class="flex items-center gap-2">
-				<span
-					class="inline-block h-2 w-2 rounded-full {streamGaugesOn
-						? 'bg-[var(--color-info)]'
-						: 'bg-[var(--color-faint)]'}"
-				></span>
-				<span class="text-[var(--color-default)]">Stream gauges</span>
-				<span class="text-[12px] text-[var(--color-faint)]">NWM · USGS sites</span>
-			</span>
-			<span class="num text-[12px] {streamGaugesOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
-				{streamGaugesOn ? 'ON' : 'OFF'}
-			</span>
-		</button>
 		{/if}
 		{#if hasOverlay('burn_scars')}
 		<!-- Burn scars, with the age window below it. The slider shows only
@@ -5177,20 +5128,18 @@
 			<!-- moment tabs inline. Selected state uses filled OK-tinted
 			     background + bold text — the previous underline+color-only
 			     treatment was too subtle to read at a glance (2026-05-18). -->
-			<div class="mt-1 flex gap-px rounded-sm border border-[var(--color-border-strong)] overflow-hidden">
-				{#each MOMENTS as m}
-					{@const unavailable = tiltEngaged && !tiltSourceFor(m.key)}
+			<div
+				data-moments
+				class="mt-1 flex gap-px rounded-sm border border-[var(--color-border-strong)] overflow-hidden"
+			>
+				{#each shownMoments as m (m.key)}
 					<button
 						class="num flex-1 py-1 text-[12px] font-medium transition-colors {currentMoment === m.key
 							? 'bg-[var(--color-ok)]/20 text-[var(--color-bright)] ring-1 ring-inset ring-[var(--color-ok)]/70'
-							: 'text-[var(--color-muted)] hover:bg-[var(--color-elevated)]/50 hover:text-[var(--color-default)]'} {unavailable
-							? 'opacity-30 cursor-not-allowed'
-							: ''}"
-						disabled={unavailable}
-						title={unavailable
-							? `${m.full} — not available in tilt mode (radar-display has Z / V / ρhv only)`
-							: `${m.full} — currently selected: ${m.key === currentMoment ? 'yes' : 'no'}`}
-						onclick={() => { if (!unavailable) currentMoment = m.key; }}
+							: 'text-[var(--color-muted)] hover:bg-[var(--color-elevated)]/50 hover:text-[var(--color-default)]'}"
+						aria-pressed={m.key === currentMoment}
+						title={m.full}
+						onclick={() => { currentMoment = m.key; }}
 					>
 						{m.short}
 					</button>
@@ -5227,10 +5176,6 @@
 								// radarca's hour-long one. Turn the composite off so
 								// the scrubber isn't ambiguous.
 								composite = 'none';
-								// radar-display lacks Zdr/ΦDP — fall back to Z.
-								if (!tiltSourceFor(currentMoment)) {
-									currentMoment = defaultMoment(MOMENTS) ?? currentMoment;
-								}
 							}
 						}}
 						title={`Processed scan is the backend's own frame for this radar, the one ${RADARCA_LABEL} also shows, with corrected reflectivity. An elevation shows radar-display's raw sweep at that angle, uncorrected, and drives the time strip on its 7-frame loop.`}
@@ -5441,8 +5386,12 @@
 			style="font-size: {scaled(12, uiScale)}px"
 		>
 			{@render dockSection('Product', compositeBody)}
-			{@render dockSection('Moment', momentBody)}
 			{@render dockSection('Radars', radarsBody)}
+			<!-- Below the radars, so that it doesn't move the list under the
+			     pointer when the first one is ticked. -->
+			{#if activeRadars.length > 0}
+				{@render dockSection('Moment', momentBody)}
+			{/if}
 			{@render dockSection('Reference', referenceBody)}
 		</div>
 		<!-- The opacity sliders go to the toolbar's settings menu, where

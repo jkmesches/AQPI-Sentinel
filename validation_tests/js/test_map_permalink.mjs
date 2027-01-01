@@ -16,7 +16,7 @@
 // of 31 and opened an hour later lands on whatever is 30th by then, which
 // is a different minute and not the frame the sender was looking at.
 
-const PROFILE_OVERLAYS = ['watersheds', 'reservoirs',
+const PROFILE_OVERLAYS = ['watersheds', 'rivers', 'reservoirs',
   'stream_gauges', 'burn_scars'];
 
 const AQPI = {
@@ -325,7 +325,7 @@ export function runTests(mod) {
     // validated against it loses terrain, 3D terrain, NEXRAD and both
     // hyphenated names. A view with five overlays on reopened with two.
     const names = linkOverlayNames(PROFILE_OVERLAYS);
-    for (const n of ['watersheds', 'reservoirs', 'stream-gauges',
+    for (const n of ['watersheds', 'rivers', 'reservoirs', 'stream-gauges',
       'burn-scars', 'terrain', 'terrain-3d', 'nexrad']) {
       check(`${n} is a name a link may carry`, names.includes(n),
         names.join(','));
@@ -350,6 +350,8 @@ export function runTests(mod) {
     const only = linkOverlayNames(['burn_scars']);
     check('one supplied overlay is offered', only.includes('burn-scars'));
     check('and its neighbors are not', !only.includes('watersheds'));
+    check('the rivers have their own gate', linkOverlayNames(['rivers']).includes('rivers')
+      && !linkOverlayNames(['watersheds']).includes('rivers'));
     check('every toggle is gated or free',
       Object.values(LINK_OVERLAYS).every(
         (g) => g === null || typeof g === 'string'));

@@ -82,7 +82,7 @@ export const PARAMS = {
  * The overlay toggles a link names, and which profile overlay gates each.
  *
  * These are the console's toggles, not `ALL_OVERLAYS`, which lists only the
- * four the profile supplies data for and spells them with underscores. A
+ * ones the profile supplies data for and spells them with underscores. A
  * link validated against that list loses terrain, 3D terrain, NEXRAD and
  * both hyphenated names, so a link made with five overlays on reopened
  * with two.
@@ -92,6 +92,7 @@ export const PARAMS = {
  */
 export const LINK_OVERLAYS: Readonly<Record<string, string | null>> = {
 	'watersheds': 'watersheds',
+	'rivers': 'rivers',
 	'reservoirs': 'reservoirs',
 	'stream-gauges': 'stream_gauges',
 	'burn-scars': 'burn_scars',

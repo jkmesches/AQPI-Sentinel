@@ -22,10 +22,12 @@
 // Guinea reads as the map breaking rather than the data.
 
 const ENTRIES = [
-  { id: 'XSCR', name: 'Santa Cruz', kind: 'radar', lng: -121.9786, lat: 36.9847 },
-  { id: 'XSCV', name: 'Coyote Valley', kind: 'radar', lng: -121.8334, lat: 37.3989 },
-  { id: 'XSCW', name: 'Sonoma', kind: 'radar', lng: -122.8022, lat: 38.5216 },
-  { id: 'CBAND', name: 'Mt Barnabe', kind: 'radar', lng: -122.7161, lat: 38.0277 },
+  ...[
+    { id: 'XSCR', name: 'Santa Cruz', lng: -121.9786, lat: 36.9847 },
+    { id: 'XSCV', name: 'Coyote Valley', lng: -121.8334, lat: 37.3989 },
+    { id: 'XSCW', name: 'Sonoma', lng: -122.8022, lat: 38.5216 },
+    { id: 'CBAND', name: 'Mt Barnabe', lng: -122.7161, lat: 38.0277 }
+  ].map((r) => ({ ...r, kind: 'radar', aliases: [r.id] })),
   { id: 'res-lex', name: 'Lexington Reservoir', kind: 'reservoir', lng: -121.99, lat: 37.18 },
   { id: 'res-cal', name: 'Calaveras Reservoir', kind: 'reservoir', lng: -121.82, lat: 37.49 },
   { id: 'g-1', name: 'Coyote Creek at Madrone', kind: 'gauge', lng: -121.68, lat: 37.14 },
@@ -81,6 +83,31 @@ export function runTests(mod) {
       names('coyote')[0] === 'Coyote Valley', names('coyote').join(' / '));
   }
 
+  console.log('\nseveral words may come in any order:');
+  {
+    const creeks = ['Russian', 'Upper Cache', 'Butte Creek'].map((basin, i) => ({
+      id: `river-${i}`, name: 'Dry Creek', kind: 'river', detail: `${basin} watershed`,
+      lng: -122, lat: 38
+    }));
+    const lake = { id: 'dam-1', name: 'Monticello Dam', aliases: ['Lake Berryessa'],
+      detail: 'Lake Berryessa', kind: 'dam', lng: -122, lat: 38 };
+    const found = (q) => searchEntries([...creeks, lake], q).map((h) => h.entry.id).join();
+    check('a watershed picks one creek of many', found('dry creek russian') === 'river-0',
+      found('dry creek russian'));
+    check('the words may be swapped', found('cache dry') === 'river-1', found('cache dry'));
+    check('a dam is found by its lake', found('lake berryessa') === 'dam-1');
+    check('...and as a reservoir', found('berryessa reservoir') === 'dam-1');
+    check('all the words must match', found('dry creek tahoe') === '');
+    check('a river is also a stream', found('dry stream butte') === 'river-2',
+      found('dry stream butte'));
+    check('one word must be in the name', found('russian') === '' && found('stream') === '');
+    check('the start of a word and the middle of one score differently',
+      scoreEntry(lake, 'berry') === SCORE_WORD && scoreEntry(lake, 'ticello') === SCORE_SUBSTRING,
+      `${scoreEntry(lake, 'berry')} / ${scoreEntry(lake, 'ticello')}`);
+    check('the internal id is not searched', found('river-2') === '' && found('dam-1') === '',
+      `${found('river-2')} / ${found('dam-1')}`);
+  }
+
   console.log('\nthe order does not move between keystrokes:');
   {
     const a = ids('re');
@@ -126,6 +153,7 @@ export function runTests(mod) {
     check(`at most ${MAX_HITS} by default`,
       searchEntries(many, 'ridge').length === MAX_HITS,
       String(searchEntries(many, 'ridge').length));
+    check('which is a dozen', MAX_HITS === 12);
     check('a smaller limit is honored',
       searchEntries(many, 'ridge', 3).length === 3);
     check('a zero limit returns nothing',
