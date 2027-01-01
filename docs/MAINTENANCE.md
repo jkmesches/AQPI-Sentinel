@@ -349,8 +349,8 @@ is a window where the system is in a state nobody documented.
 ### Refresh the burn-scar overlay (annual)
 
 The map's burn-scar layer draws CAL FIRE perimeters from a static file per
-profile, `frontend/static/data/burn-scars-<profile>.json`. It is the only
-map asset that ages, so it is the only one with a calendar on it.
+profile, `frontend/static/data/burn-scars-<profile>.json`. It is the map
+asset that ages fastest, so it is the only one with a calendar on it.
 
 CAL FIRE publishes a fire season the following spring. Re-run after that
 lands, roughly April:
@@ -384,6 +384,21 @@ If you add a third profile, give it a bounding box in `PROFILE_BOXES` in the
 script and add `burn_scars` to its `MAP_OVERLAYS`. A profile that lists the
 overlay without shipping a file offers a toggle that fetches a 404 and draws
 nothing, which reads as a region with no fires; the test catches that pairing.
+
+### Refresh the rivers and dams
+
+The map's rivers, its dams, and the list of river names behind the search box are static files in `frontend/static/data`. They come from the USGS river network (NHDPlus V2) and the National Inventory of Dams, which change rarely, so rebuild them about once a year or when a dam is missing:
+
+```bash
+python scripts/fetch_hydrology.py          # both, about 5 minutes
+python scripts/fetch_hydrology.py dams     # only the dams, a few seconds
+python -m pytest validation_tests/test_fetch_hydrology.py
+node validation_tests/js/run_map_search_places.mjs
+```
+
+USGS has no name for the American River below Folsom Lake, so `PATH_NAMES` in the script gives it one. Add others there by their level path number.
+
+The script stops without writing a file if a service answers with fewer rows than it has, or if the file would be over 6 MB. The tests check that well-known rivers and dams are present and that the river gauges are on a river.
 
 ### Edit detection thresholds
 
