@@ -28,9 +28,32 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.23.0] - 2027-01-01
+
+### Added
+
+- **The version number in the footer opens a changelog.** It has short notes on the recent releases for the people who use the pages. The phone's footer has it too, along with a link to the FAQ.
+- **`SENTINEL_RADARCA_ENABLED=0` stops reading radarca.** A deployment that mounts the archive can then run without it. The 28 checks that read products, radars, map layers, and streams from radarca are removed, and their open alarms are closed. Three checks remain, for its web server, its public page, and its certificate. The tilt pictures stay, since they come from radar-display. The daily report, the alert emails, the links, and the FAQ follow the setting. The backend won't start with it when the archive isn't mounted. See "Running without radarca" in the deployment profiles page of the docs.
+
 ### Changed
 
+- The map's options show only their names, without notes such as "sized by storage" beside them. The help paragraphs in the settings menu are gone too.
+- The header no longer names the data source beside the title.
+- An alert email names the deployment in its header and footer, and its own data source. It named AQPI and radarca for all of them before.
+- **The FAQ is rewritten, and its link is in the footer only.** It is about half as long, and a Sentinel that doesn't read radarca shows answers that leave it out. The docs version is shorter too.
+- "Hide RadarCA" on the dashboard and the timeline shows only where Sentinel reads radarca. The thresholds page hides the limits that only radarca's checks use, and the daily report's settings hide the choice of signal. The ready-made silences "All radars" and "All products" then cover the checks of the files.
+- The XQPI profile, which never read radarca, follows the same rules. Its FAQ, links, and emails no longer mention radarca, its Radome checks no longer wait for a slow spell of radarca to pass, and open alarms of checks it doesn't run are closed at the next start.
 - **"Element size" also sets the size of the map's pins, dots, dam rings, and names.** It changed only the legend, the compass, and the readouts around the map before. City names and road signs follow it too.
+
+### Fixed
+
+- **Choosing a product or a radar no longer waits on radarca where the archive is mounted.** The small activity chart in the time strip asked radarca for the frames that weren't in Sentinel's own archive yet, and the map's request for the same frame waited for that answer. A failed answer also blocked the frame for two minutes.
+- Emails and timeline details about composite participation no longer describe radarca's web page or link to it.
+- **The links in the daily report open the history of the check their row is based on.** All of them opened radarca's checks, even for a row based on the files.
+- The activity chart tries a frame again after a failed read. It used to show the frame as empty until the next restart.
+- The map marks a product as not updating where only the files are checked for it.
+- The FAQ shows a name with an asterisk in it, such as `LB*`, as written.
+- The admin pages fit a phone screen. Their menu wraps, and the daily report's settings no longer scroll sideways and have labels for screen readers.
 
 ## [0.22.2] - 2027-01-01
 
