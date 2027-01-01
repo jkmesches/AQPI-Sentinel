@@ -196,7 +196,8 @@ def main() -> int:
     # The regression that would be invisible: a module moved into _RADARCA or a
     # registration gated on HAS_RADARCA that AQPI was relying on.
     for cid in ("layer0.origin.latency", "layer0.origin.episode",
-                "layer0.net.radardisplay_tls", "layer0.origin.alive"):
+                "layer0.net.radardisplay_tls", "layer0.origin.alive",
+                "layer1.flow.forecast", "layer1.flow.observed"):
         check(f"aqpi still registers {cid}", cid in a_ids)
     cband = [c for c in aqpi["checks"] if c["id"] == "layer2.backend.CBAND"]
     check("aqpi keeps CBAND's separate-tree source override",

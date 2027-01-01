@@ -17,6 +17,7 @@ from ...config import (NEXRAD_SITES, PRODUCTS,  # noqa: TID252  file convention
                        RADAR_FOLDER, SETTINGS, image_path, is_step_named,
                        manifest_rel, moment_to_prefix)
 from ... import fs_products as _fs
+from ... import stream_files as _streams
 from ...errors import humanize_error
 
 router = APIRouter(prefix="/api/upstream")
@@ -1022,14 +1023,11 @@ _GAUGES_TTL_S = 3600
 
 # === The site list ships with Sentinel ===
 #
-# It was fetched from radarca's /data/stream_data.csv on every cold start.
-# The two per-COMID series are rows of files on the mount, and this one is on
-# no share we can reach: a search for its LatSite column across
-# the main archive root and the QPE staging root on 2026-11-21 found
-# nothing. At 16.7 KB and a Last-Modified of 2026-01-09, carrying it costs
-# less than reaching for it.
-#
-# Refresh it with scripts/fetch_stream_sites.py, which records what it got.
+# The rows and coordinates are radarca's stream_data.csv. The site numbers and
+# names were matched to USGS's station list on 2027-01-01, and Status was
+# corrected then: R marks the one station per reach whose readings are in
+# STREAM_OBSERVED_FILE. radarca's own list marks five others too, so don't
+# refresh this file from it.
 _SITES_FILE = _Path(__file__).resolve().parents[2] / "reference" / "stream_sites.csv"
 
 # Read once. The file cannot change while the process runs, so the read is
@@ -1065,6 +1063,9 @@ def _parse_sites(text: str) -> list[dict[str, object]]:
                 "lat": float(row["LatSite"]),
                 "lon": float(row["LonSite"]),
                 "status": row["Status"],
+                "name": (row.get("Name") or "").strip(),
+                "site_no": (row.get("SiteNo") or "").strip(),
+                "kind": (row.get("Kind") or "").strip(),
             })
         except (KeyError, TypeError, ValueError):
             continue
@@ -1092,8 +1093,10 @@ async def stream_gauges(request: Request) -> dict[str, object]:
         request: The request, for the HTTP client on the fallback path.
 
     Returns:
-        {count: int, sites: [{comid, lat, lon, status}]}, where status is
-        'B' for a site that exists upstream and 'R' for one with live data.
+        {count: int, sites: [{comid, lat, lon, status, name, site_no, kind}]},
+        where status is 'R' for a gauge whose observations are fetched and 'B'
+        for any other. The kind is river, canal, reservoir, or release. The
+        last three are empty where the list has no such column.
 
     Raises:
         HTTPException: 502 when the file is absent and radarca cannot be
@@ -1123,9 +1126,52 @@ async def stream_gauges(request: Request) -> dict[str, object]:
     return payload
 
 
+def _stream_time(ts: str) -> _dt.datetime:
+    """Parse the time the map asks for, a UTC hour or a whole day."""
+    for form in ("%Y%m%d_%H", "%Y%m%d"):
+        try:
+            at = _dt.datetime.strptime(ts, form).replace(tzinfo=_dt.UTC)
+        except ValueError:
+            continue
+        # The look-back can't go below year 1.
+        if at.year >= 2000:
+            return at
+    raise HTTPException(400, "ts must be YYYYMMDD_HH or YYYYMMDD")
+
+
+async def _stream_data_from_archive(comid: str, kind: str, ts: str) -> _streams.Reply:
+    """Read one reach's flow from the archive.
+
+    Args:
+        comid: The reach.
+        kind: ``forecast`` or ``observed``.
+        ts: The UTC hour or day asked for.
+
+    Returns:
+        The reply in radarca's shape.
+
+    Raises:
+        HTTPException: 400 for an unreadable time, 502 when the file can't be used, or 504 when
+            the archive doesn't answer.
+    """
+    at = _stream_time(ts)
+    try:
+        if kind == "forecast":
+            return await _streams.forecast_reply(comid, at, _dt.datetime.now(_dt.UTC))
+        return await _streams.observed_reply(comid, at)
+    except TimeoutError as e:
+        raise HTTPException(504, "the archive didn't answer in time") from e
+    except _streams.BadStreamFileError as e:
+        raise HTTPException(502, f"the stream file can't be used: {e}") from e
+    except OSError as e:
+        raise HTTPException(502, f"the archive can't be read: {humanize_error(e)}") from e
+
+
 @router.get("/stream_data")
 async def stream_data(comid: str, kind: str, ts: str, request: Request):
-    """Proxy radarca's per-COMID stream-data endpoints.
+    """One reach's flow, for the chart in a stream gauge's popup.
+
+    Read from the archive where it is mounted, and from radarca otherwise.
 
     Parameters:
         comid: USGS site COMID (string of digits).
@@ -1134,12 +1180,13 @@ async def stream_data(comid: str, kind: str, ts: str, request: Request):
                despite the error message claiming HHMM).
                For observed → 'YYYYMMDD'.
 
-    Returns the upstream JSON as-is — typically
-        {headers: [...], values: [...]}
+    Returns {headers: [...], values: [...]}, radarca's own shape.
     Empty headers/values is a valid response (no data for that hour).
     """
     if kind not in ("forecast", "observed"):
         raise HTTPException(400, "kind must be 'forecast' or 'observed'")
+    if _streams.available():
+        return await _stream_data_from_archive(comid, kind, ts)
     path = (
         f"/api/get_stream_data/{comid}/{ts}"
         if kind == "forecast"

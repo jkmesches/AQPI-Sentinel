@@ -22,6 +22,7 @@ _ALWAYS = (
     "layer0_radome",           # Radome's /healthz and /status (gated on SENTINEL_RADOME_URL)
     "layer1_backend_product",  # LB1 (gated on SENTINEL_BACKEND_ROOT)
     "layer1_cosmos_cycle",     # LB1 CoSMoS manifest (gated, and AQPI only)
+    "layer1_stream_files",     # LB1 stream forecast and observations (gated, and AQPI only)
     "layer2_backend_radar",    # LB2 (gated) + the fleet correlation check
     "layer3_backend_processing",  # LB3 (gated)
     "layer0_episode",          # attach_episode_suppression (+1 radarca-gated)

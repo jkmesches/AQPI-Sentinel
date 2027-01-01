@@ -803,6 +803,8 @@
 		if (c.id.startsWith('layer0.website.public')) return 'Fetches the main public dashboard page and checks the response.';
 		if (c.id.startsWith('layer0.website.root')) return 'Confirms the bare-root URL returns the expected 404 — a regression here means routing is broken.';
 		if (c.id.startsWith('layer1.product.'))     return 'Tracks freshness of this product image — flags when the latest scan is older than expected.';
+		if (c.id === 'layer1.flow.forecast')        return 'Checks that the hourly National Water Model forecast behind the stream gauge charts keeps arriving.';
+		if (c.id === 'layer1.flow.observed')        return 'Checks that the hourly USGS observations behind the stream gauge charts keep arriving, and that most gauges report.';
 		if (c.id.startsWith('layer1.stream.'))      return 'Calls the streaming API used by the live dashboard and verifies it returns sane data.';
 		if (c.id.startsWith('layer1.vector.'))      return 'Fetches a vector overlay (watersheds, flow lines, station markers).';
 		if (c.id.startsWith('layer2.radar.'))       return `Aggregates all per-product checks for radar ${c.target} into a single "is this radar healthy" verdict.`;

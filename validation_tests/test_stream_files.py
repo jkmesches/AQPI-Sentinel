@@ -1,0 +1,588 @@
+"""The stream-flow files: reading them for the gauge charts, and the two checks that watch them.
+
+Run with:
+
+    python -m pytest validation_tests/test_stream_files.py
+
+Files are written to a temporary archive in the producers' layout. Times are fixed, and a file's
+age is set through its modification time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import os
+import sys
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("SENTINEL_DB_URL", "postgresql://unused/unused")
+
+from backend import fs_products, stream_files  # noqa: E402  path set up above
+from backend.api.routes import upstream  # noqa: E402  path set up above
+from backend.checks import layer1_stream_files as checks  # noqa: E402  path set up above
+from backend.checks.base import CheckResult  # noqa: E402  path set up above
+from backend.checks.layer0_episode import attach_episode_suppression  # noqa: E402  as above
+from backend.checks.layer4_image import Layer4ImageCheck  # noqa: E402  path set up above
+from backend.config import STREAM_FAIL_S, STREAM_MIN_GAUGES, STREAM_WARN_S  # noqa: E402  as above
+from backend.storage_io import StorageIO  # noqa: E402  path set up above
+
+if TYPE_CHECKING:
+    from backend.checks.transports import CheckContext
+
+NOW = datetime(2027, 1, 1, 8, 20, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
+
+
+def columns(first: datetime, count: int) -> list[str]:
+    """Name hourly columns the way both producers do."""
+    return [f"{first + n * HOUR:%Y-%m-%d-%H%M}" for n in range(count)]
+
+
+def table(hours: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]]) -> str:
+    """Write a stream file's text."""
+    lines = [",".join(["COMID", *hours]), *(",".join([comid, *cells]) for comid, cells in rows)]
+    return "\n".join(lines) + "\n"
+
+
+class Archive:
+    """A temporary archive holding stream files."""
+
+    def __init__(self, root: Path) -> None:
+        """Use a folder as the archive's root."""
+        self.root = root
+
+    def put(self, path: str, text: str | bytes, written: datetime) -> Path:
+        """Write one file with a modification time."""
+        file = Path(path)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        _ = file.write_bytes(text if isinstance(text, bytes) else text.encode())
+        os.utime(file, (written.timestamp(), written.timestamp()))
+        return file
+
+    def forecast(
+        self, run: datetime, written: datetime | None = None, text: str | bytes | None = None
+    ) -> Path:
+        """Write a model run whose values are its own hour, for two reaches."""
+        if text is None:
+            hours = columns(run + HOUR, 18)
+            text = table(hours, [(comid, [f"{run.hour}.5"] * 18) for comid in ("11", "22")])
+        return self.put(stream_files.forecast_path(run), text, written or run + 166 * MINUTE)
+
+    def observed(
+        self, day: datetime, cells: dict[str, list[str]], first: datetime, written: datetime
+    ) -> Path:
+        """Write a day's observations, with each gauge's cells from a first hour."""
+        count = len(next(iter(cells.values())))
+        text = table(columns(first, count), list(cells.items()))
+        return self.put(stream_files.observed_path(day), text, written)
+
+
+@pytest.fixture
+def archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Archive:
+    """Point the reader at an empty archive."""
+    monkeypatch.setattr(stream_files, "SETTINGS", SimpleNamespace(backend_root=tmp_path))
+    monkeypatch.setattr(stream_files, "STREAM_MIN_REACHES", 2)
+    # A pool counts its calls on one event loop, and each test runs its own.
+    monkeypatch.setattr(stream_files, "CHART_IO", StorageIO(4, 16))
+    monkeypatch.setattr(stream_files, "CHECK_IO", StorageIO(2, 2))
+    return Archive(tmp_path)
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    """Serve the map's routes, with no way to reach radarca."""
+    app = FastAPI()
+    app.include_router(upstream.router)
+    app.state.context = SimpleNamespace(http=None)
+    with TestClient(app) as running:
+        yield running
+
+
+def forecast(comid: str = "11", at: datetime = NOW, now: datetime = NOW) -> dict[str, Any]:
+    """Ask for a forecast."""
+    return asyncio.run(stream_files.forecast_reply(comid, at, now))
+
+
+def observed(comid: str = "11", at: datetime = NOW) -> dict[str, Any]:
+    """Ask for observations."""
+    return asyncio.run(stream_files.observed_reply(comid, at))
+
+
+# ---- the table
+
+
+def parse(text: str) -> stream_files.FlowTable:
+    """Parse a table written now."""
+    return stream_files.parse_table(text, NOW)
+
+
+GOOD = table(["2027-01-01-0600", "2027-01-01-0700"], [("11", ["1", ""]), ("22", ["3", "4"])])
+
+
+def test_a_whole_file_is_read() -> None:
+    found = parse(GOOD)
+    assert found.hours == ("2027-01-01-0600", "2027-01-01-0700")
+    assert found.reaches == {"11": ("1", ""), "22": ("3", "4")}
+
+
+def test_a_file_cut_anywhere_but_after_a_line_is_refused() -> None:
+    line_ends = {at + 1 for at, letter in enumerate(GOOD) if letter == "\n"}
+    for length in set(range(len(GOOD))) - line_ends:
+        with pytest.raises(stream_files.BadStreamFileError):
+            _ = parse(GOOD[:length])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "\n",
+        "COMID\n11\n",
+        "COMID,2027-01-01-0600\n",
+        "<html>\n<body>\n",
+        "COMID,2027-01-01-0600\n11,1,2\n",
+        "COMID,2027-01-01-0600\n\n",
+        'COMID,2027-01-01-0600\n"11,1\n',
+    ],
+)
+def test_anything_else_is_refused(text: str) -> None:
+    with pytest.raises(stream_files.BadStreamFileError):
+        _ = parse(text)
+
+
+def test_two_gauges_on_one_reach_give_its_first_row() -> None:
+    text = table(["2027-01-01-0600"], [("11", ["1"]), ("11", ["2"])])
+    assert parse(text).reaches == {"11": ("1",)}
+
+
+# ---- the forecast
+
+
+def test_the_newest_run_is_used_and_named(archive: Archive) -> None:
+    _ = archive.forecast(NOW.replace(hour=4, minute=0))
+    _ = archive.forecast(NOW.replace(hour=5, minute=0))
+    reply = forecast()
+    assert reply["init_hour"] == "20270101_05"
+    assert reply["headers"][:2] == ["COMID", "2027-01-01-0600"]
+    assert reply["values"][:2] == ["11", "5.5"]
+    assert len(reply["headers"]) == len(reply["values"]) == 19
+
+
+def test_the_run_can_be_from_the_day_before(archive: Archive) -> None:
+    midnight = datetime(2027, 1, 1, 0, 30, tzinfo=UTC)
+    _ = archive.forecast(datetime(2026, 12, 31, 21, tzinfo=UTC))
+    assert forecast(at=midnight, now=midnight)["init_hour"] == "20261231_21"
+
+
+def test_a_half_written_run_gives_way_to_the_one_before(archive: Archive) -> None:
+    _ = archive.forecast(NOW.replace(hour=4, minute=0))
+    newest = archive.forecast(NOW.replace(hour=5, minute=0))
+    whole = newest.read_bytes()
+    _ = archive.forecast(NOW.replace(hour=5, minute=0), text=whole[: len(whole) - 7])
+    assert forecast()["init_hour"] == "20270101_04"
+
+
+@pytest.mark.parametrize(("age_s", "hour"), [(0, "04"), (59, "04"), (60, "05"), (-5, "04")])
+def test_a_file_must_have_settled_for_a_minute(archive: Archive, age_s: int, hour: str) -> None:
+    """A file cut off after a full line looks whole, so its age has to speak for it."""
+    _ = archive.forecast(NOW.replace(hour=4, minute=0))
+    _ = archive.forecast(NOW.replace(hour=5, minute=0), NOW - timedelta(seconds=age_s))
+    assert forecast()["init_hour"] == f"20270101_{hour}"
+
+
+@pytest.mark.parametrize(("hours_back", "status"), [(6, None), (7, "unavailable")])
+def test_the_search_goes_back_six_hours(
+    archive: Archive, hours_back: int, status: str | None
+) -> None:
+    _ = archive.forecast(NOW.replace(minute=0) - hours_back * HOUR, NOW - HOUR)
+    assert forecast().get("status") == status
+
+
+@pytest.mark.parametrize("rows", [[("11", ["1"])], [("11", ["1"]), ("22", [""])]])
+def test_a_run_with_too_few_reaches_gives_way_to_the_one_before(
+    archive: Archive, rows: list[tuple[str, list[str]]]
+) -> None:
+    """A write that stalled at the end of a line leaves a well-formed file."""
+    _ = archive.forecast(NOW.replace(hour=4, minute=0))
+    _ = archive.forecast(NOW.replace(hour=5, minute=0), text=table(["2027-01-01-0600"], rows))
+    assert forecast()["init_hour"] == "20270101_04"
+
+
+def test_a_reach_outside_the_forecast_is_named_so(archive: Archive) -> None:
+    _ = archive.forecast(NOW.replace(hour=5, minute=0))
+    assert forecast("33") == {"headers": ["COMID"], "values": ["33"], "status": "no_reach"}
+
+
+def test_only_damaged_files_are_an_error(archive: Archive) -> None:
+    _ = archive.forecast(NOW.replace(hour=5, minute=0), text=b"\xff\xfe\x00\n")
+    with pytest.raises(stream_files.BadStreamFileError):
+        _ = forecast()
+
+
+def test_a_huge_file_is_not_read_whole(archive: Archive, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream_files, "MAX_BYTES", 100)
+    _ = archive.forecast(NOW.replace(hour=5, minute=0))
+    with pytest.raises(stream_files.BadStreamFileError, match="larger"):
+        _ = forecast()
+
+
+# ---- the observations
+
+
+def two_days(upto: datetime) -> tuple[datetime, int]:
+    """Return the first hour and the number of columns of a file written at a time."""
+    first = upto.replace(hour=0, minute=0) - timedelta(days=1)
+    return first, int((upto - first) / HOUR) + 1
+
+
+def write_observed(
+    archive: Archive, at: datetime, cells: Callable[[int], dict[str, list[str]]]
+) -> None:
+    """Write the file for a time's day, as it was at that time."""
+    first, count = two_days(at)
+    _ = archive.observed(at, cells(count), first, at)
+
+
+def test_the_last_24_hours_are_shown(archive: Archive) -> None:
+    write_observed(archive, NOW, lambda n: {"11": [str(i) for i in range(n)]})
+    reply = observed()
+    assert reply["status"] == "ok"
+    assert reply["headers"][1] == "2026-12-31-0900"
+    assert reply["headers"][-1] == "2027-01-01-0800"
+    assert reply["values"] == ["11", *(str(i) for i in range(9, 33))]
+
+
+def test_before_the_days_file_exists_the_day_before_is_used(archive: Archive) -> None:
+    late = datetime(2026, 12, 31, 23, 15, tzinfo=UTC)
+    write_observed(archive, late, lambda n: {"11": ["1"] * n})
+    reply = observed(at=datetime(2027, 1, 1, 0, 5, tzinfo=UTC))
+    assert reply["status"] == "ok"
+    assert reply["headers"][-1] == "2026-12-31-2300"
+
+
+def test_empty_cells_stay_empty_and_are_not_readings(archive: Archive) -> None:
+    write_observed(archive, NOW, lambda n: {"11": [""] * n, "22": ["nan"] * (n - 1) + ["0"]})
+    assert observed("11")["status"] == "no_observations"
+    assert set(observed("11")["values"][1:]) == {""}
+    assert observed("22")["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("comid", "at", "status"),
+    [("33", NOW, "no_gauge"), ("11", NOW + timedelta(days=5), "unavailable")],
+)
+def test_why_there_is_no_series(archive: Archive, comid: str, at: datetime, status: str) -> None:
+    write_observed(archive, NOW, lambda n: {"11": ["1"] * n})
+    assert observed(comid, at) == {"headers": ["COMID"], "values": [comid], "status": status}
+
+
+def test_a_file_that_ends_before_the_window_has_no_series(archive: Archive) -> None:
+    first = NOW.replace(hour=0, minute=0) - timedelta(days=1)
+    _ = archive.observed(NOW, {"11": ["1"] * 5}, first, NOW)
+    assert observed()["status"] == "unavailable"
+
+
+# ---- trouble with the archive
+
+
+def test_a_file_replaced_during_the_read_is_read_again(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_observed(archive, NOW, lambda n: {"11": ["1"] * n})
+    real, calls = stream_files._read, []
+
+    def stale_once(path: str) -> stream_files.FlowTable:
+        calls.append(path)
+        if len(calls) == 1:
+            raise OSError(errno.ESTALE, "Stale file handle")
+        return real(path)
+
+    monkeypatch.setattr(stream_files, "_read", stale_once)
+    assert observed()["status"] == "ok"
+    assert len(calls) == 2
+
+
+@pytest.fixture
+def hung(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Make each read of the archive wait, as a dead mount does."""
+    release = threading.Event()
+
+    def wait(path: str) -> stream_files.FlowTable:
+        _ = release.wait(20)
+        raise OSError(errno.EIO, path)
+
+    monkeypatch.setattr(stream_files, "FS_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(stream_files, "_read", wait)
+    threading.Timer(0.5, release.set).start()
+    yield
+    release.set()
+
+
+# ---- the map's route
+
+
+def ask(client: TestClient, kind: str, ts: str, comid: str = "11") -> tuple[int, dict[str, Any]]:
+    """Ask the route the way the map does."""
+    reply = client.get("/api/upstream/stream_data", params={"comid": comid, "kind": kind, "ts": ts})
+    return reply.status_code, reply.json()
+
+
+def test_the_route_answers_from_the_archive(archive: Archive, client: TestClient) -> None:
+    now = datetime.now(UTC)
+    run = now.replace(minute=0, second=0, microsecond=0) - 3 * HOUR
+    _ = archive.forecast(run, now - 10 * MINUTE)
+    write_observed(archive, now, lambda n: {"11": ["1"] * n})
+    status, reply = ask(client, "forecast", f"{now:%Y%m%d_%H}")
+    assert (status, reply["init_hour"]) == (200, f"{run:%Y%m%d_%H}")
+    status, reply = ask(client, "observed", f"{now:%Y%m%d_%H}")
+    assert (status, reply["status"]) == (200, "ok")
+
+
+@pytest.mark.parametrize(
+    "ts", ["", "20270101_8h", "2027-01-01", "../../etc", "20271301_00", "00010101", "00010101_00"]
+)
+def test_an_unreadable_time_is_refused(archive: Archive, client: TestClient, ts: str) -> None:
+    assert ask(client, "observed", ts)[0] == 400
+
+
+def test_a_bare_date_means_its_midnight(archive: Archive, client: TestClient) -> None:
+    write_observed(archive, NOW, lambda n: {"11": ["1"] * n})
+    status, reply = ask(client, "observed", "20270101")
+    assert (status, reply["headers"][-1]) == (200, "2027-01-01-0000")
+
+
+@pytest.mark.usefixtures("hung")
+@pytest.mark.parametrize("kind", ["forecast", "observed"])
+def test_a_hung_archive_is_a_timeout(archive: Archive, client: TestClient, kind: str) -> None:
+    assert ask(client, kind, "20270101_08")[0] == 504
+
+
+def test_a_dead_mount_leaves_the_rest_of_the_app_its_threads(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hundred clicks may hold only the charts' threads, and the checks keep theirs."""
+    release = threading.Event()
+    waiting: list[str] = []
+
+    def wait(path: str) -> stream_files.FlowTable:
+        waiting.append(threading.current_thread().name)
+        _ = release.wait(20)
+        raise OSError(errno.EIO, path)
+
+    monkeypatch.setattr(stream_files, "FS_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(stream_files, "_read", wait)
+
+    async def crowd() -> tuple[list[BaseException | object], int]:
+        pool = stream_files.CHART_IO
+        clicks = [stream_files.newest_observed(NOW, pool) for _ in range(100)]
+        answers = await asyncio.gather(*clicks, return_exceptions=True)
+        held = len(waiting)
+        assert await asyncio.wait_for(asyncio.to_thread(int, "7"), 2) == 7
+        with pytest.raises(TimeoutError):
+            _ = await stream_files.newest_observed(NOW, stream_files.CHECK_IO)
+        assert len(waiting) == held + 1
+        release.set()
+        return list(answers), held
+
+    try:
+        answers, held = asyncio.run(crowd())
+    finally:
+        release.set()
+    assert held == 4
+    assert all(isinstance(answer, TimeoutError) for answer in answers)
+
+
+def test_a_damaged_or_unreadable_file_is_a_bad_gateway(
+    archive: Archive, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
+    assert ask(client, "observed", "20270101_08")[0] == 502
+
+    def denied(path: str) -> stream_files.FlowTable:
+        raise PermissionError(errno.EACCES, path)
+
+    monkeypatch.setattr(stream_files, "_read", denied)
+    status, reply = ask(client, "observed", "20270101_08")
+    assert status == 502
+    assert str(archive.root) not in str(reply)
+
+
+def test_without_an_archive_radarca_is_asked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    class Radarca:
+        async def get(self, url: str) -> SimpleNamespace:
+            asked.append(url)
+            return SimpleNamespace(status_code=200, json=lambda: {"headers": ["COMID"]})
+
+    monkeypatch.setattr(stream_files, "SETTINGS", SimpleNamespace(backend_root=None))
+    client.app.state.context = SimpleNamespace(http=Radarca())
+    assert ask(client, "forecast", "20270101_08") == (200, {"headers": ["COMID"]})
+    assert asked[0].endswith("/api/get_stream_data/11/20270101_08")
+
+
+# ---- the checks
+
+
+def run_check(
+    monkeypatch: pytest.MonkeyPatch, check: checks._StreamFileCheck, now: datetime = NOW
+) -> CheckResult:
+    """Run one check at a time."""
+    monkeypatch.setattr(checks, "utcnow", lambda: now)
+    return asyncio.run(check.run(cast("CheckContext", None)))
+
+
+AGES = [
+    (timedelta(seconds=STREAM_WARN_S), "pass"),
+    (timedelta(seconds=STREAM_WARN_S + 1), "warn"),
+    (timedelta(seconds=STREAM_FAIL_S), "warn"),
+    (timedelta(seconds=STREAM_FAIL_S + 1), "fail"),
+]
+
+
+@pytest.mark.parametrize(("age", "status"), AGES)
+def test_the_forecast_is_judged_by_its_age(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, age: timedelta, status: str
+) -> None:
+    _ = archive.forecast(NOW.replace(hour=1, minute=0), NOW - age)
+    result = run_check(monkeypatch, checks.StreamForecastCheck())
+    assert result.status == status
+    assert result.payload["reaches"] == 2
+    assert result.metrics["age_s"] == age.total_seconds()
+
+
+@pytest.mark.parametrize(("age", "status"), AGES)
+def test_the_observations_are_judged_by_their_age(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, age: timedelta, status: str
+) -> None:
+    written = NOW - age
+    first, count = two_days(written)
+    cells = {str(i): ["1"] * count for i in range(STREAM_MIN_GAUGES)}
+    _ = archive.observed(NOW, cells, first, written)
+    assert run_check(monkeypatch, checks.StreamObservedCheck()).status == status
+
+
+@pytest.mark.parametrize(
+    ("gauges", "status"), [(STREAM_MIN_GAUGES, "pass"), (STREAM_MIN_GAUGES - 1, "warn")]
+)
+def test_too_few_reporting_gauges_warn(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, gauges: int, status: str
+) -> None:
+    def cells(count: int) -> dict[str, list[str]]:
+        # The newest hour is mostly blank when the file is written, so a reading one hour
+        # before it counts. A gauge that stopped four hours ago doesn't.
+        fresh = {f"f{i}": [""] * (count - 2) + ["1", ""] for i in range(gauges)}
+        silent = {f"s{i}": ["1"] * (count - 3) + [""] * 3 for i in range(47 - gauges)}
+        return fresh | silent
+
+    write_observed(archive, NOW.replace(minute=15), cells)
+    result = run_check(monkeypatch, checks.StreamObservedCheck())
+    assert (result.status, result.payload["reporting"]) == (status, gauges)
+    assert ("fewer than" in result.summary) == (status == "warn")
+
+
+@pytest.mark.parametrize("check", [checks.StreamForecastCheck, checks.StreamObservedCheck])
+def test_no_file_in_a_day_fails(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, check: type[checks._StreamFileCheck]
+) -> None:
+    assert run_check(monkeypatch, check()).status == "fail"
+
+
+def test_a_damaged_file_fails_and_says_why(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
+    result = run_check(monkeypatch, checks.StreamObservedCheck())
+    assert result.status == "fail"
+    assert "cut short" in result.summary
+
+
+@pytest.mark.usefixtures("hung")
+@pytest.mark.parametrize("check", [checks.StreamForecastCheck, checks.StreamObservedCheck])
+def test_a_hung_archive_is_an_error_and_not_a_failure(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, check: type[checks._StreamFileCheck]
+) -> None:
+    result = run_check(monkeypatch, check())
+    assert result.status == "error"
+    assert "no answer" in result.summary
+
+
+def test_an_unreadable_archive_is_an_error(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(path: str) -> stream_files.FlowTable:
+        raise PermissionError(errno.EACCES, "Permission denied", path)
+
+    monkeypatch.setattr(stream_files, "_read", denied)
+    result = run_check(monkeypatch, checks.StreamObservedCheck())
+    assert result.status == "error"
+    assert "can't be read" in result.summary
+
+
+def test_the_dashboard_gets_the_age_and_the_time_left(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = archive.forecast(NOW.replace(hour=5, minute=0), NOW - timedelta(seconds=STREAM_FAIL_S / 4))
+    result = run_check(monkeypatch, checks.StreamForecastCheck())
+    assert result.metrics == {"age_s": STREAM_FAIL_S / 4, "headroom": 0.75, "reaches": 2.0}
+    assert result.payload["run"] == "2027-01-01T05:00:00+00:00"
+
+
+def test_a_long_stall_keeps_its_true_age(archive: Archive, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ = archive.forecast(NOW.replace(minute=0) - 23 * HOUR)
+    result = run_check(monkeypatch, checks.StreamForecastCheck())
+    assert result.status == "fail"
+    assert result.metrics["age_s"] > 20 * 3600
+
+
+# ---- the list of gauges
+
+
+def test_the_list_names_its_gauges_and_marks_one_fetched_station_a_reach(
+    client: TestClient,
+) -> None:
+    sites = client.get("/api/upstream/stream_gauges").json()["sites"]
+    assert len(sites) == 468
+    assert all(site["name"] and site["site_no"].isdigit() for site in sites)
+    assert {site["kind"] for site in sites} == {"river", "canal", "reservoir", "release"}
+    fetched = [site["comid"] for site in sites if site["status"] == "R"]
+    assert len(fetched) == len(set(fetched)) == 47
+    farad = next(site for site in sites if site["name"] == "Truckee River at Farad")
+    assert (farad["comid"], farad["site_no"], farad["status"]) == ("8933532", "10346000", "B")
+
+
+# ---- the image checks' parents
+
+
+@pytest.mark.parametrize(
+    ("root", "kind", "name", "parents"),
+    [
+        ("/archive", "xband", "XSCV", ["layer2.backend.XSCV"]),
+        ("/archive", "mosaic", "comp_ref", ["layer1.backend.comp_ref"]),
+        (None, "xband", "XSCV", ["layer2.radar.XSCV", "layer0.origin.alive"]),
+        (None, "mosaic", "comp_ref", ["layer1.product.comp_ref", "layer0.origin.alive"]),
+    ],
+)
+def test_an_image_check_depends_on_the_source_it_reads(
+    monkeypatch: pytest.MonkeyPatch, root: str | None, kind: str, name: str, parents: list[str]
+) -> None:
+    monkeypatch.setattr(fs_products, "SETTINGS", SimpleNamespace(backend_root=root))
+    check = Layer4ImageCheck(kind=kind, identifier=name)
+    assert check.depends_on == parents
+    wired = attach_episode_suppression([check])
+    assert wired == (0 if root else 1), "only an image from radarca is excused by its slow spells"

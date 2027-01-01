@@ -106,6 +106,10 @@ def pretty_check_label(check_id: str | None, target: str = "") -> str:
         return "CoSMoS — cycle outcome"
     if cid == "layer1.model.manifest":
         return "CoSMoS — cycle manifest age"
+    if cid == "layer1.flow.forecast":
+        return "Stream gauges — forecast file"
+    if cid == "layer1.flow.observed":
+        return "Stream gauges — observations file"
     if cid.startswith("layer1.stream."):        return "Stream Reach canary"
     if cid.startswith("layer1.vector."):        return _VECTORS.get(t) or _title(t)
     if cid.startswith("layer2.radar."):         return t or cid

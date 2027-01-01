@@ -451,6 +451,9 @@ LB2_FRESHNESS = "filename"      # [M] flow-<YYYYMMDD>-<HHMMSS>_...
 
 # XQPI runs no CoSMoS cycle, so the cycle manifest checks stay unregistered.
 COSMOS_PRODUCTS: tuple[str, ...] = ()
+# The XQPI map has no stream gauges.
+STREAM_FORECAST_FILE = ""
+STREAM_OBSERVED_FILE = ""
 
 # Anchored at the start and excluding dotfiles upstream, so a gzip temp file
 # cannot match even though its name embeds the same timestamp.

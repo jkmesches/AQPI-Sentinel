@@ -82,6 +82,9 @@ scaffolding for a future stale-image heuristic.
 | `layer1.vector.flowlines` | Vector overlay 404 | `fail` | Action |
 | `layer1.vector.watersheds` | Vector overlay 404 | `fail` | Action |
 | `layer1.vector.stream_csv` | CSV feed 404 | `fail` | Action |
+| `layer1.flow.forecast`, `layer1.flow.observed` | Newest file written over 130 min ago | `warn` | Attention |
+| `layer1.flow.forecast`, `layer1.flow.observed` | Newest file written over 250 min ago, damaged, or absent | `fail` | Action |
+| `layer1.flow.observed` | Under 30 gauges with a reading in the last 3 h | `warn` | Attention |
 
 ### L2 — Radar Scans
 

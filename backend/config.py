@@ -993,6 +993,25 @@ COSMOS_MANIFEST_FAIL_S: float = 240 * 60
 # the schedule does not explain. Joseph's decision of 2026-11-23.
 COSMOS_GAP_CEILING_S: float = 240 * 60
 
+# === The stream-flow files ===
+#
+# The map's gauge charts and two checks read these (backend/stream_files.py). Both are strftime
+# templates under backend_root, and empty on a profile without them. The forecast is named for the
+# model run's hour and the observations for the UTC day.
+STREAM_FORECAST_FILE: str = "PRODUCTS/National_Water_Model/%Y/%m/%d/%H/NWM_Forecast_%Y%m%d_%H.csv"
+STREAM_OBSERVED_FILE: str = "PRODUCTS/StreamGauge_Obs/%Y/%m/%d/USGS_streamflow_hourly.csv"
+# Time since the newest file was written. Both are hourly, and in the 60 days to 2027-01-01 the
+# longest gap was 120 min, after one missed run. Past 250 min at least three runs are missing.
+STREAM_WARN_S: float = 130 * 60
+STREAM_FAIL_S: float = 250 * 60
+# A forecast with values for fewer reaches than this is taken as cut short. Each file has all 437
+# reaches of the gauge list.
+STREAM_MIN_REACHES: int = 400
+# Gauges with a reading in the 3 hours before the file was written. 47 gauges are fetched, and 6 to
+# 8 of them had no readings in any run since 2026-11-04.
+STREAM_RECENT_H: int = 3
+STREAM_MIN_GAUGES: int = 30
+
 # === The daily CoSMoS skill score ===
 #
 # Scores yesterday's CoSMoS cycles (UTC day) against NOAA CO-OPS observations
@@ -1736,6 +1755,8 @@ if SETTINGS.profile == "xqpi":
     LB1_FRESHNESS = _xqpi.LB1_FRESHNESS
     LB2_FRESHNESS = _xqpi.LB2_FRESHNESS
     COSMOS_PRODUCTS = _xqpi.COSMOS_PRODUCTS
+    STREAM_FORECAST_FILE = _xqpi.STREAM_FORECAST_FILE
+    STREAM_OBSERVED_FILE = _xqpi.STREAM_OBSERVED_FILE
     RAW_VOLUME_TS_RE = _xqpi.RAW_VOLUME_TS_RE
     COMPOSITE_EXPECTED_RADARS = _xqpi.COMPOSITE_EXPECTED_RADARS
     COMPOSITE_RECEIPT_ALT = _xqpi.COMPOSITE_RECEIPT_ALT

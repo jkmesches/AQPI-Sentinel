@@ -214,6 +214,7 @@ export function sparklineMetric(checkId: string): string | null {
 	if (checkId.startsWith('layer2.backend.')) return 'headroom';
 	if (checkId.startsWith('layer1.product.')) return 'headroom';
 	if (checkId.startsWith('layer1.backend.')) return 'headroom';
+	if (checkId.startsWith('layer1.flow.'))    return 'headroom';
 	// LB3. Participation plots headroom against its own contribution-age band
 	// so it shares the fixed 0..1 axis with everything else; the DROPS producer
 	// does too, against its informational limit.
@@ -290,6 +291,7 @@ export function radarRowRank(row: { stage: string; check_id: string }): number {
 export function readoutMetric(checkId: string): string | null {
 	if (checkId.startsWith('layer1.product.')) return 'age_s';
 	if (checkId.startsWith('layer1.backend.')) return 'age_s';
+	if (checkId.startsWith('layer1.flow.'))    return 'age_s';
 	if (checkId.startsWith('layer1.model.'))   return 'manifest_age_s';
 	// The radar rows carried a sparkline and no value, so a row said that
 	// something moved without saying what it is. The two stages spell the age
@@ -597,7 +599,9 @@ const PRODUCT_CATEGORIES: Record<string, ProductCategory> = {
 	flowlines:             'nwm',
 	watersheds:            'nwm',
 	stream:                'nwm',
-	stream_csv:            'nwm'
+	stream_csv:            'nwm',
+	stream_forecast:       'nwm',
+	stream_observed:       'nwm'
 };
 
 export function productCategory(productId: string): ProductCategory {
@@ -666,6 +670,8 @@ export function prettyCheckLabel(checkId: string, target: string): string {
 	// The CoSMoS cycle manifest, mirroring check_labels.py.
 	if (checkId === 'layer1.model.cycle')            return 'CoSMoS · cycle outcome';
 	if (checkId === 'layer1.model.manifest')         return 'CoSMoS · cycle manifest age';
+	if (checkId === 'layer1.flow.forecast')          return 'Stream gauges · forecast file';
+	if (checkId === 'layer1.flow.observed')          return 'Stream gauges · observations file';
 	if (checkId.startsWith('layer1.stream.'))        return STREAM_TARGET_LABELS[target] ?? `Stream · ${titleCase(tDash)}`;
 	if (checkId.startsWith('layer1.vector.'))        return VECTOR_TARGET_LABELS[target] ?? `Overlay · ${titleCase(tDash)}`;
 	if (checkId.startsWith('layer2.radar.'))         return target;            // XSCV / CBAND — keep radar IDs as-is
