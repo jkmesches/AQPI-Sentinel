@@ -28,6 +28,18 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.22.1] - 2027-01-01
+
+### Changed
+
+- **The light theme's map has daytime colors.** It has blue water, green parks, and tan land in place of the pale gray. The phone page has it too. The roads are muted so they don't look like radar echoes, and the rivers, dams, gauges, and watersheds are darker to stand out. The dark theme's map is unchanged.
+- **The light theme's pages are a soft sand color instead of white.** Text and status colors are darker to keep their contrast.
+- **The theme is "Auto" until a viewer picks one.** It follows the light or dark setting of the viewer's system. It was "Dark" before, and a theme that someone has picked stays.
+
+### Fixed
+
+- With "Auto", a change of the system's setting while the page was open switched the map and not the rest of the page.
+
 ## [0.22.0] - 2027-01-01
 
 ### Added
