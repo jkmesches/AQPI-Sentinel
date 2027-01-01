@@ -1,11 +1,10 @@
 /**
  * National Water Model stream gauge sites.
  *
- * Two populations in one layer. A site with status `R` publishes real-time
- * flow and opens a hydrograph when clicked; the rest carry a status and
- * nothing else. The real-time ones are drawn larger, brighter and with a
- * heavier stroke, because a reader looking for a creek's flow needs to see
- * which dots will answer before clicking one.
+ * Two populations in one layer. A click on a river site opens its forecast. A
+ * site with status `R` shows its observations too, and is drawn larger,
+ * brighter and with a heavier stroke, because a reader looking for a creek's
+ * measured flow needs to see which dots have one before clicking.
  */
 import type { ExpressionSpecification } from 'maplibre-gl';
 
@@ -18,7 +17,7 @@ export const GAUGE_LAYER = 'stream-gauge-marker';
 /** Where the backend proxies the site list. */
 export const GAUGES_URL = '/api/upstream/stream_gauges';
 
-/** The status that marks a site as publishing real-time flow. */
+/** The status that marks a site whose observations are fetched. */
 export const LIVE_STATUS = 'R';
 
 const LIVE_FILL = { light: '#0a6f9b', dark: '#6ec2e0' };
@@ -31,15 +30,19 @@ export interface GaugeSite {
 	lat: number;
 	lon: number;
 	status: string;
+	/** The location's common name, empty where the list has none. */
+	name?: string;
+	/** The USGS site number, empty where the list has none. */
+	site_no?: string;
+	/** What it measures: river, canal, reservoir, or release. */
+	kind?: string;
 }
 
 /**
  * Turn the backend's site list into point features.
  *
- * Only `comid` and `status` are carried into properties. The click handler
- * needs the first to fetch a hydrograph and the paint needs the second, and
- * a feature collection of 468 points is cheaper to hand MapLibre without
- * fields nothing reads.
+ * The properties hold what the popup and the paint read, and no more, to keep
+ * a feature collection of 468 points cheap to hand to MapLibre.
  *
  * @param sites The site list.
  * @returns A FeatureCollection ready for a GeoJSON source.
@@ -49,7 +52,10 @@ export function gaugesToGeo(sites: readonly GaugeSite[]): GeoJSON.FeatureCollect
 		type: 'FeatureCollection',
 		features: sites.map((s) => ({
 			type: 'Feature' as const,
-			properties: { comid: s.comid, status: s.status },
+			properties: {
+				comid: s.comid, status: s.status, name: s.name ?? '', siteNo: s.site_no ?? '',
+				kind: s.kind ?? ''
+			},
 			geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] }
 		}))
 	};
@@ -73,7 +79,7 @@ export async function loadStreamGauges(
 
 const pick = (table: Record<Theme, string>, t: Theme) => table[t];
 
-/** Whether a feature is a real-time site, as a style expression. */
+/** Whether a feature is a site with observations, as a style expression. */
 const isLive: ExpressionSpecification = ['==', ['get', 'status'], LIVE_STATUS];
 
 /**

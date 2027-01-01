@@ -92,8 +92,8 @@ export function gaugeSummaryHtml(j: GaugeFetch | null): string {
 	const vals = (j.values ?? []).slice(1);
 	for (let i = 0; i < hdrs.length && i < vals.length; i++) {
 		const v = vals[i];
-		const rendered = typeof v === 'number' ? v.toFixed(2) : String(v);
-		pairs.push(`<span class="gauge-muted">${hdrs[i]}:</span> ${rendered}`);
+		const rendered = typeof v === 'number' ? v.toFixed(2) : svgEsc(String(v));
+		pairs.push(`<span class="gauge-muted">${svgEsc(hdrs[i])}:</span> ${rendered}`);
 	}
 	return pairs.join('  ·  ');
 }
@@ -129,9 +129,9 @@ export function gapNote(obs: GaugePoint[], fcst: GaugePoint[]): string {
  * dotted rule marks now, which is the only thing separating the measured
  * part of the line from the predicted part.
  *
- * No unit is printed. The upstream publishes bare numbers and documents no
- * unit for them, and a guessed unit on a chart about flooding is worse than
- * none.
+ * Both files hold cubic meters per second. The National Water Model states
+ * its unit, and the observations equal USGS's cubic feet times 0.0283168
+ * (checked 2027-01-01).
  *
  * @param obs Observed points, oldest first.
  * @param fcst Forecast points, oldest first.
@@ -190,9 +190,10 @@ export function gaugeChartSvg(
 		...fcst.map((p) => hit(p, 'forecast'))
 	].join('');
 
+	const series = [...(obs.length ? ['observed'] : []), ...(fcst.length ? ['forecast'] : [])];
 	return `
 			<svg class="gauge-chart" viewBox="0 0 ${GC_W} ${GC_H}" role="img"
-			     aria-label="observed and forecast flow, ${svgEsc(hhmm(t0))} to ${svgEsc(hhmm(t1))}">
+			     aria-label="${series.join(' and ')} flow, ${svgEsc(hhmm(t0))} to ${svgEsc(hhmm(t1))}">
 				<line class="gc-axis" x1="${GC_PAD_L}" y1="${GC_H - GC_PAD_B}"
 				      x2="${GC_W - GC_PAD_R}" y2="${GC_H - GC_PAD_B}"></line>
 				<text class="gc-tick" x="${GC_PAD_L - 4}" y="${GC_PAD_T + TICK_CAP}"
@@ -209,8 +210,9 @@ export function gaugeChartSvg(
 				${hits}
 			</svg>
 			<div class="gauge-legend">
-				<span><i class="gl-obs"></i>observed</span>
-				<span><i class="gl-fcst"></i>forecast</span>
+				${obs.length ? '<span><i class="gl-obs"></i>observed</span>' : ''}
+				${fcst.length ? '<span><i class="gl-fcst"></i>forecast</span>' : ''}
+				<span class="gl-unit">m³/s</span>
 			</div>
 			${gapNote(obs, fcst)}`;
 }

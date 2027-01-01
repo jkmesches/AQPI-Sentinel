@@ -44,6 +44,8 @@ export interface GaugePoint {
 export interface GaugeFetch {
 	headers?: string[];
 	values?: (string | number)[];
+	/** Why there is no series, or `ok`. Only some replies have one. */
+	status?: string;
 }
 
 /**

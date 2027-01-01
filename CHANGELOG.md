@@ -28,6 +28,16 @@ unknown`.
 
 ## [Unreleased]
 
+### Added
+
+- **The stream gauge charts read the forecast and the observations from the archive.** They came through RadarCA before, which is now asked only where no archive is mounted. Two new checks, `layer1.flow.forecast` and `layer1.flow.observed`, warn when the newest file was written more than 130 minutes ago and fail after 250. The second also warns when fewer than 30 gauges have a recent reading.
+- **River gauges without observations show their forecast, and gauges have names.** They used to open a popup with no chart. A popup's title is now the location's common name, with the COMID and the USGS number below it, and the chart gives its unit, m³/s. Gauges on canals, reservoirs, and partial releases don't show a forecast, because it is for the river beside them.
+- The gauge list marks the one station on each river reach whose readings are shown. Five others were marked too, so their popups showed another station's readings.
+
+### Fixed
+
+- An image check that reads the archive is no longer skipped while RadarCA is down. It now depends on the archive's own checks, and a slow spell of RadarCA no longer silences its alarm. On the XQPI profile, where these checks depended on nothing, an image check is now skipped while the check of its product or radar fails.
+
 ## [0.20.1] - 2026-12-31
 
 ### Fixed

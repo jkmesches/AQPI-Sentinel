@@ -413,7 +413,7 @@ export function runTests(reg, geo, terr, scars, gauges) {
         geo.features[0].geometry.coordinates.join(',') === '-122.3,37.5',
         geo.features[0].geometry.coordinates.join(','));
       check('only the two fields the map reads',
-        Object.keys(geo.features[0].properties).sort().join(',') === 'comid,status',
+        Object.keys(geo.features[0].properties).sort().join(',') === 'comid,kind,name,siteNo,status',
         Object.keys(geo.features[0].properties).join(','));
       check('an empty list is still a collection',
         gauges.gaugesToGeo([]).type === 'FeatureCollection');

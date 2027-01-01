@@ -282,7 +282,10 @@ svg.spark path.stroke { opacity: 0.95; }
 }
 /* Stream-gauge popup body — typography to match other Sentinel panels. */
 .gauge-popup { font: 12px/1.4 var(--font-mono); min-width: 200px; }
-.gauge-popup .gauge-title { font-weight: 600; color: var(--color-bright); }
+.gauge-popup .gauge-title {
+	font-weight: 600; color: var(--color-bright);
+	padding-right: 14px; /* clears the popup's close button */
+}
 .gauge-popup .gauge-muted { color: var(--color-muted); }
 .gauge-popup .gauge-rows { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
 
@@ -346,6 +349,7 @@ svg.spark path.stroke { opacity: 0.95; }
 .gauge-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .gauge-legend i { display: inline-block; width: 12px; height: 0; border-top-width: 2px; }
 .gauge-legend .gl-obs { border-top: 2px solid var(--gauge-observed); }
+.gauge-legend .gl-unit { margin-left: auto; }
 .gauge-legend .gl-fcst { border-top: 2px dashed var(--gauge-forecast); }
 
 /* Radar pin hover tooltip — compact name + scan elevations + range. */

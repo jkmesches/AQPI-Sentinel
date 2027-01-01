@@ -182,7 +182,7 @@
 		burnScarAge, burnScarFilter, newestBurnScar,
 		BURN_SCAR_SOURCE, BURN_SCAR_FILL, BURN_SCAR_LINE
 	} from '$lib/map/burnScars';
-	import { gaugeChartSvg, gaugeSummaryHtml } from '$lib/map/gaugeChart';
+	import { gaugeFlowHtml, gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
@@ -203,7 +203,7 @@
 		ensureTerrainSource, removeTerrainSourceIfUnused, terrainLayer
 	} from '$lib/map/layers/terrain';
 	import { burnScarsLayer } from '$lib/map/layers/burnScars';
-	import { streamGaugesLayer } from '$lib/map/layers/streamGauges';
+	import { LIVE_STATUS, streamGaugesLayer } from '$lib/map/layers/streamGauges';
 	import {
 		frameExtent, isSelectable, radarPointsGeo, radarRangesGeo, rangeSpanDeg,
 		ringShown, shownRadars
@@ -211,7 +211,7 @@
 	import { buildSharedTimeline } from '$lib/radarTimeline';
 	import { loadPrefs, savePrefs, clearPrefs, DEFAULT_PREFS,
 	         BURN_SCAR_YEARS_MIN, BURN_SCAR_YEARS_MAX } from '$lib/mapPrefs';
-	import { parseStepTs, gaugeSeries } from '$lib/gaugeSeries';
+	import { parseStepTs } from '$lib/gaugeSeries';
 	import type { GaugePoint, GaugeFetch } from '$lib/gaugeSeries';
 
 	interface RadarMeta {
@@ -3481,12 +3481,9 @@
 		refreshTerrain3D();
 	}
 
-	// Stream gauges — USGS sites parsed from radarca's stream_data.csv,
-	// served via /api/upstream/stream_gauges. Two visual tiers:
-	//   - B-status (basic): small, faint hollow dot. Site exists upstream
-	//     but doesn't expose real-time data.
-	//   - R-status (real-time): brighter, larger filled circle. Click to
-	//     pull live forecast + observed streamflow into a popup.
+	// Stream gauges: USGS sites from /api/upstream/stream_gauges. A click
+	// opens the reach's flow. An R site has a larger dot, and its popup
+	// shows observations with the forecast. Other river sites have a forecast alone.
 	function utcHourString(d: Date): string {
 		const yyyy = d.getUTCFullYear();
 		const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -3536,41 +3533,23 @@
 	async function onStreamGaugeClick(e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
 		if (!e.features || e.features.length === 0 || !map) return;
 		const f = e.features[0];
-		const props = f.properties as { comid: string; status: string };
+		const props = f.properties as GaugeProps & { status: string };
 		const coords = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
-		const isLive = props.status === 'R';
-		// Popup body. Colors come from the .maplibregl-popup-content CSS
-		// in app.css, which routes through Sentinel's theme tokens — so
-		// the popup follows light/dark without inline overrides.
-		const liveSlot = isLive
-			? `<div data-slot="chart"><span class="gauge-muted">loading flow…</span></div>`
-			: `<div class="gauge-muted">basic-status site (no live data)</div>`;
-		const html = `
-			<div class="gauge-popup">
-				<div class="gauge-title">COMID ${props.comid}</div>
-				<div class="gauge-muted">${isLive ? 'real-time' : 'basic'} site</div>
-				<div class="gauge-rows">${liveSlot}</div>
-			</div>`;
+		const observed = props.status === LIVE_STATUS;
 		const popup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '320px' })
 			.setLngLat(coords)
-			.setHTML(html)
+			.setHTML(gaugePopupHtml(props, observed))
 			.addTo(map);
-		if (!isLive) return;
+		const forecast = hasForecast(props);
+		if (!forecast && !observed) return;
 		const now = new Date();
 		const [fcst, obs] = await Promise.all([
-			fetchGaugeData(props.comid, 'forecast', utcHourString(now)),
-			fetchObserved(props.comid, now)
+			forecast ? fetchGaugeData(props.comid, 'forecast', utcHourString(now)) : undefined,
+			observed ? fetchObserved(props.comid, now) : undefined
 		]);
-		const el = popup.getElement();
-		if (!el) return;
-		const slot = el.querySelector('[data-slot="chart"]');
-		if (!slot) return;
-		const chart = gaugeChartSvg(gaugeSeries(obs), gaugeSeries(fcst));
-		// One point, or none, cannot be a line. Fall back to the figures
-		// rather than showing an empty frame that looks like a broken chart.
-		slot.innerHTML = chart || `
-			<div><span class="gauge-muted">forecast:</span> ${gaugeSummaryHtml(fcst)}</div>
-			<div><span class="gauge-muted">observed:</span> ${gaugeSummaryHtml(obs)}</div>`;
+		const slot = popup.getElement()?.querySelector('[data-slot="chart"]');
+		// code-check: ok TS008 gaugePopup.ts escapes the names and figures
+		if (slot) slot.innerHTML = gaugeFlowHtml(fcst, obs);
 	}
 
 	// Terrain stack — DEM source from AWS Open Data terrarium-format
