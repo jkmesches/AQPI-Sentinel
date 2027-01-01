@@ -34,14 +34,14 @@ export const PALETTE: Record<PaletteTheme, Palette> = {
 		suppress: '#8f978e'
 	},
 	light: {
-		canvas: '#f6f6f2',
+		canvas: '#dcd6c6',
 		default: '#1a1d1a',
 		accent: '#1E4D2B',
-		ok: '#1f7a45',
-		warn: '#7a5000',
+		ok: '#13602f',
+		warn: '#684300',
 		fail: '#7a1426',
 		error: '#4b2a9e',
-		suppress: '#59595b'
+		suppress: '#4b4b4d'
 	}
 };
 

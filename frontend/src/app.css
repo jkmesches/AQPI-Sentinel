@@ -114,36 +114,38 @@ body {
 }
 
 /* ===========================================================================
-   LIGHT THEME: theme C, an off-white canvas, CSU Green header, Oval Green footer.
+   LIGHT THEME: theme C, a sand canvas, CSU Green header, Oval Green footer.
    =========================================================================== */
 [data-theme="light"] {
 	color-scheme: light;
-	--color-canvas:        #f6f6f2;
-	--color-surface:       #ffffff;
-	--color-surface-hi:    #efefe9;
-	--color-elevated:      #e5e5dd;
-	--color-border:        #d9d8cf;
-	--color-border-strong: #aeac9f;
-	--color-border-control: #8d8a78;    /* 3.0:1 on surface-hi */
-	--color-default:       #1a1d1a;     /* 14.7:1 on surface-hi */
-	--color-muted:         #4f564d;     /* 6.6:1 on surface-hi */
-	--color-faint:         #61685e;     /* 5.0:1 on surface-hi */
+	/* Sand rather than white, which glared on a large screen. The contrasts are
+	   on --color-elevated, the darkest surface that text sits on. */
+	--color-canvas:        #dcd6c6;
+	--color-surface:       #e9e4d7;
+	--color-surface-hi:    #ded8c8;
+	--color-elevated:      #d1cab8;
+	--color-border:        #c6bfab;
+	--color-border-strong: #978f7a;
+	--color-border-control: #767059;    /* 3.0:1 */
+	--color-default:       #1a1d1a;     /* 10.4:1 */
+	--color-muted:         #3f463d;     /* 6.0:1 */
+	--color-faint:         #4c5349;     /* 4.9:1 */
 	--color-bright:        #0b0e0b;
 
-	--color-accent:      #1E4D2B;       /* CSU Green, 8.5:1 on surface-hi */
+	--color-accent:      #1E4D2B;       /* CSU Green, 6.0:1 */
 	--color-accent-soft: #C8C372;       /* CSU Gold */
 
-	--color-ok:       #1f7a45;          /* 4.6:1 on surface-hi */
-	--color-warn:     #7a5000;          /* 6.1:1 */
-	--color-fail:     #7a1426;          /* 9.3:1 */
-	--color-error:    #4b2a9e;          /* 8.6:1 */
-	--color-info:     #1271a1;          /* 4.7:1 */
-	--color-suppress: #59595b;          /* CSU's 80% Black */
+	--color-ok:       #13602f;          /* 4.7:1 */
+	--color-warn:     #684300;          /* 5.4:1 */
+	--color-fail:     #7a1426;          /* 6.6:1 */
+	--color-error:    #4b2a9e;          /* 6.1:1 */
+	--color-info:     #0b587f;          /* 4.7:1 */
+	--color-suppress: #4b4b4d;          /* 5.3:1 */
 	--color-critical: #8c1d4f;
 
-	--bg-glow: #eef0ea;
+	--bg-glow: #e2dccd;
 	--panel-sheen: rgba(0,0,0,0.018);
-	--map-attrib-bg:   rgba(255,255,255,0.88);
+	--map-attrib-bg:   rgba(233,228,215,0.88);
 	--map-attrib-fg:   #1a1d1a;
 	--map-attrib-link: #0b0e0b;
 	--color-footer: #006144;            /* CSU Oval Green, as colostate.edu's footer */
