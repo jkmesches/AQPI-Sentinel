@@ -28,6 +28,8 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
+
 ### Added
 
 - **The stream gauge charts read the forecast and the observations from the archive.** They came through RadarCA before, which is now asked only where no archive is mounted. Two new checks, `layer1.flow.forecast` and `layer1.flow.observed`, warn when the newest file was written more than 130 minutes ago and fail after 250. The second also warns when fewer than 30 gauges have a recent reading.
