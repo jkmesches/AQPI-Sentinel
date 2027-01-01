@@ -3,6 +3,7 @@ can use them as MapLibre raster sources without CORS issues."""
 from __future__ import annotations
 import asyncio as _asyncio
 import json
+import logging as _logging
 import datetime as _dt
 import time as _time_mod
 from collections.abc import Awaitable, Callable
@@ -1012,6 +1013,8 @@ import csv as _csv
 import io as _io2
 import time as _time
 
+_log = _logging.getLogger(__name__)
+
 # Module-level cache for the parsed site list, used by the HTTP fallback
 # below. radarca's copy last changed on 2026-01-09, so an hour of staleness
 # costs at most a late addition.
@@ -1025,9 +1028,9 @@ _GAUGES_TTL_S = 3600
 #
 # The rows and coordinates are radarca's stream_data.csv. The site numbers and
 # names were matched to USGS's station list on 2027-01-01, and Status was
-# corrected then: R marks the one station per reach whose readings are in
-# STREAM_OBSERVED_FILE. radarca's own list marks five others too, so don't
-# refresh this file from it.
+# corrected then: R marks the one station per reach whose readings radarca
+# serves. radarca's own list marks five others too, so don't refresh this file
+# from it. Where the archive is mounted, the newest readings decide instead.
 _SITES_FILE = _Path(__file__).resolve().parents[2] / "reference" / "stream_sites.csv"
 
 # Read once. The file cannot change while the process runs, so the read is
@@ -1035,6 +1038,42 @@ _SITES_FILE = _Path(__file__).resolve().parents[2] / "reference" / "stream_sites
 # deployment with no file. Empty is "not looked yet", which a plain
 # `None` sentinel could not say without a second flag.
 _SITES_CACHE: list[list[dict[str, object]] | None] = []
+
+# The list with its statuses from the newest readings, as one (expires_at,
+# sites). The readings change once an hour. After a failed read the last list
+# is kept for a minute, so a dead mount isn't asked on every page load.
+_LIVE_SITES_CACHE: list[tuple[float, list[dict[str, object]]]] = []
+_LIVE_SITES_TTL_S = 300
+_LIVE_SITES_RETRY_S = 60
+# One request reads the file, and the others wait for its answer.
+_LIVE_SITES_LOCK = _asyncio.Lock()
+
+
+async def _with_live_status(sites: list[dict[str, object]], now: float) -> list[dict[str, object]]:
+    """Mark the gauges that reported in the last day.
+
+    Args:
+        sites: The vendored list.
+        now: Seconds since the epoch.
+
+    Returns:
+        The list with status R for those gauges and B for the others. Where
+        the readings can't be read, the last such list, or the vendored one.
+    """
+    async with _LIVE_SITES_LOCK:
+        if _LIVE_SITES_CACHE and now < _LIVE_SITES_CACHE[0][0]:
+            return _LIVE_SITES_CACHE[0][1]
+        try:
+            live = await _streams.live_sites(_dt.datetime.fromtimestamp(now, _dt.UTC))
+        except (OSError, TimeoutError, _streams.BadStreamFileError):
+            _log.warning("gauge list: the newest readings can't be read", exc_info=True)
+            marked = _LIVE_SITES_CACHE[0][1] if _LIVE_SITES_CACHE else sites
+            expires = now + _LIVE_SITES_RETRY_S
+        else:
+            marked = [{**s, "status": "R" if s["site_no"] in live else "B"} for s in sites]
+            expires = now + _LIVE_SITES_TTL_S
+        _LIVE_SITES_CACHE[:] = [(expires, marked)]
+        return marked
 
 
 def _parse_sites(text: str) -> list[dict[str, object]]:
@@ -1066,6 +1105,7 @@ def _parse_sites(text: str) -> list[dict[str, object]]:
                 "name": (row.get("Name") or "").strip(),
                 "site_no": (row.get("SiteNo") or "").strip(),
                 "kind": (row.get("Kind") or "").strip(),
+                "tidal": (row.get("Tidal") or "").strip() == "yes",
             })
         except (KeyError, TypeError, ValueError):
             continue
@@ -1093,10 +1133,13 @@ async def stream_gauges(request: Request) -> dict[str, object]:
         request: The request, for the HTTP client on the fallback path.
 
     Returns:
-        {count: int, sites: [{comid, lat, lon, status, name, site_no, kind}]},
-        where status is 'R' for a gauge whose observations are fetched and 'B'
-        for any other. The kind is river, canal, reservoir, or release. The
-        last three are empty where the list has no such column.
+        {count: int, sites: [{comid, lat, lon, status, name, site_no, kind,
+        tidal}]},
+        where status is 'R' for a gauge with observations and 'B' for any
+        other. With the archive mounted that is one that reported in the last
+        day, and otherwise one whose readings radarca serves. The kind is
+        river, canal, reservoir, or release. The last three are empty where
+        the list has no such column.
 
     Raises:
         HTTPException: 502 when the file is absent and radarca cannot be
@@ -1105,10 +1148,12 @@ async def stream_gauges(request: Request) -> dict[str, object]:
     if not _SITES_CACHE:
         _SITES_CACHE.append(await _asyncio.to_thread(_read_sites_blocking))
     vendored = _SITES_CACHE[0]
+    now = _time.time()
     if vendored is not None:
+        if _streams.available():
+            vendored = await _with_live_status(vendored, now)
         return {"count": len(vendored), "sites": vendored}
 
-    now = _time.time()
     if _GAUGES_CACHE and now - _GAUGES_CACHE[0][0] < _GAUGES_TTL_S:
         return _GAUGES_CACHE[0][1]
     ctx = request.app.state.context
@@ -1139,11 +1184,12 @@ def _stream_time(ts: str) -> _dt.datetime:
     raise HTTPException(400, "ts must be YYYYMMDD_HH or YYYYMMDD")
 
 
-async def _stream_data_from_archive(comid: str, kind: str, ts: str) -> _streams.Reply:
-    """Read one reach's flow from the archive.
+async def _stream_data_from_archive(comid: str, site: str, kind: str, ts: str) -> _streams.Reply:
+    """Read one gauge's flow from the archive.
 
     Args:
-        comid: The reach.
+        comid: The reach, for a forecast.
+        site: The USGS station number, for observations.
         kind: ``forecast`` or ``observed``.
         ts: The UTC hour or day asked for.
 
@@ -1158,7 +1204,7 @@ async def _stream_data_from_archive(comid: str, kind: str, ts: str) -> _streams.
     try:
         if kind == "forecast":
             return await _streams.forecast_reply(comid, at, _dt.datetime.now(_dt.UTC))
-        return await _streams.observed_reply(comid, at)
+        return await _streams.observed_reply(site, at)
     except TimeoutError as e:
         raise HTTPException(504, "the archive didn't answer in time") from e
     except _streams.BadStreamFileError as e:
@@ -1168,25 +1214,34 @@ async def _stream_data_from_archive(comid: str, kind: str, ts: str) -> _streams.
 
 
 @router.get("/stream_data")
-async def stream_data(comid: str, kind: str, ts: str, request: Request):
-    """One reach's flow, for the chart in a stream gauge's popup.
+async def stream_data(
+    comid: str, kind: str, ts: str, request: Request, site: str = ""
+) -> dict[str, object]:
+    """Serve one gauge's flow, for the chart in its popup.
 
-    Read from the archive where it is mounted, and from radarca otherwise.
+    Read from the archive where it is mounted, and from radarca otherwise. In
+    the archive the forecast is by reach and the observations are by station.
+    radarca has both by reach.
 
-    Parameters:
-        comid: USGS site COMID (string of digits).
-        kind:  'forecast' or 'observed'.
-        ts:    For forecast → 'YYYYMMDD_HH' (the validator accepts this
-               despite the error message claiming HHMM).
-               For observed → 'YYYYMMDD'.
+    Args:
+        comid: The reach's COMID.
+        kind: ``forecast`` or ``observed``.
+        ts: The UTC hour as YYYYMMDD_HH, or a day as YYYYMMDD.
+        request: The request, for the HTTP client when radarca is asked.
+        site: The USGS station number, for observations from the archive.
 
-    Returns {headers: [...], values: [...]}, radarca's own shape.
-    Empty headers/values is a valid response (no data for that hour).
+    Returns:
+        ``headers`` and ``values`` in radarca's shape. Without a series they
+        hold only the gauge, or nothing.
+
+    Raises:
+        HTTPException: 400 for a bad kind or time, 502 when the source can't
+            be read, or 504 when the archive doesn't answer.
     """
     if kind not in ("forecast", "observed"):
         raise HTTPException(400, "kind must be 'forecast' or 'observed'")
     if _streams.available():
-        return await _stream_data_from_archive(comid, kind, ts)
+        return await _stream_data_from_archive(comid, site, kind, ts)
     path = (
         f"/api/get_stream_data/{comid}/{ts}"
         if kind == "forecast"

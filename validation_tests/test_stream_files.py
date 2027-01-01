@@ -52,8 +52,15 @@ def columns(first: datetime, count: int) -> list[str]:
 
 
 def table(hours: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]]) -> str:
-    """Write a stream file's text."""
+    """Write a forecast file's text."""
     lines = [",".join(["COMID", *hours]), *(",".join([comid, *cells]) for comid, cells in rows)]
+    return "\n".join(lines) + "\n"
+
+
+def station_table(hours: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]]) -> str:
+    """Write an observations file's text, with all the stations on one reach."""
+    lines = [",".join(["SiteNo", "COMID", *hours])]
+    lines += [",".join([site, "7", *cells]) for site, cells in rows]
     return "\n".join(lines) + "\n"
 
 
@@ -86,7 +93,7 @@ class Archive:
     ) -> Path:
         """Write a day's observations, with each gauge's cells from a first hour."""
         count = len(next(iter(cells.values())))
-        text = table(columns(first, count), list(cells.items()))
+        text = station_table(columns(first, count), list(cells.items()))
         return self.put(stream_files.observed_path(day), text, written)
 
 
@@ -97,6 +104,7 @@ def archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Archive:
     monkeypatch.setattr(stream_files, "STREAM_MIN_REACHES", 2)
     # A pool counts its calls on one event loop, and each test runs its own.
     monkeypatch.setattr(stream_files, "CHART_IO", StorageIO(4, 16))
+    monkeypatch.setattr(stream_files, "LIST_IO", StorageIO(1, 1))
     monkeypatch.setattr(stream_files, "CHECK_IO", StorageIO(2, 2))
     return Archive(tmp_path)
 
@@ -116,9 +124,9 @@ def forecast(comid: str = "11", at: datetime = NOW, now: datetime = NOW) -> dict
     return asyncio.run(stream_files.forecast_reply(comid, at, now))
 
 
-def observed(comid: str = "11", at: datetime = NOW) -> dict[str, Any]:
+def observed(site: str = "11", at: datetime = NOW) -> dict[str, Any]:
     """Ask for observations."""
-    return asyncio.run(stream_files.observed_reply(comid, at))
+    return asyncio.run(stream_files.observed_reply(site, at))
 
 
 # ---- the table
@@ -126,7 +134,7 @@ def observed(comid: str = "11", at: datetime = NOW) -> dict[str, Any]:
 
 def parse(text: str) -> stream_files.FlowTable:
     """Parse a table written now."""
-    return stream_files.parse_table(text, NOW)
+    return stream_files.parse_table(text, NOW, stream_files.FORECAST_KEY)
 
 
 GOOD = table(["2027-01-01-0600", "2027-01-01-0700"], [("11", ["1", ""]), ("22", ["3", "4"])])
@@ -135,7 +143,7 @@ GOOD = table(["2027-01-01-0600", "2027-01-01-0700"], [("11", ["1", ""]), ("22", 
 def test_a_whole_file_is_read() -> None:
     found = parse(GOOD)
     assert found.hours == ("2027-01-01-0600", "2027-01-01-0700")
-    assert found.reaches == {"11": ("1", ""), "22": ("3", "4")}
+    assert found.rows == {"11": ("1", ""), "22": ("3", "4")}
 
 
 def test_a_file_cut_anywhere_but_after_a_line_is_refused() -> None:
@@ -165,7 +173,7 @@ def test_anything_else_is_refused(text: str) -> None:
 
 def test_two_gauges_on_one_reach_give_its_first_row() -> None:
     text = table(["2027-01-01-0600"], [("11", ["1"]), ("11", ["2"])])
-    assert parse(text).reaches == {"11": ("1",)}
+    assert parse(text).rows == {"11": ("1",)}
 
 
 # ---- the forecast
@@ -286,7 +294,7 @@ def test_empty_cells_stay_empty_and_are_not_readings(archive: Archive) -> None:
 )
 def test_why_there_is_no_series(archive: Archive, comid: str, at: datetime, status: str) -> None:
     write_observed(archive, NOW, lambda n: {"11": ["1"] * n})
-    assert observed(comid, at) == {"headers": ["COMID"], "values": [comid], "status": status}
+    assert observed(comid, at) == {"headers": ["SiteNo"], "values": [comid], "status": status}
 
 
 def test_a_file_that_ends_before_the_window_has_no_series(archive: Archive) -> None:
@@ -304,11 +312,11 @@ def test_a_file_replaced_during_the_read_is_read_again(
     write_observed(archive, NOW, lambda n: {"11": ["1"] * n})
     real, calls = stream_files._read, []
 
-    def stale_once(path: str) -> stream_files.FlowTable:
+    def stale_once(path: str, key: tuple[str, ...]) -> stream_files.FlowTable:
         calls.append(path)
         if len(calls) == 1:
             raise OSError(errno.ESTALE, "Stale file handle")
-        return real(path)
+        return real(path, key)
 
     monkeypatch.setattr(stream_files, "_read", stale_once)
     assert observed()["status"] == "ok"
@@ -320,7 +328,7 @@ def hung(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Make each read of the archive wait, as a dead mount does."""
     release = threading.Event()
 
-    def wait(path: str) -> stream_files.FlowTable:
+    def wait(path: str, _key: tuple[str, ...]) -> stream_files.FlowTable:
         _ = release.wait(20)
         raise OSError(errno.EIO, path)
 
@@ -334,9 +342,10 @@ def hung(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 # ---- the map's route
 
 
-def ask(client: TestClient, kind: str, ts: str, comid: str = "11") -> tuple[int, dict[str, Any]]:
-    """Ask the route the way the map does."""
-    reply = client.get("/api/upstream/stream_data", params={"comid": comid, "kind": kind, "ts": ts})
+def ask(client: TestClient, kind: str, ts: str) -> tuple[int, dict[str, Any]]:
+    """Ask the route the way the map does, for station 11 on reach 22."""
+    params = {"comid": "22", "site": "11", "kind": kind, "ts": ts}
+    reply = client.get("/api/upstream/stream_data", params=params)
     return reply.status_code, reply.json()
 
 
@@ -377,7 +386,7 @@ def test_a_dead_mount_leaves_the_rest_of_the_app_its_threads(
     release = threading.Event()
     waiting: list[str] = []
 
-    def wait(path: str) -> stream_files.FlowTable:
+    def wait(path: str, _key: tuple[str, ...]) -> stream_files.FlowTable:
         waiting.append(threading.current_thread().name)
         _ = release.wait(20)
         raise OSError(errno.EIO, path)
@@ -411,7 +420,7 @@ def test_a_damaged_or_unreadable_file_is_a_bad_gateway(
     _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
     assert ask(client, "observed", "20270101_08")[0] == 502
 
-    def denied(path: str) -> stream_files.FlowTable:
+    def denied(path: str, _key: tuple[str, ...]) -> stream_files.FlowTable:
         raise PermissionError(errno.EACCES, path)
 
     monkeypatch.setattr(stream_files, "_read", denied)
@@ -433,7 +442,7 @@ def test_without_an_archive_radarca_is_asked(
     monkeypatch.setattr(stream_files, "SETTINGS", SimpleNamespace(backend_root=None))
     client.app.state.context = SimpleNamespace(http=Radarca())
     assert ask(client, "forecast", "20270101_08") == (200, {"headers": ["COMID"]})
-    assert asked[0].endswith("/api/get_stream_data/11/20270101_08")
+    assert asked[0].endswith("/api/get_stream_data/22/20270101_08")
 
 
 # ---- the checks
@@ -487,7 +496,7 @@ def test_too_few_reporting_gauges_warn(
         # The newest hour is mostly blank when the file is written, so a reading one hour
         # before it counts. A gauge that stopped four hours ago doesn't.
         fresh = {f"f{i}": [""] * (count - 2) + ["1", ""] for i in range(gauges)}
-        silent = {f"s{i}": ["1"] * (count - 3) + [""] * 3 for i in range(47 - gauges)}
+        silent = {f"s{i}": ["1"] * (count - 3) + [""] * 3 for i in range(214 - gauges)}
         return fresh | silent
 
     write_observed(archive, NOW.replace(minute=15), cells)
@@ -525,7 +534,7 @@ def test_a_hung_archive_is_an_error_and_not_a_failure(
 def test_an_unreadable_archive_is_an_error(
     archive: Archive, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def denied(path: str) -> stream_files.FlowTable:
+    def denied(path: str, _key: tuple[str, ...]) -> stream_files.FlowTable:
         raise PermissionError(errno.EACCES, "Permission denied", path)
 
     monkeypatch.setattr(stream_files, "_read", denied)
@@ -564,6 +573,120 @@ def test_the_list_names_its_gauges_and_marks_one_fetched_station_a_reach(
     assert len(fetched) == len(set(fetched)) == 47
     farad = next(site for site in sites if site["name"] == "Truckee River at Farad")
     assert (farad["comid"], farad["site_no"], farad["status"]) == ("8933532", "10346000", "B")
+
+
+FARAD = "10346000"
+
+
+def live(client: TestClient) -> set[str]:
+    """Return the station numbers the map draws as live."""
+    reply = client.get("/api/upstream/stream_gauges").json()
+    assert reply["count"] == 468
+    return {site["site_no"] for site in reply["sites"] if site["status"] == "R"}
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
+    """Give the gauge list a clock the test can move, and empty its memory."""
+    now = [NOW.timestamp()]
+    monkeypatch.setattr(upstream, "_time", SimpleNamespace(time=lambda: now[0]))
+    upstream._LIVE_SITES_CACHE.clear()
+    # A lock belongs to one event loop, and each test runs its own.
+    monkeypatch.setattr(upstream, "_LIVE_SITES_LOCK", asyncio.Lock())
+    yield now
+    upstream._LIVE_SITES_CACHE.clear()
+
+
+def test_with_an_archive_a_live_gauge_is_one_that_reported_in_a_day(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    def cells(count: int) -> dict[str, list[str]]:
+        stopped = ["3"] + [""] * (count - 1)
+        return {FARAD: [""] * (count - 2) + ["0", ""], "10310400": stopped, "99": ["1"] * count}
+
+    write_observed(archive, NOW, cells)
+    assert live(client) == {FARAD}
+
+
+def test_the_live_gauges_outlast_a_failed_read_and_then_recover(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    write_observed(archive, NOW, lambda n: {FARAD: ["1"] * n})
+    assert live(client) == {FARAD}
+    _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
+    clock[0] += 301
+    assert live(client) == {FARAD}, "a damaged file keeps the last list"
+    write_observed(archive, NOW, lambda n: {"10310400": ["1"] * n})
+    clock[0] += 59
+    assert live(client) == {FARAD}, "a failed read is tried again after a minute"
+    clock[0] += 2
+    assert live(client) == {"10310400"}
+    write_observed(archive, NOW, lambda n: {FARAD: ["1"] * n})
+    clock[0] += 299
+    assert live(client) == {"10310400"}, "a good read lasts five minutes"
+    clock[0] += 2
+    assert live(client) == {FARAD}
+
+
+@pytest.mark.usefixtures("hung")
+def test_a_hung_archive_still_gives_a_gauge_list(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    assert len(live(client)) == 47
+
+
+@pytest.mark.usefixtures("clock")
+def test_busy_charts_do_not_change_which_gauges_are_live(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full chart pool refused the list's read, and the list shipped in the image took over."""
+    write_observed(archive, NOW, lambda n: {FARAD: ["1"] * n})
+    release = threading.Event()
+    full = StorageIO(1, 1)
+    monkeypatch.setattr(stream_files, "CHART_IO", full)
+    sites: list[dict[str, object]] = [{"site_no": FARAD, "status": "B"}]
+
+    async def crowd() -> list[list[dict[str, object]]]:
+        held = asyncio.create_task(full.run(release.wait, 5, timeout_s=5))
+        await asyncio.sleep(0)
+        with pytest.raises(TimeoutError):
+            _ = await stream_files.observed_reply(FARAD, NOW)
+        reads = (upstream._with_live_status(sites, NOW.timestamp()) for _ in range(20))
+        replies = await asyncio.gather(*reads)
+        release.set()
+        _ = await held
+        return replies
+
+    replies = asyncio.run(crowd())
+    assert [reply[0]["status"] for reply in replies] == ["R"] * 20
+
+
+@pytest.mark.parametrize("cell", ["", " ", "nan", "NaN", "inf", "-inf", "Ice", "Eqp", "-999999"])
+def test_a_cell_without_a_number_is_no_reading(archive: Archive, cell: str) -> None:
+    assert not stream_files.has_reading(cell)
+    write_observed(archive, NOW, lambda n: {"11": ["1"] * (n - 1) + [cell]})
+    reply = observed()
+    assert reply["status"] == "ok"
+    assert reply["values"][-1] == ""
+    assert reply["values"][-2] == "1"
+
+
+@pytest.mark.parametrize("cell", ["0", "-634.297364", "1e-3", " 5 "])
+def test_zero_and_reversed_flow_are_readings(cell: str) -> None:
+    assert stream_files.has_reading(cell)
+
+
+def test_two_stations_on_one_reach_have_their_own_readings(archive: Archive) -> None:
+    """The file by reach gave both the same readings."""
+    write_observed(archive, NOW, lambda n: {"11": ["1"] * n, "22": ["-634.297364"] * n})
+    assert set(observed("11")["values"][1:]) == {"1"}
+    assert set(observed("22")["values"][1:]) == {"-634.297364"}
+
+
+def test_the_file_by_reach_is_not_taken_for_one_by_station(archive: Archive) -> None:
+    _ = archive.put(stream_files.observed_path(NOW), GOOD, NOW)
+    with pytest.raises(stream_files.BadStreamFileError, match="SiteNo"):
+        _ = observed()
 
 
 # ---- the image checks' parents

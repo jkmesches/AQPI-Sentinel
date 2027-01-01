@@ -1,14 +1,17 @@
 """Read the stream-flow files behind the map's gauge charts and their two checks.
 
-Two producers write one CSV each into the archive, with a COMID (river reach) column and then one
-column per hour, named in UTC like ``2027-01-01-0600``:
+Two producers write one CSV each into the archive, with one column per hour, named in UTC like
+``2027-01-01-0600``:
 
-* The National Water Model forecast, one file per model run with the next 18 hours. It appears about
-  166 minutes after the run's hour, so the newest two or three hours never have a file.
-* The USGS observations, one file per UTC day, rewritten each hour. It holds that day and the day
-  before, and an empty cell means no reading.
+* The National Water Model forecast, one row per COMID (river reach), and one file per model run
+  with the next 18 hours. It appears about 166 minutes after the run's hour, so the newest two or
+  three hours never have a file.
+* The USGS observations, one row per station, and one file per UTC day, rewritten at about 20 past
+  each hour. It holds that day and the day before, and an empty cell means no reading. The newest
+  hour is empty for about a fifth of the stations that report.
 
-The forecast is written in place, so a reader can find half of one. See ``newest_forecast``.
+The forecast is written in place, so a reader can find half of one. See ``newest_forecast``. The
+observations are written beside the old file and swapped in whole.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from __future__ import annotations
 import csv
 import errno
 import io
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,15 +33,21 @@ FS_TIMEOUT_S: Final = 5.0
 # Both files are under 200 KB.
 MAX_BYTES: Final = 8 * 1024 * 1024
 HOUR_FORMAT: Final = "%Y-%m-%d-%H%M"
+# The columns before the hours. The first one names the row.
+FORECAST_KEY: Final = ("COMID",)
+OBSERVED_KEY: Final = ("SiteNo", "COMID")
 # In 60 days to 2027-01-01 the newest run was at most 286 minutes old, so 6 hours back finds it.
 FORECAST_LOOKBACK_H: Final = 6
 # A forecast file younger than this may still be being written.
 SETTLE_S: Final = 60.0
+NO_VALUE: Final = -999999.0
 OBSERVED_WINDOW: Final = timedelta(hours=24)
 
 # A dead mount holds each reading thread until it answers. The map's requests need no login, so they
 # get a few threads of their own, and the checks have theirs so that requests can't crowd them out.
+# The gauge list has one too, since a busy chart pool would leave it with the wrong gauges live.
 CHART_IO: Final = StorageIO(workers=4, max_in_flight=16)
+LIST_IO: Final = StorageIO(workers=1, max_in_flight=1)
 CHECK_IO: Final = StorageIO(workers=2, max_in_flight=2)
 
 Reply = dict[str, object]
@@ -45,15 +55,15 @@ T = TypeVar("T")
 
 
 class BadStreamFileError(ValueError):
-    """The file isn't a whole table of reaches and hours."""
+    """The file isn't a whole table of rows and hours."""
 
 
 @dataclass(frozen=True)
 class FlowTable:
-    """One file: its hours, each reach's cells, and when it was last written."""
+    """One file: its hours, the cells by reach or station, and when it was last written."""
 
     hours: tuple[str, ...]
-    reaches: dict[str, tuple[str, ...]]
+    rows: dict[str, tuple[str, ...]]
     written: datetime
 
 
@@ -87,15 +97,16 @@ def observed_path(day: datetime) -> str:
     return _path(STREAM_OBSERVED_FILE, day)
 
 
-def parse_table(text: str, written: datetime) -> FlowTable:
+def parse_table(text: str, written: datetime, key: tuple[str, ...]) -> FlowTable:
     """Parse one stream file.
 
     Args:
         text: The whole file.
         written: When it was last written.
+        key: The columns before the hours. The first one names the row.
 
     Returns:
-        The table. Where several gauges share a reach, the first row stands for it.
+        The table. Where a name repeats, its first row stands.
 
     Raises:
         BadStreamFileError: If the file is cut short or isn't such a table.
@@ -103,18 +114,19 @@ def parse_table(text: str, written: datetime) -> FlowTable:
     if not text.endswith("\n"):
         raise BadStreamFileError("the last line is cut short")
     try:
-        rows = list(csv.reader(io.StringIO(text), strict=True))
+        lines = list(csv.reader(io.StringIO(text), strict=True))
     except csv.Error as e:
         raise BadStreamFileError(f"not a CSV file: {e}") from e
-    if len(rows) < 2 or rows[0][:1] != ["COMID"] or len(rows[0]) < 2:
-        raise BadStreamFileError("no table of reaches and hours")
-    width = len(rows[0])
-    reaches: dict[str, tuple[str, ...]] = {}
-    for number, row in enumerate(rows[1:], start=2):
-        if len(row) != width:
-            raise BadStreamFileError(f"line {number} has {len(row)} of {width} columns")
-        _ = reaches.setdefault(row[0], tuple(row[1:]))
-    return FlowTable(tuple(rows[0][1:]), reaches, written)
+    skip = len(key)
+    if len(lines) < 2 or tuple(lines[0][:skip]) != key or len(lines[0]) <= skip:
+        raise BadStreamFileError(f"no table by {key[0]} and hour")
+    width = len(lines[0])
+    rows: dict[str, tuple[str, ...]] = {}
+    for number, line in enumerate(lines[1:], start=2):
+        if len(line) != width:
+            raise BadStreamFileError(f"line {number} has {len(line)} of {width} columns")
+        _ = rows.setdefault(line[0], tuple(line[skip:]))
+    return FlowTable(tuple(lines[0][skip:]), rows, written)
 
 
 def _retry_stale(read: Callable[[str], T], path: str) -> T:
@@ -127,7 +139,7 @@ def _retry_stale(read: Callable[[str], T], path: str) -> T:
         return read(path)
 
 
-def _read(path: str) -> FlowTable:
+def _read(path: str, key: tuple[str, ...]) -> FlowTable:
     with open(path, "rb") as file:
         written = datetime.fromtimestamp(os.fstat(file.fileno()).st_mtime, UTC)
         data = file.read(MAX_BYTES + 1)
@@ -137,7 +149,7 @@ def _read(path: str) -> FlowTable:
         text = data.decode("utf-8")
     except UnicodeDecodeError as e:
         raise BadStreamFileError("not a text file") from e
-    return parse_table(text, written)
+    return parse_table(text, written, key)
 
 
 async def _bounded(pool: StorageIO, read: Callable[..., T], *args: object) -> T:
@@ -152,11 +164,15 @@ def _has_values(cells: tuple[str, ...]) -> bool:
 
 
 def _read_forecast(path: str) -> FlowTable:
-    table = _read(path)
-    count = sum(map(_has_values, table.reaches.values()))
+    table = _read(path, FORECAST_KEY)
+    count = sum(map(_has_values, table.rows.values()))
     if count < STREAM_MIN_REACHES:
         raise BadStreamFileError(f"values for only {count} reaches")
     return table
+
+
+def _read_observed(path: str) -> FlowTable:
+    return _read(path, OBSERVED_KEY)
 
 
 def _newest_forecast(at: datetime, now: datetime, lookback_h: int) -> Forecast:
@@ -207,10 +223,10 @@ async def newest_forecast(
 
 def _newest_observed(at: datetime) -> FlowTable:
     try:
-        return _retry_stale(_read, observed_path(at))
+        return _retry_stale(_read_observed, observed_path(at))
     except FileNotFoundError:
-        # A new day's file appears at about 00:15Z.
-        return _retry_stale(_read, observed_path(at - timedelta(days=1)))
+        # A new day's file appears at about 00:20Z.
+        return _retry_stale(_read_observed, observed_path(at - timedelta(days=1)))
 
 
 async def newest_observed(at: datetime, pool: StorageIO) -> FlowTable:
@@ -241,12 +257,28 @@ def hour_of(column: str) -> datetime | None:
 
 
 def has_reading(cell: str) -> bool:
-    """Tell whether a cell holds a reading."""
-    return cell.strip().lower() not in ("", "nan")
+    """Tell whether a cell holds a reading.
+
+    USGS writes -999999 for no value, and words such as ``Ice`` for a gauge that can't measure.
+    """
+    try:
+        value = float(cell)
+    except ValueError:
+        return False
+    return math.isfinite(value) and value != NO_VALUE
 
 
-def _no_series(comid: str, status: str) -> Reply:
-    return {"headers": ["COMID"], "values": [comid], "status": status}
+def _no_series(key: tuple[str, ...], name: str, status: str) -> Reply:
+    return {"headers": [key[0]], "values": [name], "status": status}
+
+
+def _last_day(table: FlowTable, at: datetime) -> list[int]:
+    """List the table's columns in the 24 hours to a time."""
+    return [
+        index
+        for index, column in enumerate(table.hours)
+        if (hour := hour_of(column)) is not None and at - OBSERVED_WINDOW <= hour <= at
+    ]
 
 
 async def forecast_reply(comid: str, at: datetime, now: datetime) -> Reply:
@@ -269,10 +301,10 @@ async def forecast_reply(comid: str, at: datetime, now: datetime) -> Reply:
     try:
         forecast = await newest_forecast(at, now, FORECAST_LOOKBACK_H, CHART_IO)
     except FileNotFoundError:
-        return _no_series(comid, "unavailable")
-    cells = forecast.table.reaches.get(comid)
+        return _no_series(FORECAST_KEY, comid, "unavailable")
+    cells = forecast.table.rows.get(comid)
     if cells is None:
-        return _no_series(comid, "no_reach")
+        return _no_series(FORECAST_KEY, comid, "no_reach")
     return {
         "headers": ["COMID", *forecast.table.hours],
         "values": [comid, *cells],
@@ -280,17 +312,17 @@ async def forecast_reply(comid: str, at: datetime, now: datetime) -> Reply:
     }
 
 
-async def observed_reply(comid: str, at: datetime) -> Reply:
-    """Answer the map's request for one reach's observations over the 24 hours to a time.
+async def observed_reply(site_no: str, at: datetime) -> Reply:
+    """Answer the map's request for one station's observations over the 24 hours to a time.
 
     Args:
-        comid: The reach.
+        site_no: The USGS station number.
         at: The end of the window.
 
     Returns:
-        ``headers`` and ``values`` with the COMID first, and a ``status``: ``ok``,
-        ``no_observations`` for a gauge that reported nothing, ``no_gauge`` for a reach without
-        one, or ``unavailable`` when there is no file for those hours.
+        ``headers`` and ``values`` with the station number first, and a ``status``: ``ok``,
+        ``no_observations`` for a gauge that reported nothing, ``no_gauge`` for a station that
+        isn't in the file, or ``unavailable`` when there is no file for those hours.
 
     Raises:
         BadStreamFileError: If the file isn't whole.
@@ -300,22 +332,40 @@ async def observed_reply(comid: str, at: datetime) -> Reply:
     try:
         table = await newest_observed(at, CHART_IO)
     except FileNotFoundError:
-        return _no_series(comid, "unavailable")
-    cells = table.reaches.get(comid)
+        return _no_series(OBSERVED_KEY, site_no, "unavailable")
+    cells = table.rows.get(site_no)
     if cells is None:
-        return _no_series(comid, "no_gauge")
-    shown = [
-        (column, cell)
-        for column, cell in zip(table.hours, cells, strict=True)
-        if (hour := hour_of(column)) is not None and at - OBSERVED_WINDOW <= hour <= at
-    ]
+        return _no_series(OBSERVED_KEY, site_no, "no_gauge")
+    shown = _last_day(table, at)
     if not shown:
-        return _no_series(comid, "unavailable")
+        return _no_series(OBSERVED_KEY, site_no, "unavailable")
     return {
-        "headers": ["COMID", *(column for column, _cell in shown)],
-        "values": [comid, *(cell for _column, cell in shown)],
-        "status": "ok" if any(has_reading(cell) for _c, cell in shown) else "no_observations",
+        "headers": [OBSERVED_KEY[0], *(table.hours[i] for i in shown)],
+        "values": [site_no, *(cells[i] if has_reading(cells[i]) else "" for i in shown)],
+        "status": "ok" if any(has_reading(cells[i]) for i in shown) else "no_observations",
     }
+
+
+async def live_sites(at: datetime) -> frozenset[str]:
+    """List the stations with a reading in the 24 hours to a time.
+
+    Args:
+        at: The time.
+
+    Returns:
+        Their USGS station numbers.
+
+    Raises:
+        FileNotFoundError: If there is no file for those hours.
+        BadStreamFileError: If the file isn't whole.
+        OSError: If the archive can't be read.
+        TimeoutError: If the archive doesn't answer.
+    """
+    table = await newest_observed(at, LIST_IO)
+    shown = _last_day(table, at)
+    return frozenset(
+        site for site, cells in table.rows.items() if any(has_reading(cells[i]) for i in shown)
+    )
 
 
 def reporting(table: FlowTable, hours: int) -> int:
@@ -334,4 +384,4 @@ def reporting(table: FlowTable, hours: int) -> int:
         for index, column in enumerate(table.hours)
         if (hour := hour_of(column)) is not None and start < hour <= table.written
     ]
-    return sum(any(has_reading(cells[i]) for i in recent) for cells in table.reaches.values())
+    return sum(any(has_reading(cells[i]) for i in recent) for cells in table.rows.values())

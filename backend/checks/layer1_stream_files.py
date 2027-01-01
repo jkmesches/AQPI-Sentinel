@@ -3,7 +3,7 @@
 ``layer1.flow.forecast`` watches the National Water Model file and ``layer1.flow.observed`` the
 USGS one. Both judge the time since the newest file was written. A new observations file can still
 hold few readings, so that check also counts the gauges that reported lately. It never judges one
-gauge, because several are silent for weeks.
+gauge, because more than half have no flow readings at all.
 """
 
 from __future__ import annotations
@@ -140,7 +140,7 @@ class StreamForecastCheck(_StreamFileCheck):
         forecast = await stream_files.newest_forecast(
             now, now, FORECAST_SEARCH_H, stream_files.CHECK_IO
         )
-        reaches = len(forecast.table.reaches)
+        reaches = len(forecast.table.rows)
         return Finding(
             forecast.table.written,
             f"{forecast.run:%HZ} run with {reaches} reaches",
@@ -166,7 +166,7 @@ class StreamObservedCheck(_StreamFileCheck):
             What they showed.
         """
         table = await stream_files.newest_observed(now, stream_files.CHECK_IO)
-        gauges = len(table.reaches)
+        gauges = len(table.rows)
         count = stream_files.reporting(table, STREAM_RECENT_H)
         few = count < STREAM_MIN_GAUGES
         return Finding(
