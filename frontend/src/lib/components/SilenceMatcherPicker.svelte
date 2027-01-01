@@ -12,6 +12,8 @@
 	 *  the presets, advanced users edit the keys.
 	 */
 	import { stageLabel, ALL_STAGES } from '$lib/format';
+	import { presetForValue, presetsFor, type PresetKey } from '$lib/silencePresets';
+	import { getSite } from '$lib/site';
 
 	let {
 		value = $bindable<Record<string, string>>({}),
@@ -21,33 +23,9 @@
 		summaryWidth?: string;
 	} = $props();
 
-	type PresetKey = 'all' | 'all_radars' | 'all_products' | 'all_website' | 'custom';
-	const PRESETS: { key: PresetKey; label: string; description: string; matchers: Record<string, string> }[] = [
-		{ key: 'all',          label: 'All alarms',
-		  description: 'Match every alarm regardless of stage/check/target.',
-		  matchers: {} },
-		{ key: 'all_radars',   label: 'All radars',
-		  description: 'Match anything in the Radar Scans stage (L2).',
-		  matchers: { stage: 'L2' } },
-		{ key: 'all_products', label: 'All products',
-		  description: 'Match anything in the Product Freshness stage (L1).',
-		  matchers: { stage: 'L1' } },
-		{ key: 'all_website',  label: 'All website',
-		  description: 'Match anything in the Connectivity stage (L0).',
-		  matchers: { stage: 'L0' } },
-		{ key: 'custom',       label: 'Custom matchers',
-		  description: 'Match by specific check_id, target, stage, or severity.',
-		  matchers: {} }
-	];
-
-	function presetForValue(v: Record<string, string>): PresetKey {
-		const keys = Object.keys(v);
-		if (keys.length === 0) return 'all';
-		if (keys.length === 1 && v.stage === 'L2') return 'all_radars';
-		if (keys.length === 1 && v.stage === 'L1') return 'all_products';
-		if (keys.length === 1 && v.stage === 'L0') return 'all_website';
-		return 'custom';
-	}
+	let hasRadarca = $state(true);
+	$effect(() => { void getSite().then((s) => (hasRadarca = s.hasRadarca)); });
+	const presets = $derived(presetsFor(hasRadarca));
 
 	let open = $state(false);
 	// Tracks "user has explicitly clicked Custom" so the inline form shows
@@ -57,7 +35,7 @@
 	// never appeared (review feedback 2026-05-18).
 	let customStickyOpen = $state(false);
 	const currentPreset = $derived<PresetKey>(
-		customStickyOpen ? 'custom' : presetForValue(value)
+		customStickyOpen ? 'custom' : presetForValue(value, presets)
 	);
 
 	// Inner fields for the Custom panel; persisted only while the popup is
@@ -78,14 +56,14 @@
 			cm_status  = value.status_at_open ?? '';
 			// If the bound value already looks custom (mixed/unknown keys),
 			// prime the sticky flag so the form is visible on open.
-			if (presetForValue(value) === 'custom') customStickyOpen = true;
+			if (presetForValue(value, presets) === 'custom') customStickyOpen = true;
 		} else {
 			customStickyOpen = false;
 		}
 	});
 
 	function applyPreset(p: PresetKey) {
-		const preset = PRESETS.find((x) => x.key === p)!;
+		const preset = presets.find((x) => x.key === p)!;
 		if (p !== 'custom') {
 			customStickyOpen = false;
 			value = { ...preset.matchers };
@@ -109,7 +87,7 @@
 
 	function summary(): string {
 		const p = currentPreset;
-		const preset = PRESETS.find((x) => x.key === p);
+		const preset = presets.find((x) => x.key === p);
 		if (p !== 'custom' && preset) return preset.label;
 		const parts = Object.entries(value).map(([k, v]) => `${k}=${v}`);
 		return parts.length === 0 ? 'No matchers (matches all)' : parts.join(' · ');
@@ -152,7 +130,7 @@
 				Choose matcher
 			</header>
 			<ul class="divide-y divide-[var(--color-border)]/60">
-				{#each PRESETS as p}
+				{#each presets as p (p.key)}
 					<li>
 						<button
 							type="button"
@@ -161,10 +139,7 @@
 						>
 							<span class="inline-flex h-3 w-3 mt-0.5 items-center justify-center rounded-full border {currentPreset === p.key ? 'border-[var(--color-ok)] bg-[var(--color-ok)]' : 'border-[var(--color-border-strong)]'}">
 							</span>
-							<span class="flex-1 min-w-0">
-								<div class="text-[12px] font-medium text-[var(--color-bright)]">{p.label}</div>
-								<div class="text-[12px] text-[var(--color-faint)] leading-snug">{p.description}</div>
-							</span>
+							<span class="flex-1 min-w-0 text-[12px] font-medium text-[var(--color-bright)]">{p.label}</span>
 						</button>
 					</li>
 				{/each}

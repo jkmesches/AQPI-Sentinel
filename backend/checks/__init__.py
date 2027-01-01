@@ -7,13 +7,13 @@ letting its checks go quiet.
 """
 import importlib
 
-from ..config import HAS_RADARCA, RADARCA_ONLY_MODULES, SETTINGS
+from ..config import HAS_DISPLAY_SERVERS, HAS_RADARCA, RADARCA_ONLY_MODULES
 
 # Modules that read the filesystem or the host, and are profile-independent.
 # Imported on every profile. Two of these modules register MORE than their
 # always-on checks: layer0_network also holds the radar-display TLS probe and
 # layer0_episode the origin-episode correlation, both of which need a display
-# tier. Those two registrations are gated on config.HAS_RADARCA inside their own
+# tier. Those two registrations are gated on config.HAS_DISPLAY_SERVERS inside their own
 # modules, because the modules themselves cannot be gated -- layer0_episode
 # exports attach_episode_suppression, which the wiring below calls regardless.
 _ALWAYS = (
@@ -41,9 +41,13 @@ _ALWAYS = (
 # would register checks against an origin that does not exist — each failing
 # forever, each paging, and L0 failures cascade-suppressing the backend checks
 # that ARE working.
+#
+# A network whose radarca is turned off still imports them, for the checks of
+# radarca's own site. registry.register() declines the rest and keeps their
+# ids, which the alarm engine needs to close what they left open.
 _RADARCA = RADARCA_ONLY_MODULES
 
-for _name in (*_ALWAYS, *(_RADARCA if HAS_RADARCA else ())):
+for _name in (*_ALWAYS, *(_RADARCA if HAS_DISPLAY_SERVERS else ())):
     importlib.import_module(f".{_name}", __name__)
 
 # Wire alarm suppression LAST: attach_episode_suppression walks the registry,
@@ -51,14 +55,12 @@ for _name in (*_ALWAYS, *(_RADARCA if HAS_RADARCA else ())):
 from ..registry import CHECKS                      # noqa: E402
 from .layer0_episode import attach_episode_suppression  # noqa: E402
 
-_wired = attach_episode_suppression(CHECKS.values())
-# Only meaningful where a display tier exists to have episodes. The assertion
-# guards against the registry being imported in the wrong order, which would
-# wire nothing and go unnoticed — but on a profile with no HTTP origin, and
-# since the backend tier became exempt (see attach_episode_suppression), zero
-# IS the right answer: every check here reads the filesystem and none of them
-# can be part of a radarca episode.
+# Only where the episode check runs. Without radarca's data there is none, and
+# an alarm must not wait on a check that doesn't exist. The assertion guards
+# against the registry being imported in the wrong order, which would wire
+# nothing and go unnoticed.
 if HAS_RADARCA:
+    _wired = attach_episode_suppression(CHECKS.values())
     assert _wired, "episode suppression wired 0 checks — registry import order broke"
 
 # future:

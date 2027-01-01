@@ -48,7 +48,8 @@ not import `config`** — `config` imports it, so the dependency runs one way.
 | `RADAR_FOLDER`, `RADAR_SILENT_FAIL_S` | radars and their silence limits |
 | `RADAR_META_OVERRIDE` | map geography; **replaces** the built-in table rather than adding to it |
 | `SITE_NAME`, `DATA_SOURCE` | what the UI calls this deployment and its source |
-| `HAS_RADARCA` | whether a display tier exists — gates whole check families |
+| `HAS_RADARCA` | whether products and radars are read from radarca, which gates whole check families |
+| `HAS_DISPLAY_SERVERS` | whether the network has radarca's and radar-display's web servers, which the tilt pictures and the checks of those servers need |
 | `PRODUCT_IMAGES_PREFIX`, `RADAR_DATED_TREE` | where published files live |
 | `LB1_FRESHNESS`, `LB2_FRESHNESS` | how freshness is derived (see below) |
 | `COMPOSITE_EXPECTED_RADARS` | which radars LB3 expects in the composite receipt, and the directory each appears under |
@@ -75,6 +76,26 @@ the environment at import time, so one interpreter holds one profile — and
 checks **both** directions: that nothing inapplicable survives into the new
 profile, and that nothing the existing one relies on was gated away. The second
 is the dangerous direction, because nothing turns red.
+
+---
+
+## Running without radarca
+
+An `aqpi` deployment that mounts the archive can stop reading radarca. Set `SENTINEL_RADARCA_ENABLED=0` in its env file and restart the backend. The backend refuses to start with this setting when `SENTINEL_BACKEND_ROOT` is unset, because radarca would then be the only source of products and radar images.
+
+The checks that read products, radars, map layers, and streams from radarca are removed, and their open alarms are closed at the next start. Their history stays. Three checks remain, which ask whether radarca's web server answers, whether its public page loads, and whether its certificate is valid. No product or radar is judged by them. The tilt pictures come from radar-display, so they stay on the map, as does the check of radar-display's certificate.
+
+The daily report then reads every radar and product from the files, whatever source was saved for it. The links to radarca leave the pages and the alert emails, except in an alarm about radarca itself. A picture that isn't in the archive gives a 404 instead of a request to radarca.
+
+Before you turn it off, check three things:
+
+1. Set `SENTINEL_SSCB_ROOT` as well, or the C-band radar has no check of its arrival.
+2. Alert routes, silences, and phone settings that name the stages `L1`, `L2`, or `L3` no longer match anything. Point them at `LB1`, `LB2`, and `LB3`.
+3. Saved thresholds for the removed checks are kept, but they do nothing. The thresholds page hides them.
+
+If radarca's server is shut down for good, the three remaining checks will fail and open alarms, so silence them.
+
+Set it back to `1` and restart to undo this.
 
 ---
 
@@ -134,13 +155,9 @@ defaults are `/srv/aqpi-sentinel` for the checkout and
 
 Two mechanisms, and only one of them is a guarantee.
 
-`backend/checks/__init__.py` skips importing the modules in
-`config.RADARCA_ONLY_MODULES` when `HAS_RADARCA` is false. That is an
-optimisation.
+`backend/checks/__init__.py` skips importing the modules in `config.RADARCA_ONLY_MODULES` when `HAS_DISPLAY_SERVERS` is false. That is an optimization.
 
-`registry.register()` **refuses** a check whose defining module is in that list
-when `HAS_RADARCA` is false. That is the guarantee, and it is enforced at the
-one place every check passes through.
+`registry.register()` **refuses** a check whose defining module is in that list when `HAS_RADARCA` is false, except for the checks in `RADARCA_SITE_CHECKS` where the network has radarca's web server. That is the guarantee, and it is enforced at the one place every check passes through.
 
 Both exist because the import skip is not sufficient. "This module is not
 imported" is a property of the whole import graph, not of the gate: `prewarm.py`

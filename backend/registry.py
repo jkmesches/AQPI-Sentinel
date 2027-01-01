@@ -8,16 +8,40 @@ from __future__ import annotations
 from typing import TypeVar
 
 from .checks.base import Check
-from .config import HAS_RADARCA, RADARCA_ONLY_MODULES
+from .config import (
+    HAS_DISPLAY_SERVERS,
+    HAS_RADARCA,
+    RADARCA_ONLY_CHECKS,
+    RADARCA_ONLY_MODULES,
+    RADARCA_SITE_CHECKS,
+)
 
 CHECKS: dict[str, Check] = {}
 
-# Checks that were declined because this profile has no HTTP origin to probe.
+# Checks that were declined because this deployment doesn't read radarca.
 # Kept rather than discarded so the condition is inspectable instead of a
 # silent absence — "why is this check missing" is otherwise unanswerable.
 DECLINED: dict[str, str] = {}
 
 T = TypeVar("T")
+
+
+def _declined(check_id: str, module: str) -> bool:
+    """Tell whether this deployment leaves a check out because it reads radarca.
+
+    Args:
+        check_id: The check's id.
+        module: The name of the module that defines it.
+
+    Returns:
+        True for a radarca check where radarca isn't read. The checks of
+        radarca's own site still run where the network has that site.
+    """
+    if HAS_RADARCA:
+        return False
+    if module not in RADARCA_ONLY_MODULES and check_id not in RADARCA_ONLY_CHECKS:
+        return False
+    return not (HAS_DISPLAY_SERVERS and check_id in RADARCA_SITE_CHECKS)
 
 
 def register(check_or_cls: T) -> T:
@@ -41,11 +65,10 @@ def register(check_or_cls: T) -> T:
     # layer2.radar.FLOW and layer2.xband.fleet back into the registry on xqpi
     # with the gate apparently in place. One check in the one place every
     # check must pass through cannot be routed around.
-    if not HAS_RADARCA:
-        mod = type(inst).__module__.rsplit(".", 1)[-1]
-        if mod in RADARCA_ONLY_MODULES:
-            DECLINED[getattr(inst, "id", "") or type(inst).__name__] = mod
-            return check_or_cls
+    mod = type(inst).__module__.rsplit(".", 1)[-1]
+    if _declined(inst.id, mod):
+        DECLINED[inst.id or type(inst).__name__] = mod
+        return check_or_cls
     if not inst.id:
         raise ValueError(f"{type(inst).__name__} has no id")
     if inst.id in CHECKS:

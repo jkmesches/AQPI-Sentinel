@@ -131,6 +131,10 @@ export function runTests(mod) {
       check('name', r.name === 'XQPI Sentinel', r.name);
       check('data source', r.dataSource === 'Archive', r.dataSource);
       check('has_radarca false is honoured', r.hasRadarca === false);
+      check('an older backend without radarca offers no tilts', r.hasRadarDisplay === false);
+      const off = await run({ has_radarca: false, has_radar_display: true });
+      check('the tilts stay where only radarca is turned off',
+        off.hasRadarca === false && off.hasRadarDisplay === true);
       check('malformed product entries are dropped',
         r.products?.length === 1 && r.products[0].id === 'composite_ref',
         JSON.stringify(r.products));

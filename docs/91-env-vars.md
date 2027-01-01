@@ -32,6 +32,7 @@ inside Postgres.
 | `SENTINEL_DB_URL` | no | computed from `POSTGRES_*` | asyncpg connection string. Override only for non-standard setups (external DB, custom auth). |
 | `SENTINEL_PROFILE` | no | `aqpi` | Which radar network this instance watches. `aqpi` monitors AQPI through radarca; `xqpi` monitors the FLOW radar off a secondary archive filesystem tree and registers only the filesystem checks. **Any other value refuses to start** — an instance quietly watching the wrong network is worse than one that will not boot. See [Deployment profiles](07-deployment-profiles.md). |
 | `SENTINEL_BASE` | no | `https://radarca.engr.colostate.edu` | The monitored upstream's root URL. Unused under `SENTINEL_PROFILE=xqpi`, which has no HTTP display tier. |
+| `SENTINEL_RADARCA_ENABLED` | no | `1` | `0` stops reading products and radars from radarca. It needs `SENTINEL_BACKEND_ROOT`, and the backend refuses to start without it. See [Running without radarca](07-deployment-profiles.md#running-without-radarca). |
 | `SENTINEL_API_HOST` | no | `0.0.0.0` | Listen address inside the container. |
 | `SENTINEL_API_PORT` | no | `8000` | Listen port inside the container. The compose `ports:` block maps this to the host. |
 | `SENTINEL_LOG_LEVEL` | no | `INFO` | Python log level. `DEBUG` is loud (every probe). |

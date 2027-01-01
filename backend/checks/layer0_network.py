@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import socket
 
-from ..config import HAS_RADARCA
+from ..config import HAS_DISPLAY_SERVERS
 from ..errors import humanize_error
 from ..registry import register
 from .base import Check, CheckResult, utcnow
@@ -188,8 +188,8 @@ class Layer0RadarDisplayTlsCheck(Check):
         )
 
 
-# radar-display is part of the radarca stack. The two control checks above are
-# genuine connectivity probes and run on every profile; this one has a host to
-# probe only where there is a display tier.
-if HAS_RADARCA:
+# The two control checks above are genuine connectivity probes and run on every
+# profile; this one has a host to probe only where the network has radar-display.
+# The tilt frames come from it whether or not radarca is turned off.
+if HAS_DISPLAY_SERVERS:
     register(Layer0RadarDisplayTlsCheck())

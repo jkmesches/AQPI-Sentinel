@@ -12,6 +12,7 @@
 	import ReportExportModal from '$lib/components/ReportExportModal.svelte';
 	import { sentinel } from '$lib/stores/state.svelte';
 	import { url as apiUrl } from '$lib/origin';
+	import { getSite } from '$lib/site';
 
 	type Bucket = '1m' | '5m' | '15m' | '1h' | '6h' | '1d';
 	const BUCKETS: { key: Bucket; label: string; pageLimit: number }[] = [
@@ -43,9 +44,9 @@
 		{ key: 'website',  label: 'Website',  stages: ['L0'],
 		  desc: 'Site liveness, TLS, public page.' },
 		{ key: 'products', label: 'Products', stages: ['L1', 'LB1'],
-		  desc: 'Per-product freshness on the backend and as radarca serves it.' },
+		  desc: 'How fresh each product is.' },
 		{ key: 'radars',   label: 'Radars',   stages: ['L2', 'LB2', 'LB3', 'L3', 'L4-T1T2'],
-		  desc: 'Per-radar arrival on the backend, composite participation, radarca rollup, cross-checks, image QC.' },
+		  desc: 'Radar arrival, composite participation, cross-checks, and image quality.' },
 		{ key: 'servers',  label: 'Servers',  stages: ['SRV'],
 		  desc: 'Whether each server reports and has disk space. Sign in for names and details.' }
 	];
@@ -108,12 +109,8 @@
 	// flag, the same set whose alarms never notify. Offered only where the
 	// backend flags at least one, as on the dashboard.
 	let hideNexrad = $state(storedFlag('sentinel.timeline.hideNexrad'));
-	const radarcaIds = $derived(new Set(
-		columns.filter((c) => c.reads_radarca === true).map((c) => c.id)));
-	// A backend older than the field reports nothing, and the toggle would
-	// silently hide nothing, so it is disabled until one check carries it.
-	const radarcaKnown = $derived(
-		columns.some((c) => typeof c.reads_radarca === 'boolean'));
+	// Zero where radarca is turned off, and the checkbox is then left out.
+	const radarcaCount = $derived(sourceCounts(columns).radarca);
 	const nexradCount = $derived(sourceCounts(columns).nexrad);
 	// One rule for both filters, shared with the dashboard ($lib/checkFilter).
 	const hiddenIds = $derived(hiddenCheckIds(columns, { hideRadarca, hideNexrad }));
@@ -638,6 +635,8 @@
 	// frontend doesn't have SETTINGS.base; this is the only externally-known
 	// host the checks scrape from. If you ever swap upstream, update here.
 	const UPSTREAM = 'https://radarca.engr.colostate.edu';
+	let hasRadarca = $state(false);
+	$effect(() => { void getSite().then((s) => (hasRadarca = s.hasRadarca)); });
 
 	interface VerifyContext {
 		urls: { label: string; url: string }[];
@@ -742,8 +741,9 @@
 			recipe.push('If declared=UP and the newest filename is older than the threshold above, GHOST_UP is correct.');
 		}
 
-		// L3 — overlay parity. The echo checks share the prefix and read no page.
-		if (run.check_id.startsWith('layer3.') && !run.check_id.startsWith('layer3.echo.')) {
+		// L3, overlay parity. The echo and processing checks share the "layer3."
+		// prefix and read no page.
+		if (run.check_id.startsWith('layer3.overlay.')) {
 			urls.push({ label: 'GET /public (rendered HTML)', url: `${UPSTREAM}/public` });
 			urls.push({ label: 'GET /api/productDetail (default product)',
 				url: `${UPSTREAM}/api/productDetail?file=total_precip%2Fdetails_in.json` });
@@ -790,10 +790,15 @@
 				rows.push({ label: 'frame identical to prior', observed: t2.frozen.matched_prev ? 'yes' : 'no',
 					threshold: 'matched + coverage above floor + !skip_frozen ⇒ FROZEN', verdict: t2.frozen.verdict });
 			}
-			recipe.push('Open the imageData URL; the captured PNG renders in the panel above for visual comparison.');
+			if (hasRadarca) recipe.push('Open the imageData URL; the captured PNG renders in the panel above for visual comparison.');
 			recipe.push('Compare the observed values above to the thresholds; the rightmost verdict column shows what each Tier-2 detector concluded.');
 		}
 
+		// Where radarca isn't read, only a check of its own site links to it. Old
+		// runs of the other checks keep their numbers, without steps that open it.
+		if (!hasRadarca && !run.check_id.startsWith('layer0.')) {
+			return { urls: [], rows, recipe: run.check_id.startsWith('layer4.') ? recipe : [] };
+		}
 		return { urls, rows, recipe };
 	}
 
@@ -995,18 +1000,16 @@
 			<span>live (30s)</span>
 		</label>
 
-		<label
-			data-hide-radarca
-			class="flex items-center gap-1 uppercase tracking-wider {radarcaKnown
-				? 'text-[var(--color-muted)]' : 'text-[var(--color-faint)]'}"
-			title={radarcaKnown
-				? `Hide the ${radarcaIds.size} checks whose readings come from RadarCA, leaving the backend's own checks and the network and self-host probes. Pairs keep their backend half.`
-				: 'This backend does not say which checks read RadarCA, so there is nothing to hide.'}
-		>
-			<input type="checkbox" bind:checked={hideRadarca} disabled={!radarcaKnown}
-				class="accent-[var(--color-ok)]" />
-			<span>hide RadarCA{radarcaKnown && hideRadarca ? ` (${radarcaIds.size})` : ''}</span>
-		</label>
+		{#if radarcaCount > 0}
+			<label
+				data-hide-radarca
+				class="flex items-center gap-1 uppercase tracking-wider text-[var(--color-muted)]"
+				title={`Hide the ${radarcaCount} checks whose readings come from RadarCA, leaving the backend's own checks and the network and self-host probes. Pairs keep their backend half.`}
+			>
+				<input type="checkbox" bind:checked={hideRadarca} class="accent-[var(--color-ok)]" />
+				<span>hide RadarCA{hideRadarca ? ` (${radarcaCount})` : ''}</span>
+			</label>
+		{/if}
 
 		{#if nexradCount > 0}
 			<label
@@ -1353,9 +1356,9 @@
 										<div class="text-[var(--color-faint)] uppercase tracking-wider text-[12px] mb-1">
 											Image no longer available
 										</div>
-										<div>Radarca only keeps the last ~2 h of scans before rotating files out.</div>
+										<div>Sentinel's archive has no copy of this scan, and the original is gone.</div>
 										<div class="mt-1 text-[var(--color-faint)]">
-											This scan was captured {Math.round(ageMin)} min ago — the original PNG has been deleted upstream.
+											It was checked {Math.round(ageMin)} min ago.
 										</div>
 									</div>
 								{/snippet}

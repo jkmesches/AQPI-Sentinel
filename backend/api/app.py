@@ -338,7 +338,7 @@ def create_app() -> FastAPI:
         from ..config import (COMP_EXTENT,  # noqa: TID252  file convention
                               COMP_EXTENT_PROVISIONAL,
                               COMPOSITE_PRODUCT, DATA_SOURCE,
-                              HAS_RADARCA,
+                              HAS_DISPLAY_SERVERS, HAS_RADARCA,
                               HOME_VIEW, MAP_OVERLAYS, PRODUCT_LABELS, PRODUCTS,
                               PRODUCT_UNIT_STATE, SETTINGS,
                               SITE_NAME, moment_prefix_table,
@@ -346,6 +346,8 @@ def create_app() -> FastAPI:
         return {"version": __version__, "profile": SETTINGS.profile,
                 "site_name": SITE_NAME, "data_source": DATA_SOURCE,
                 "has_radarca": HAS_RADARCA,
+                # Whether radar-display's elevations can be offered.
+                "has_radar_display": HAS_DISPLAY_SERVERS,
                 # Whether the Servers page has anything behind it.
                 "has_servers": bool(VITALS_SERVERS),
                 # Which product the LB3 participation rows belong to. The

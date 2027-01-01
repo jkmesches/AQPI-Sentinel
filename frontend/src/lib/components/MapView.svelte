@@ -176,6 +176,7 @@
 	} from '$lib/map/measure';
 	import { url as apiUrl } from '$lib/origin';
 	import { productLabel } from '$lib/format';
+	import { unhealthyProducts } from '$lib/productStatus';
 	import {
 		radarStatusByTarget, radarStatusOf, radarVerdicts, radarStageReadings
 	} from '$lib/radarStatus';
@@ -1279,8 +1280,8 @@
 	// and the map would happily draw it as if it were current inundation.
 	// That is the dangerous case: stale data that looks live.
 	//
-	// Whether a product counts as stale is L1's question, and `unhealthyProducts`
-	// below already carries its answer. The banner used to decide for itself,
+	// Whether a product counts as stale is L1's question, or LB1's where radarca
+	// isn't read, and `staleProducts` below carries the answer. The banner used to decide for itself,
 	// with one threshold of 3 hours for every product, while the backend holds a
 	// per-product `max_freshness_s` spanning 360 s for the composites to 90,000 s
 	// for max_water_*. A 250-to-1 range behind a single number is wrong in both
@@ -1323,19 +1324,13 @@
 		return `${Math.max(1, Math.round(h * 60))} min`;
 	}
 
-	// Products whose L1 check is currently unhealthy — used to mark options in
-	// the composite picker so a stale one is visible BEFORE it is selected.
-	const unhealthyProducts = $derived.by(() => {
-		const out: Record<string, string> = {};
-		for (const r of sentinel.rollup?.stages?.L1 ?? []) {
-			if (r.status === 'fail' || r.status === 'error') out[r.target] = r.status;
-		}
-		return out;
-	});
+	// Marks options in the composite picker too, so a stale one is visible
+	// BEFORE it is selected.
+	const staleProducts = $derived(unhealthyProducts(sentinel.rollup?.stages));
 
-	/** Declared after unhealthyProducts, which it reads. See the guard above. */
+	/** Declared after staleProducts, which it reads. See the guard above. */
 	const compositeStale = $derived(
-		composite !== 'none' && !!unhealthyProducts[composite]
+		composite !== 'none' && !!staleProducts[composite]
 	);
 
 	const stepLabel = $derived(
@@ -1393,16 +1388,13 @@
 	let siteName = $state('AQPI Sentinel');
 	// Blank until /api/version answers. See the note on FALLBACK_SOURCE.
 	let dataSource = $state('');
-	/**
-	 * What the tilt picker calls the display tier.
-	 *
-	 * Not `dataSource`, which is a hostname meant for the header. The picker
-	 * is offered only where that tier exists, so naming it rather than
-	 * printing its address keeps a 28-character string out of an option label
-	 * narrow enough to clip it.
-	 */
-	const RADARCA_LABEL = 'RadarCA';
 	let hasRadarca = $state(true);
+	let hasRadarDisplay = $state(true);
+	const tiltTitle = $derived(
+		`Processed scan is the backend's own frame for this radar${
+			hasRadarca ? ', the one RadarCA also shows' : ''}, with corrected reflectivity. `
+		+ 'An elevation shows radar-display\'s raw sweep at that angle, uncorrected, '
+		+ 'and drives the time strip on its 7-frame loop.');
 	// The products this deployment publishes, when its ids are not the ones
 	// COMPOSITE_GROUPS below knows. Null keeps that table.
 	let siteProducts = $state<Product[] | null>(null);
@@ -4048,6 +4040,7 @@
 		siteName = site.name;
 		dataSource = site.dataSource;
 		hasRadarca = site.hasRadarca;
+		hasRadarDisplay = site.hasRadarDisplay;
 		siteProducts = site.products;
 		siteProfile = site.profile;
 		// Set before the second prefs pass, so prefsVocabulary() offers this
@@ -4975,12 +4968,12 @@
 								{#each g.options as opt}
 									<!-- Mark products whose L1 check is unhealthy, so a stale
 									     composite is visible BEFORE it's selected. -->
-									<option value={opt.key}>{opt.label}{unhealthyProducts[opt.key] ? '  ⚠ not updating' : ''}</option>
+									<option value={opt.key}>{opt.label}{staleProducts[opt.key] ? '  ⚠ not updating' : ''}</option>
 								{/each}
 							</optgroup>
 						{:else}
 							{#each g.options as opt}
-								<option value={opt.key}>{opt.label}{unhealthyProducts[opt.key] ? '  ⚠ not updating' : ''}</option>
+								<option value={opt.key}>{opt.label}{staleProducts[opt.key] ? '  ⚠ not updating' : ''}</option>
 							{/each}
 						{/if}
 					{/each}
@@ -5057,7 +5050,6 @@
 						: 'bg-[var(--color-faint)]'}"
 				></span>
 				<span class="text-[var(--color-default)]">Terrain</span>
-				<span class="text-[12px] text-[var(--color-faint)]">shaded, 3D</span>
 			</span>
 			<span class="num text-[12px] {terrainOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
 				{terrainOn ? 'ON' : 'OFF'}
@@ -5110,7 +5102,6 @@
 						: 'bg-[var(--color-faint)]'}"
 				></span>
 				<span class="text-[var(--color-default)]">Burn scars</span>
-				<span class="text-[12px] text-[var(--color-faint)]">CAL FIRE</span>
 			</span>
 			<span class="num text-[12px] {burnScarsOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
 				{burnScarsOn ? 'ON' : 'OFF'}
@@ -5180,11 +5171,10 @@
 			     read as the imagery coming from radarca on a deployment that
 			     never fetched it there. 1..4 are radar-display's per-elevation
 			     PPIs.
-			     Gated on hasRadarca: BOTH sources here are the CSU display
-			     stack, so on a deployment with neither, every option in this
+			     Hidden without radar-display, where every elevation in this
 			     control is dead. It listed FLOW's four swept elevations, none
 			     of which it could fetch. -->
-			{#if tiltRadarMeta && hasRadarca}
+			{#if tiltRadarMeta && hasRadarDisplay}
 				<div class="mt-2 flex items-center gap-2">
 					<span class="num text-[12px] text-[var(--color-muted)] uppercase tracking-wider">tilt</span>
 					<select
@@ -5202,7 +5192,7 @@
 								composite = 'none';
 							}
 						}}
-						title={`Processed scan is the backend's own frame for this radar, the one ${RADARCA_LABEL} also shows, with corrected reflectivity. An elevation shows radar-display's raw sweep at that angle, uncorrected, and drives the time strip on its 7-frame loop.`}
+						title={tiltTitle}
 					>
 						<option value={0}>Processed scan</option>
 						{#each tiltRadarMeta.elevations ?? [] as ang, i}
@@ -5315,11 +5305,6 @@
 		>
 			NEXRAD sites
 		</div>
-		<p class="mt-1 text-[12px] leading-tight text-[var(--color-faint)]">
-			Whether {radars.filter((r) => r.kind === 'nexrad').map((r) => r.id).join(', ')}
-			appear in the pane you have selected. Their range rings show only
-			while their imagery is on.
-		</p>
 		<button
 			data-nexrad-sites
 			aria-pressed={nexradSitesOn}

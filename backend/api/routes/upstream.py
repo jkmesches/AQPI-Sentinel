@@ -8,13 +8,13 @@ import datetime as _dt
 import time as _time_mod
 from collections.abc import Awaitable, Callable
 from pathlib import Path as _Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo as _ZoneInfo
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 
 from ...checks.transports import CheckContext  # noqa: TID252  relative, as every import in this module
-from ...config import (NEXRAD_SITES, PRODUCTS,  # noqa: TID252  file convention
+from ...config import (HAS_RADARCA, NEXRAD_SITES, PRODUCTS,  # noqa: TID252  file convention
                        RADAR_FOLDER, SETTINGS, image_path, is_step_named,
                        manifest_rel, moment_to_prefix)
 from ... import fs_products as _fs
@@ -22,6 +22,31 @@ from ... import stream_files as _streams
 from ...errors import humanize_error
 
 router = APIRouter(prefix="/api/upstream")
+
+if TYPE_CHECKING:
+    import httpx
+
+
+async def _radarca_get(
+    ctx: CheckContext, path: str, params: dict[str, str] | None = None
+) -> httpx.Response:
+    """Request one path from radarca, for every route in this module.
+
+    Args:
+        ctx: The request's context, which holds the HTTP client.
+        path: The path on radarca, with its leading slash.
+        params: The query, if any.
+
+    Returns:
+        radarca's response, whatever its status.
+
+    Raises:
+        HTTPException: 404 where this deployment doesn't read radarca.
+    """
+    if not HAS_RADARCA:
+        raise HTTPException(404, "not in the archive, and this deployment doesn't read radarca")
+    response: httpx.Response = await ctx.http.get(f"{SETTINGS.base}{path}", params=params)
+    return response
 
 
 def _product_fetcher(source: str) -> Callable[[], Awaitable[_fs.FsResponse]] | None:
@@ -324,9 +349,8 @@ _XB_TASKS: set[_asyncio.Task[None]] = set()
 
 
 async def _xband_fetch_listing(ctx, folder: str, prefix: str) -> list:
-    r = await ctx.http.get(
-        f"{SETTINGS.base}/api/xbandRadarImages/",
-        params={"radarFolder": folder, "productPrefix": prefix},
+    r = await _radarca_get(
+        ctx, "/api/xbandRadarImages/", {"radarFolder": folder, "productPrefix": prefix}
     )
     if r.status_code != 200:
         raise HTTPException(502, f"upstream xbandRadarImages HTTP {r.status_code}")
@@ -465,9 +489,9 @@ async def _pd_fetch(ctx, details_path: str, product_id: str | None = None) -> li
         except OSError as e:
             raise HTTPException(502, f"backend read failed: {humanize_error(e)}")
     try:
-        pd = await ctx.http.get(
-            f"{SETTINGS.base}/api/productDetail", params={"file": details_path},
-        )
+        pd = await _radarca_get(ctx, "/api/productDetail", {"file": details_path})
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(502, f"Upstream unavailable: {humanize_error(e)}")
     if pd.status_code != 200:
@@ -544,12 +568,17 @@ async def image_by_source(source: str, request: Request):
     Lookup order:
       1. In-memory LRU cache (this process).
       2. Local archive (data/archive + image_index → sha256).
-      3. Upstream radarca (last-resort, populates archive on success).
+      3. Upstream radarca (last-resort, populates archive on success), where
+         this deployment reads it. Otherwise 404.
 
     Returns 502 only if the upstream rotated the file out AND we don't
     have it archived locally."""
     _PROXY_HITS["image_by_source"] += 1
-    body, ct, prov = await _serve_source(request.app, request.app.state.context, source)
+    # Without radarca there is nothing to fetch. A fetch that only fails would
+    # also be shared with the map's own request for the same frame.
+    body, ct, prov = await _serve_source(
+        request.app, request.app.state.context, source, archive_only=not HAS_RADARCA
+    )
     return Response(
         content=body, media_type=ct,
         headers={"cache-control": "public, max-age=300", "x-sentinel-cache": prov},
@@ -658,7 +687,7 @@ async def _fetch_image_upstream(ctx, pool, source: str, fetcher=None,
     """
     if fetcher is None:
         async with _UPSTREAM_SEM:
-            ir = await ctx.http.get(f"{SETTINGS.base}/api/imageData", params={"file": source})
+            ir = await _radarca_get(ctx, "/api/imageData", {"file": source})
         origin_url = f"{SETTINGS.base}/api/imageData?file={source}"
     else:
         ir = await fetcher()
@@ -701,8 +730,9 @@ async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
     asks it for EVERY step in the timeline (31 frames), and before this it
     fetched all of them straight from radarca and decoded each with PIL.
 
-    `fetcher` reads the frame off the mount, for a frame radarca does not
-    serve (the NEXRAD sites). `cache_key` is _frame_key's, for a step-named
+    `fetcher` reads the frame off the mount where there is one, as the map's
+    own request does. The two share one fetch per frame, so a slower source
+    here would hold up the map. `cache_key` is _frame_key's, for a step-named
     frame, and keys this cache as it keys _serve_source's.
     """
     key = cache_key or scan_path
@@ -713,7 +743,7 @@ async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
         body, _ct, _prov = await _serve_source(app, ctx, scan_path, fetcher=fetcher,
                                                cache_key=cache_key)
     except Exception:
-        _activity_cache[key] = 0.0
+        # Not cached, since the frame may be readable a moment later.
         return 0.0
     try:
         import io as _io
@@ -727,57 +757,71 @@ async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
     return ratio
 
 
+async def _product_activity(request: Request, product_id: str) -> list[dict[str, object]]:
+    """Return one entry per step of a product, for step_activity."""
+    if product_id not in PRODUCTS:
+        raise HTTPException(404, f"unknown product: {product_id}")
+    ctx = request.app.state.context
+    steps = await _product_steps_cached(ctx, product_id, manifest_rel(product_id))
+    out: list[dict[str, object]] = []
+    for i, s in enumerate(steps):
+        path = image_path(product_id, s["imageName"])
+        ratio = await _activity_for(
+            request.app, ctx, path, _product_fetcher(path), _frame_key(product_id, path, s)
+        )
+        out.append({"i": i, "ts": s.get("timestamp"), "activity": ratio})
+    return out
+
+
+async def _radar_activity(request: Request, radar: str, moment: str) -> list[dict[str, object]]:
+    """Return one entry per recent frame of a radar, for step_activity."""
+    if not _fs.is_scan_radar(radar):
+        raise HTTPException(404, f"unknown radar: {radar}")
+    ctx = request.app.state.context
+    store = getattr(request.app.state, "store", None)
+    try:
+        frames = await _xband_frames(radar, moment, ctx, store.pool if store else None)
+    except KeyError as e:
+        raise HTTPException(400, f"unknown moment: {moment}") from e
+    out: list[dict[str, object]] = []
+    for i, (ts, source) in enumerate(frames):
+        fetcher = _xband_fs_fetcher(radar, moment, ts, source)
+        ratio = await _activity_for(request.app, ctx, source, fetcher)
+        out.append({"i": i, "ts": ts.isoformat(), "activity": ratio})
+    return out
+
+
 @router.get("/activity")
 async def step_activity(
     request: Request,
     product_id: str | None = None,
     radar: str | None = None,
     moment: str = "Reflectivity",
-    prefix: str | None = None,
-):
-    """Non-empty pixel fraction per step in the current timeline. Used by the
-    map's time strip to draw a tiny "is there weather" sparkline so an operator
-    can tell at a glance whether a flat playback is "no activity" vs "broken
-    pipeline"."""
-    ctx = request.app.state.context
-    out = []
+) -> dict[str, object]:
+    """Return the share of non-empty pixels for each step of the timeline.
 
+    The map's time strip draws it as a small chart, which tells a quiet sky
+    from a broken pipeline.
+
+    Args:
+        request: The request, for the app's context and stores.
+        product_id: The product to measure.
+        radar: The radar to measure, when no product is named.
+        moment: The radar's moment.
+
+    Returns:
+        {n, steps: [{i, ts, activity}]}, where activity runs from 0 to 1.
+
+    Raises:
+        HTTPException: 404 for an unknown product or radar, and 400 for an
+            unknown moment or a request that names neither.
+    """
     if product_id:
-        if product_id not in PRODUCTS:
-            raise HTTPException(404, f"unknown product: {product_id}")
-        cfg = PRODUCTS[product_id]
-        for i, s in enumerate(await _product_steps_cached(ctx, product_id, cfg["details"])):
-            path = image_path(product_id, s["imageName"])
-            out.append({"i": i, "ts": s.get("timestamp"),
-                        "activity": await _activity_for(
-                            request.app, ctx, path,
-                            cache_key=_frame_key(product_id, path, s))})
-    elif radar and radar in NEXRAD_SITES:
-        # Off the mount, since radarca's listing holds no NEXRAD frames.
-        for i, (ts, source) in enumerate(await _nexrad_frames(radar, moment)):
-            out.append({"i": i, "ts": ts.isoformat(),
-                        "activity": await _activity_for(
-                            request.app, ctx, source,
-                            fetcher=_xband_fs_fetcher(radar, moment, ts, source))})
+        out = await _product_activity(request, product_id)
     elif radar:
-        if radar not in RADAR_FOLDER:
-            raise HTTPException(404, f"unknown radar: {radar}")
-        folder = RADAR_FOLDER[radar]
-        if prefix is None:
-            try:
-                prefix = moment_to_prefix(radar, moment)
-            except KeyError:
-                raise HTTPException(400, f"unknown moment: {moment}")
-        _store = getattr(request.app.state, "store", None)
-        for i, fname in enumerate(await _xband_listing_cached(
-                ctx, folder, prefix, _store.pool if _store else None)):
-            ts = _parse_xband_ts(fname)
-            out.append({"i": i,
-                        "ts": ts.isoformat() if ts else None,
-                        "activity": await _activity_for(request.app, ctx, fname)})
+        out = await _radar_activity(request, radar, moment)
     else:
         raise HTTPException(400, "need product_id or radar")
-
     return {"n": len(out), "steps": out}
 
 
@@ -1158,7 +1202,9 @@ async def stream_gauges(request: Request) -> dict[str, object]:
         return _GAUGES_CACHE[0][1]
     ctx = request.app.state.context
     try:
-        r = await ctx.http.get(f"{SETTINGS.base}/data/stream_data.csv")
+        r = await _radarca_get(ctx, "/data/stream_data.csv")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             502, f"Upstream unavailable: {humanize_error(e)}") from e
@@ -1249,7 +1295,9 @@ async def stream_data(
     )
     ctx = request.app.state.context
     try:
-        r = await ctx.http.get(f"{SETTINGS.base}{path}")
+        r = await _radarca_get(ctx, path)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(502, f"Upstream unavailable: {humanize_error(e)}")
     if r.status_code != 200:

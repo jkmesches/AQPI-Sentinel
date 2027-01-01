@@ -132,9 +132,9 @@ async def subjects(request: Request,
     SENTINEL_SSCB_ROOT, and offering it "backend" would produce a row with no
     data that reads as an outage rather than as a misconfiguration.
     """
-    cfg = await load_config(request.app.state.store.pool)
+    cfg = _digest.usable_config(await load_config(request.app.state.store.pool))
     return {
-        "sources":        list(_digest.SOURCES),
+        "sources":        list(_digest.offered_sources()),
         "default_source": cfg.get("default_source")
                           or dict(_digest.DEFAULTS["default_source"]),
         "subjects":       cfg.get("subjects") or {},
@@ -171,7 +171,7 @@ async def get_config(
     Returns:
         The config as the admin page edits it.
     """
-    cfg = await load_config(request.app.state.store.pool)
+    cfg = _digest.usable_config(await load_config(request.app.state.store.pool))
     # The name an empty title falls back to, so the admin page shows it as
     # the placeholder rather than deriving the profile's name a second time
     # and disagreeing with the mail that goes out.

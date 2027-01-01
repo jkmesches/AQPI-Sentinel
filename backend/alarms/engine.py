@@ -21,7 +21,7 @@ import asyncpg
 
 from ..checks.base import HOLD_MET  # noqa: TID252  the package imports relatively throughout
 from ..config import RECORD_ONLY_TRIAL_CHECKS  # noqa: TID252  the package imports relatively throughout
-from ..registry import CHECKS
+from ..registry import CHECKS, DECLINED  # noqa: TID252  the package imports relatively throughout
 
 if TYPE_CHECKING:
     from ..checks.base import CheckResult  # noqa: TID252  the package imports relatively throughout
@@ -74,6 +74,7 @@ class AlarmEngine:
         self._listeners: list[Listener] = []
         # last time we ran the stale-ACKed auto-close sweep
         self._last_autoclose: datetime | None = None
+        self._declined_closed = not DECLINED
 
     async def _patch_smtp_from_settings(self, cfg: AlertsConfig) -> None:
         """Pull canonical SMTP from settings.smtp into ``cfg.smtp``.
@@ -153,8 +154,29 @@ class AlarmEngine:
             # retries from check_runs.
             log.warning("record-only trial start for %s not stored: %s", check_id, e)
 
-    async def start(self):
+    async def _close_declined(self) -> None:
+        """Close the open alarms of checks this deployment has turned off.
+
+        Such a check never runs again, so no pass would ever close its alarm,
+        and the alarm would repeat for good. Each tick calls this until it has
+        worked once.
+        """
+        if self._declined_closed:
+            return
+        try:
+            for alarm in await self.store.list_open_alarms():
+                if alarm["check_id"] in DECLINED:
+                    await self.store.close_alarm(alarm["id"], when=_utcnow())
+                    log.info("alarm %s closed: its check is turned off here", alarm["check_id"])
+        except _DB_ERRORS as e:
+            log.warning("alarms of turned-off checks not closed yet: %s", e)
+            return
+        self._declined_closed = True
+
+    async def start(self) -> None:
+        """Load the trials, close what turned-off checks left open, and start the ticker."""
         await self._seed_trials()
+        await self._close_declined()
         self._ticker_task = asyncio.create_task(self.run(), name="alarm-ticker")
         log.info(
             "alarm engine started — %d routes, %d receivers, sinks=%s",
@@ -335,6 +357,7 @@ class AlarmEngine:
                 pass
 
     async def _tick(self):
+        await self._close_declined()
         rows = await self.store.list_open_alarms()
         now = _utcnow()
 

@@ -75,6 +75,32 @@ class Settings:
     radome_token: str = field(default="", repr=False)
     # The X-bands whose layer3.echo check may alert. The rest are on trial.
     no_echo_alert_radars: frozenset[str] = frozenset()
+    # Whether products and radars are also read from radarca. HAS_RADARCA is
+    # the answer for a deployment, since a profile may have no radarca at all.
+    radarca_enabled: bool = True
+
+
+def _switch(var: str, *, default: bool) -> bool:
+    """Read an on/off environment variable.
+
+    Args:
+        var: The environment variable.
+        default: The value when it is unset or empty.
+
+    Returns:
+        True for 1, true, yes, or on, and False for 0, false, no, or off.
+
+    Raises:
+        ValueError: For any other value, so a typo can't pass for a choice.
+    """
+    v = os.environ.get(var, "").strip().lower()
+    if not v:
+        return default
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{var} must be 1 or 0, got {v!r}")
 
 
 def _opt_path(var: str) -> Path | None:
@@ -191,6 +217,7 @@ def _load() -> Settings:
         no_echo_alert_radars=frozenset(
             os.environ.get("SENTINEL_NO_ECHO_ALERT_RADARS", "").upper().replace(",", " ").split()
         ),
+        radarca_enabled=_switch("SENTINEL_RADARCA_ENABLED", default=True),
     )
 
 
@@ -777,7 +804,14 @@ SPECIAL_TREE_SOURCE: tuple[str, str] = ("CB", "C-band")
 # HTTP. Phrased as a capability rather than `profile == "xqpi"` so a third
 # profile has to state its answer instead of inheriting one by omission —
 # which is how a check that can only ever fail gets shipped.
+#
+# SENTINEL_RADARCA_ENABLED=0 makes it False on a profile that has one.
 HAS_RADARCA: bool = True
+
+# Whether the network has CSU's web servers, radarca and radar-display. It
+# stays True when radarca is turned off: the tilt frames come from
+# radar-display, and RADARCA_SITE_CHECKS still watch radarca's own site.
+HAS_DISPLAY_SERVERS: bool = True
 
 # Human-facing name for this deployment. The frontend had "AQPI Sentinel"
 # hard-coded in four places (the page title, the FAQ heading, the mobile
@@ -875,6 +909,17 @@ RADARCA_ONLY_MODULES: tuple[str, ...] = (
     "layer1_stream",           # 1 stream-canary check
     "layer2_radar",            # 6 per-radar checks + 1 fleet correlation
     "layer3_overlay",          # 1 Playwright overlay parity check
+)
+
+# A radarca check outside those modules.
+RADARCA_ONLY_CHECKS: tuple[str, ...] = ("layer0.origin.episode",)
+
+# The checks that stay when radarca is turned off. They ask whether its web
+# server is up, and no product or radar is judged by them.
+RADARCA_SITE_CHECKS: tuple[str, ...] = (
+    "layer0.origin.alive",
+    "layer0.website.public",
+    "layer0.tls.cert",
 )
 
 # Published-image tree layout, relative to SETTINGS.backend_root. The main archive nests the
@@ -1792,12 +1837,20 @@ if SETTINGS.profile == "xqpi":
     L4_MOSAIC_TARGETS = _xqpi.L4_MOSAIC_TARGETS
     RECORD_ONLY_TRIAL_CHECKS = _xqpi.RECORD_ONLY_TRIAL_CHECKS
     HAS_RADARCA = False
+    HAS_DISPLAY_SERVERS = False
 if SETTINGS.profile not in ("aqpi", "xqpi"):
     # Fail loudly. A typo here would otherwise start a Sentinel that silently
     # monitors the wrong radar network, which is worse than not starting.
     raise ValueError(
         f"unknown SENTINEL_PROFILE {SETTINGS.profile!r} — expected 'aqpi' or 'xqpi'"
     )
+if HAS_RADARCA and not SETTINGS.radarca_enabled:
+    if SETTINGS.backend_root is None:
+        raise ValueError(
+            "SENTINEL_RADARCA_ENABLED=0 needs SENTINEL_BACKEND_ROOT: without the mounted "
+            "archive, radarca is the only source of products and radar images"
+        )
+    HAS_RADARCA = False
 
 # The source line follows the mount, because the profile constant alone is a
 # claim about a deployment it cannot see. The AQPI deployment sets SENTINEL_BACKEND_ROOT,
@@ -1825,7 +1878,9 @@ if _sscb_tag or _sscb_label:
     SPECIAL_TREE_SOURCE = (_sscb_tag or SPECIAL_TREE_SOURCE[0],
                            _sscb_label or SPECIAL_TREE_SOURCE[1])
 
-if SETTINGS.backend_root:
+if HAS_DISPLAY_SERVERS and not HAS_RADARCA:
+    DATA_SOURCE = BACKEND_SOURCE[1]
+elif SETTINGS.backend_root:
     DATA_SOURCE = f"{BACKEND_SOURCE[1]} · {DATA_SOURCE}"
 
 if COMPOSITE_PRODUCT not in PRODUCTS:

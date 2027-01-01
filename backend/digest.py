@@ -182,11 +182,59 @@ DEFAULTS: dict[str, Any] = {
 # changed who gets paged at 03:00.
 
 
-def subject_source(cfg: dict, kind: str, key: str) -> str:
-    """Which signal this subject is reported from."""
+def offered_sources() -> tuple[str, ...]:
+    """Return the signals this deployment can report from."""
+    return SOURCES if HAS_RADARCA else ("backend",)
+
+
+def usable_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Point every saved signal at one this deployment still has.
+
+    Settings saved while radarca was read name it. Without it those rows would
+    have no data, so they come from the files instead. This changes no saved
+    setting, so the old choices return with radarca, unless someone saves the
+    admin page in between.
+
+    Args:
+        cfg: The settings, as stored.
+
+    Returns:
+        A copy to report from and to show in the admin page.
+    """
+    if HAS_RADARCA:
+        return cfg
+    subjects = {
+        name: {k: v for k, v in entry.items() if k != "source"}
+        for name, entry in (cfg.get("subjects") or {}).items()
+        if isinstance(entry, dict)
+    }
+    return {
+        **cfg,
+        "default_source": dict.fromkeys(_FAMILIES, "backend"),
+        "subjects": {name: entry for name, entry in subjects.items() if entry},
+    }
+
+
+def evidence_check_id(kind: str, row: dict[str, Any]) -> str:
+    """Return the check whose history backs one row of the report.
+
+    Args:
+        kind: "radar" or "product".
+        row: A computed row, with its key and the signal it was built from.
+
+    Returns:
+        The check's id. A row built from both signals links to radarca's check.
+    """
+    source = str(row.get("source") or _DEFAULT_SOURCE)
+    return f"{_FAMILIES[kind][source][0]}{row['key']}"
+
+
+def subject_source(cfg: dict[str, Any], kind: str, key: str) -> str:
+    """Return the signal this subject is reported from."""
+    cfg = usable_config(cfg)
     ent = (cfg.get("subjects") or {}).get(f"{kind}:{key}") or {}
     src = ent.get("source") or (cfg.get("default_source") or {}).get(kind)
-    return src if src in SOURCES else "frontend"
+    return str(src) if src in SOURCES else _DEFAULT_SOURCE
 
 
 def subject_shown(cfg: dict, kind: str, key: str) -> bool:
@@ -1162,8 +1210,7 @@ def render_text(data: dict[str, Any], public_url: str = "",
              f"{data['window_label']}")
     L.append("")
 
-    for kind, heading, prefix in (("radar", "RADARS", "layer2.radar."),
-                                  ("product", "PRODUCTS", "layer1.product.")):
+    for kind, heading in (("radar", "RADARS"), ("product", "PRODUCTS")):
         rows = _rows(data, kind)
         if not rows:
             continue
@@ -1189,7 +1236,7 @@ def render_text(data: dict[str, Any], public_url: str = "",
             # otherwise complete.
             L.append(f"  {subject_title(kind, r['key'])}")
             L.append(f"    {spark(r['buckets'])}  {av:>6}  {r['description']}")
-            url = evidence_url(public_url, f"{prefix}{r['key']}", r["key"], since, until)
+            url = evidence_url(public_url, evidence_check_id(kind, r), r["key"], since, until)
             if url:
                 L.append(f"    {url}")
         L.append("")
@@ -1514,17 +1561,15 @@ def render_html(data: dict[str, Any], public_url: str = "", *,
         trim_blocks=True, lstrip_blocks=True,
     )
     env.globals.update(bar_cells=bar_cells, avail_color=avail_color,
-                       evidence_url=evidence_url)
+                       evidence_url=evidence_url, evidence_check_id=evidence_check_id)
     sections = []
-    for kind, heading, prefix in (("radar", "Radars", "layer2.radar."),
-                                  ("product", "Products", "layer1.product.")):
+    for kind, heading in (("radar", "Radars"), ("product", "Products")):
         rows = _rows(data, kind)
         if not rows:
             continue
         # Every subject, healthy ones included — see the note in render_text.
         sections.append({
             "heading": heading,
-            "prefix":  prefix,
             "kind":    kind,
             "rows":    rows,
         })

@@ -21,13 +21,13 @@
 	}: Props = $props();
 
 	const layers = $derived([
-		{ overlay: 'rivers', name: 'Rivers', note: 'USGS', on: rivers,
+		{ overlay: 'rivers', name: 'Rivers', on: rivers,
 			set: (v: boolean) => { rivers = v; } },
-		{ overlay: 'reservoirs', name: 'Dams', note: 'sized by storage', on: dams,
+		{ overlay: 'reservoirs', name: 'Dams', on: dams,
 			set: (v: boolean) => { dams = v; } },
-		{ overlay: 'stream_gauges', name: 'Stream gauges', note: 'NWM · USGS', on: gauges,
+		{ overlay: 'stream_gauges', name: 'Stream gauges', on: gauges,
 			set: (v: boolean) => { gauges = v; } },
-		{ overlay: 'watersheds', name: 'Watersheds', note: 'HUC-8', on: watersheds,
+		{ overlay: 'watersheds', name: 'Watersheds', on: watersheds,
 			set: (v: boolean) => { watersheds = v; } }
 	].filter((l) => (overlays as readonly string[]).includes(l.overlay)));
 	const onCount = $derived(layers.filter((l) => l.on).length);
@@ -91,7 +91,6 @@
 				<span class="flex items-center gap-2">
 					{@render marker(layer.overlay, layer.on)}
 					<span class="text-[var(--color-default)]">{layer.name}</span>
-					<span class="text-[12px] text-[var(--color-faint)]">{layer.note}</span>
 				</span>
 				<span class="num text-[12px] {layer.on ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
 					{layer.on ? 'ON' : 'OFF'}

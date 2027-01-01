@@ -80,14 +80,12 @@ export interface SiteMap {
 	profile: string;
 	/** What this deployment calls itself, e.g. "AQPI Sentinel". */
 	name: string;
-	/** What the header names as the data source. */
+	/** The data source, for an exported map's credit and the phone's About line. */
 	dataSource: string;
-	/**
-	 * Whether there is an HTTP display tier in front of the data. False means
-	 * no radarca AND no radar-display, so controls fed by either — the tilt
-	 * elevation picker — have nothing behind them and are hidden.
-	 */
+	/** Whether this deployment reads products and radars from radarca. */
 	hasRadarca: boolean;
+	/** Whether radar-display's elevations can be offered on the map. */
+	hasRadarDisplay: boolean;
 	/** Whether servers push their vitals here, which the Servers page shows. */
 	hasServers: boolean;
 	/**
@@ -287,7 +285,8 @@ export async function resolveHomeView(
 ): Promise<SiteMap> {
 	const miss: SiteMap = {
 		profile: PROFILE_UNKNOWN,
-		name: FALLBACK_NAME, dataSource: FALLBACK_SOURCE, hasRadarca: true, hasServers: false,
+		name: FALLBACK_NAME, dataSource: FALLBACK_SOURCE, hasRadarca: true,
+		hasRadarDisplay: true, hasServers: false,
 		products: null, compositeProduct: '', home: fallback, overlays: ALL_OVERLAYS,
 		compExtent: null, compExtentProvisional: [], momentPrefixes: null,
 		productUnits: null
@@ -325,6 +324,9 @@ export async function resolveHomeView(
 			dataSource: typeof body?.data_source === 'string' && body.data_source
 				? body.data_source : FALLBACK_SOURCE,
 			hasRadarca: body?.has_radarca !== false,
+			// A backend older than this field had both or neither.
+			hasRadarDisplay: typeof body?.has_radar_display === 'boolean'
+				? body.has_radar_display : body?.has_radarca !== false,
 			hasServers: body?.has_servers === true,
 			compositeProduct: typeof body?.composite_product === 'string'
 				? body.composite_product : '',

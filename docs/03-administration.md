@@ -681,6 +681,8 @@ looks like an outage rather than like a misconfiguration. CBAND is
 the live example: it has no LB2 check unless `SENTINEL_SSCB_ROOT`
 is set, because it does not live under the X-band trees.
 
+Where radarca is turned off, only `backend files` is offered, and a row saved with another source reports from the files. See [Running without radarca](07-deployment-profiles.md#running-without-radarca).
+
 > Unchecking a subject removes it from the **report** only. Its
 > checks keep running, its alarms keep firing and it stays on the
 > timeline.

@@ -61,6 +61,8 @@ services:
       # prevent, arriving instead through an unset one.
       SENTINEL_PROFILE: ${SENTINEL_PROFILE:-aqpi}
       SENTINEL_BASE:   ${SENTINEL_BASE:-https://radarca.engr.colostate.edu}
+      # 0 stops reading radarca, which needs SENTINEL_BACKEND_ROOT.
+      SENTINEL_RADARCA_ENABLED: ${SENTINEL_RADARCA_ENABLED:-1}
       SENTINEL_API_HOST: 0.0.0.0
       SENTINEL_API_PORT: 8000
       SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-INFO}

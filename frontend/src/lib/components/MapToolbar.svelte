@@ -218,11 +218,6 @@
 				</div>
 				<!-- One size for all of them together. Each overlay with its own
 				     size control is a console whose overlays never agree. -->
-				<p class="mt-1 text-[12px] leading-tight text-[var(--color-faint)]">
-					How large the legend, compass, display bar, cursor readout,
-					and the map's own pins, dots, and names are drawn, in
-					every pane.
-				</p>
 				<div
 					class="mt-2 flex gap-px overflow-hidden rounded-sm border border-[var(--color-border-strong)]"
 				>
@@ -254,10 +249,6 @@
 				>
 					Layer opacity
 				</div>
-				<p class="mt-1 text-[12px] leading-tight text-[var(--color-faint)]">
-					How hard each raster layer is painted in the pane you have
-					selected. The three stack on the same ground.
-				</p>
 				<div data-settings-slot class="mt-2"></div>
 		</div>
 	</div>

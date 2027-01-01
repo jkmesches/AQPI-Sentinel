@@ -45,4 +45,4 @@ VERIFY YOURSELF
     {{ url }}
 {% endfor %}{% endif %}{% endif %}
 
-— AQPI Sentinel · technical stage: {{ stage }}
+{{ site_name }} · technical stage: {{ stage }}

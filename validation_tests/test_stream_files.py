@@ -435,7 +435,7 @@ def test_without_an_archive_radarca_is_asked(
     asked: list[str] = []
 
     class Radarca:
-        async def get(self, url: str) -> SimpleNamespace:
+        async def get(self, url: str, **_: object) -> SimpleNamespace:
             asked.append(url)
             return SimpleNamespace(status_code=200, json=lambda: {"headers": ["COMID"]})
 

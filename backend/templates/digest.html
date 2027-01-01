@@ -62,7 +62,7 @@
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                class="card" style="background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;">
           {% for r in sec.rows %}
-          {% set url = evidence_url(public_url, sec.prefix ~ r.key, r.key, d.since, d.until) %}
+          {% set url = evidence_url(public_url, evidence_check_id(sec.kind, r), r.key, d.since, d.until) %}
           <tr><td style="padding:14px 16px;{% if not loop.last %}border-bottom:1px solid #e5e7eb;{% endif %}" class="rule">
 
             <!-- name + bars + availability, one row that never needs to collapse -->

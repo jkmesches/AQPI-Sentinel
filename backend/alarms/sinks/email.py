@@ -22,7 +22,13 @@ from urllib.parse import quote
 import aiosmtplib
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from ...config import SETTINGS
+from ...config import (  # noqa: TID252  file convention
+    DATA_SOURCE,
+    HAS_RADARCA,
+    RADARCA_SITE_CHECKS,
+    SETTINGS,
+    SITE_NAME,
+)
 from .base import SinkResult
 
 log = logging.getLogger(__name__)
@@ -39,6 +45,10 @@ _env = Environment(
 # Where the check happened — used to synthesize "verify yourself" links
 # pointing at the upstream API endpoints. Same value the checks scrape.
 _UPSTREAM = SETTINGS.base.rstrip("/")
+
+# The checks that read the mounted archive where radarca isn't read. The others
+# watch the network, this host, and other servers.
+_ARCHIVE_CHECKS = ("layer1.", "layer2.", "layer3.", "layer4.")
 
 
 from ...stages import stage_descriptor as _stage_descriptor, stage_tech as _stage_tech
@@ -196,7 +206,8 @@ def _build_ctx(alarm: dict, route: Any, step_idx: int,
             what = "The xbandRadarImages or radar-status endpoint didn't respond cleanly."
 
     # -------- L3 overlay parity -------------------------------------
-    elif check_id.startswith("layer3."):
+    # The processing checks share the "layer3." prefix and read no page.
+    elif check_id.startswith("layer3.overlay."):
         verify_urls.append(("rendered dashboard", f"{_UPSTREAM}/public"))
         if rpl.get("overlay_ts"):
             observed.append(("UI overlay ts", str(rpl["overlay_ts"])))
@@ -208,8 +219,13 @@ def _build_ctx(alarm: dict, route: Any, step_idx: int,
     elif check_id.startswith("layer4."):
         src = rpl.get("source")
         if src:
-            verify_urls.append(("captured PNG (upstream)",
-                                f"{_UPSTREAM}/api/imageData?file={quote(src, safe='/')}"))
+            if HAS_RADARCA:
+                verify_urls.append(
+                    (
+                        "captured PNG (upstream)",
+                        f"{_UPSTREAM}/api/imageData?file={quote(src, safe='/')}",
+                    )
+                )
             if SETTINGS.public_url:
                 captured_image_url = (f"{SETTINGS.public_url}/api/upstream/image_by_source.png"
                                       f"?source={quote(src, safe='')}")
@@ -237,14 +253,30 @@ def _build_ctx(alarm: dict, route: Any, step_idx: int,
     if status_at_open == "error":
         exc_name = rpl.get("exception") or "Exception"
         exc_msg = rpl.get("message") or alarm.get("message") or ""
+        asks_radarca = HAS_RADARCA or check_id in RADARCA_SITE_CHECKS
+        if asks_radarca:
+            causes = (
+                "Most common causes: a transient DNS "
+                "hiccup or local-network blip, or an upstream service "
+                "outage. If the issue persists across consecutive cycles "
+                "and the URLs below are reachable from your browser, "
+                "escalate to upstream."
+            )
+        elif check_id.startswith(_ARCHIVE_CHECKS):
+            causes = (
+                "Most common causes: the mounted archive didn't answer in time, "
+                "or a file changed while it was read. If the issue persists "
+                "across consecutive cycles, check the mount."
+            )
+        else:
+            causes = (
+                "If the issue persists across consecutive cycles, check that "
+                "what it watches answers from Sentinel's host."
+            )
         what = (
             f"The check failed before reaching the upstream data — "
             f"{exc_name}: {exc_msg}. No checks against the response "
-            f"ran for this cycle. Most common causes: a transient DNS "
-            f"hiccup or local-network blip, or an upstream service "
-            f"outage. If the issue persists across consecutive cycles "
-            f"and the URLs below are reachable from your browser, "
-            f"escalate to upstream."
+            f"ran for this cycle. {causes}"
         )
         # Observed values from the per-check branch are meaningless on
         # an error — clear them so the email doesn't dangle a
@@ -255,7 +287,7 @@ def _build_ctx(alarm: dict, route: Any, step_idx: int,
         verify_urls = [
             ("upstream reachability (radar-status)", f"{_UPSTREAM}/api/radar-status/"),
             ("upstream root", _UPSTREAM),
-        ]
+        ] if asks_radarca else []
 
     # -------- Dashboard link --------------------------------------------
     dashboard_url = None
@@ -281,6 +313,8 @@ def _build_ctx(alarm: dict, route: Any, step_idx: int,
         short_line = short_line[:87] + "…"
 
     return {
+        "site_name":           SITE_NAME,
+        "data_source":         DATA_SOURCE,
         "check_id":            check_id,
         "target":              target,
         "stage":               stage,                 # canonical ID (L0…L4-T1T2)
