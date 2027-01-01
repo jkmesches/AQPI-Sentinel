@@ -122,6 +122,69 @@ export function exportLayout(
 	};
 }
 
+/** A pinned probe as the map shows it, in CSS pixels from the map's corner. */
+export interface PinMark {
+	label: string;
+	value: string | null;
+	x: number;
+	y: number;
+}
+
+/** Where one probe goes in the exported image, in its pixels. */
+export interface ExportPin {
+	x: number;
+	y: number;
+	/** Image pixels per pixel of the on-screen mark. */
+	scale: number;
+	text: string;
+	box: Box;
+}
+
+/** The text size of a probe's reading, before scaling. */
+export const PIN_FONT_PX = 12;
+
+const PIN_GAP = 14;
+const PIN_BOX_HEIGHT = 18;
+const PIN_PADDING = 5;
+
+/**
+ * Place the pinned probes in the exported image.
+ *
+ * They are HTML over the map, so its canvas doesn't hold them.
+ *
+ * @param marks The probes on screen.
+ * @param map Where the map goes in the image.
+ * @param screenWidth The map's width on screen, in CSS pixels.
+ * @param uiScale The reader's element size.
+ * @param measure Returns a text's width at PIN_FONT_PX.
+ * @returns One entry per probe. A reading goes left of its ring where it would
+ *   run past the map's right edge.
+ */
+export function exportPins(
+	marks: readonly PinMark[],
+	map: Box,
+	screenWidth: number,
+	uiScale: number,
+	measure: (text: string) => number
+): ExportPin[] {
+	// The canvas has more pixels than the page on a dense screen.
+	const ratio = screenWidth > 0 ? map.width / screenWidth : 1;
+	const scale = ratio * uiScale;
+	return marks.map((mark) => {
+		const text = `${mark.label} ${mark.value ?? '—'}`;
+		const x = map.x + mark.x * ratio;
+		const y = map.y + mark.y * ratio;
+		const width = (measure(text) + 2 * PIN_PADDING) * scale;
+		const height = PIN_BOX_HEIGHT * scale;
+		const gap = PIN_GAP * scale;
+		const fits = x + gap + width <= map.x + map.width;
+		return {
+			x, y, scale, text,
+			box: { x: fits ? x + gap : x - gap - width, y: y - height / 2, width, height }
+		};
+	});
+}
+
 /**
  * What the caption says.
  *

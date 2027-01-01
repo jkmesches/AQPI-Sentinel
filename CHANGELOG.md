@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pinned probes show in an exported map image.** Their rings and readings were left out. A reading too close to the right edge goes to the left of its ring.
+
 ## [0.23.0] - 2027-01-01
 
 ### Added

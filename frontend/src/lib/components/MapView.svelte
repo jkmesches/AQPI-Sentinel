@@ -64,7 +64,8 @@
 	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
 	import {
-		exportCaption, exportFileName, exportLayout, type Box as ExportBox
+		exportCaption, exportFileName, exportLayout, exportPins, PIN_FONT_PX,
+		type Box as ExportBox, type ExportPin
 	} from '$lib/map/exportImage';
 	interface Props {
 		/** 0 is the primary pane, which owns the shared chrome. */
@@ -705,6 +706,43 @@
 	}
 
 	/**
+	 * Draw one pinned probe into the exported image, as the map shows it.
+	 *
+	 * @param ctx Where to draw.
+	 * @param pin The probe and its place.
+	 * @param color Reads one of the theme's colors by name.
+	 */
+	function drawExportPin(
+		ctx: CanvasRenderingContext2D, pin: ExportPin, color: (name: string) => string
+	): void {
+		const ring = (width: number, stroke: string) => {
+			ctx.beginPath();
+			ctx.arc(pin.x, pin.y, 7 * pin.scale, 0, 2 * Math.PI);
+			ctx.lineWidth = width * pin.scale;
+			ctx.strokeStyle = stroke;
+			ctx.stroke();
+		};
+		ring(3.5, color('--color-canvas'));
+		ring(1.5, color('--color-accent'));
+		ctx.beginPath();
+		ctx.arc(pin.x, pin.y, 1.5 * pin.scale, 0, 2 * Math.PI);
+		ctx.fillStyle = color('--color-accent');
+		ctx.fill();
+
+		const { x, y, width, height } = pin.box;
+		ctx.fillStyle = color('--color-canvas');
+		ctx.fillRect(x, y, width, height);
+		ctx.lineWidth = pin.scale;
+		ctx.strokeStyle = color('--color-border-strong');
+		ctx.strokeRect(x, y, width, height);
+		ctx.fillStyle = color('--color-bright');
+		ctx.font = `${PIN_FONT_PX * pin.scale}px ui-monospace, monospace`;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.fillText(pin.text, x + width / 2, y + height / 2);
+	}
+
+	/**
 	 * Compose the exported image and hand it to the browser.
 	 *
 	 * Reads the map canvas directly, which needs `preserveDrawingBuffer`
@@ -746,6 +784,13 @@
 			ctx.fillRect(0, 0, out.width, out.height);
 			ctx.drawImage(src, layout.map.x, layout.map.y,
 				layout.map.width, layout.map.height);
+
+			ctx.font = `${PIN_FONT_PX}px ui-monospace, monospace`;
+			const styles = getComputedStyle(map.getContainer());
+			for (const pin of exportPins(pinMarks, layout.map, mapSize().width, uiScale,
+				(text) => ctx.measureText(text).width)) {
+				drawExportPin(ctx, pin, (name) => styles.getPropertyValue(name).trim());
+			}
 
 			const caption = exportCaption({
 				site: siteName,

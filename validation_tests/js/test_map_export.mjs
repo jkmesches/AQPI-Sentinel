@@ -39,7 +39,7 @@ const VIEW = {
 
 export function runTests(mod) {
   const {
-    exportLayout, exportCaption, exportFileName, legendRange,
+    exportLayout, exportCaption, exportFileName, exportPins, legendRange,
     PADDING, FOOTER_HEIGHT, LEGEND_MAX_WIDTH, LEGEND_WIDTH_FRACTION
   } = mod;
   const failures = [];
@@ -188,6 +188,31 @@ export function runTests(mod) {
     check('it ends at the highest', r.hi === 80, String(r.hi));
     check('an empty ramp has no range',
       legendRange({ ...RAMP, stops: [] }).hi === 0);
+  }
+
+  console.log('\nthe pinned probes are in the picture:');
+  {
+    const marks = [
+      { label: 'A', value: '32.5 dBZ', x: 100, y: 50 },
+      { label: 'B', value: null, x: 590, y: 200 }
+    ];
+    const measure = (text) => text.length * 7;
+    // A 600 px wide map on a screen with two pixels per CSS pixel.
+    const { map } = exportLayout(1200, 800, true);
+    const [a, b] = exportPins(marks, map, 600, 1, measure);
+    check('a probe is at the same spot of the map',
+      a.x === map.x + 200 && a.y === map.y + 100, `${a.x}, ${a.y}`);
+    check('it says what the map says', a.text === 'A 32.5 dBZ', a.text);
+    check('a probe with nothing to read says so', b.text === 'B —', b.text);
+    check('its reading is beside its ring', a.box.x > a.x + 7 * a.scale);
+    check('a reading at the right edge moves to the other side',
+      b.box.x + b.box.width < b.x - 7 * b.scale);
+    check('every reading holds its text inside the map',
+      [a, b].every((p) => p.box.width >= measure(p.text) * p.scale
+        && p.box.x >= map.x && p.box.x + p.box.width <= map.x + map.width));
+    const big = exportPins(marks, map, 600, 1.5, measure)[0];
+    check('the element size applies', big.scale === 3 && a.scale === 2);
+    check('no probes, nothing drawn', exportPins([], map, 600, 1, measure).length === 0);
   }
 
   if (failures.length) {
