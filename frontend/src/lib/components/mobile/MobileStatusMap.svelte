@@ -18,10 +18,7 @@
 	import { radarStatusByTarget, radarStatusOf } from '$lib/radarStatus';
 	import { frameExtent } from '$lib/radarGeo';
 
-	// Stadia styles — same as desktop MapView. Theme-locked at mount.
-	const STYLE_LIGHT = 'https://tiles.stadiamaps.com/styles/alidade_smooth.json';
-	const STYLE_DARK = 'https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json';
-
+	import { basemapUrl, tuneBasemap } from '$lib/map/basemap';
 
 	interface RadarMeta {
 		id: string; lat: number; lon: number; range_m: number;
@@ -417,9 +414,11 @@
 			maplibregl = (mod as any).default ?? mod;
 			await import('maplibre-gl/dist/maplibre-gl.css');
 
+			// The theme is fixed here, and a later change shows on the next visit.
+			const mapTheme = theme.resolved;
 			map = new maplibregl.Map({
 				container: mapDiv,
-				style: theme.resolved === 'light' ? STYLE_LIGHT : STYLE_DARK,
+				style: basemapUrl(mapTheme),
 				center: site.home.center,
 				zoom: site.home.zoom,
 				bearing: defaultBearing(radars),
@@ -430,6 +429,7 @@
 				cooperativeGestures: false
 			});
 			map.on('load', () => {
+				tuneBasemap(map, mapTheme);
 				refreshRadars();
 				styleReady = true;
 			});

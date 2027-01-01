@@ -58,12 +58,12 @@ const loadRivers = cachedLoader(RIVERS_URL);
 const loadDams = cachedLoader(DAMS_URL);
 
 /** Theme-keyed colors, kept beside the layer that paints with them. */
-const WATERSHED_LINE = { light: '#3f6478', dark: '#5a8aa0' };
-const WATERSHED_TEXT = { light: '#4c6a7a', dark: '#86a5b3' };
-const RIVER_LINE = { light: '#3d83ad', dark: '#4c8db3' };
-const RIVER_TEXT = { light: '#1d5f86', dark: '#8fc3df' };
-const DAM_RING = { light: '#7a4b12', dark: '#e0b070' };
-const DAM_TEXT = { light: '#6b410f', dark: '#e8c493' };
+const WATERSHED_LINE = { light: '#3d3a66', dark: '#5a8aa0' };
+const WATERSHED_TEXT = { light: '#3d3a66', dark: '#86a5b3' };
+const RIVER_LINE = { light: '#1f6fb5', dark: '#4c8db3' };
+const RIVER_TEXT = { light: '#0d4a80', dark: '#8fc3df' };
+const DAM_RING = { light: '#6b2f06', dark: '#e0b070' };
+const DAM_TEXT = { light: '#5a2a08', dark: '#e8c493' };
 const HALO = { light: PALETTE.light.canvas, dark: PALETTE.dark.canvas };
 
 const pick = (table: Record<Theme, string>, t: Theme) => table[t];

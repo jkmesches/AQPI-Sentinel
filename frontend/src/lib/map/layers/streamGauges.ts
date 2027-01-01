@@ -21,9 +21,9 @@ export const GAUGES_URL = '/api/upstream/stream_gauges';
 /** The status that marks a site whose observations are fetched. */
 export const LIVE_STATUS = 'R';
 
-const LIVE_FILL = { light: '#0a6f9b', dark: '#6ec2e0' };
-const BASIC_FILL = { light: '#5d8aa8', dark: '#6e8aa0' };
-const LABEL = { light: '#0b4f6c', dark: '#b5dcec' };
+const LIVE_FILL = { light: '#07507f', dark: '#6ec2e0' };
+const BASIC_FILL = { light: '#45708f', dark: '#6e8aa0' };
+const LABEL = { light: '#083f60', dark: '#b5dcec' };
 const STROKE = { light: PALETTE.light.canvas, dark: PALETTE.dark.canvas };
 
 /** One site, as the backend reports it. */

@@ -558,7 +558,7 @@ Android (Chrome / Edge / Samsung Internet) has no such requirement
 ## 8. Stadia Maps tiles
 
 The dashboard map uses Stadia Maps' free tier with their
-`alidade_smooth` (light) and `alidade_smooth_dark` (dark) styles. No
+`outdoors` (light) and `alidade_smooth_dark` (dark) styles. No
 API key is baked into the codebase.
 
 Stadia's free tier works **with a domain allowlist** — they check

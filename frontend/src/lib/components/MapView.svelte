@@ -58,6 +58,7 @@
 		buildIndex, MAX_HITS, searchEntries, stepHit, type SearchEntry
 	} from '$lib/map/search';
 	import { PlaceLists, listOf, placePopupHtml } from '$lib/map/searchPlaces';
+	import { basemapUrl, tuneBasemap } from '$lib/map/basemap';
 	import { damPopupHtml, type DamProps } from '$lib/map/damPopup';
 	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
@@ -1485,9 +1486,7 @@
 	}
 	const isActive = (id: string) => activeRadars.includes(id);
 
-	const STYLE_DARK = 'https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json';
-	const STYLE_LIGHT = 'https://tiles.stadiamaps.com/styles/alidade_smooth.json';
-	const styleUrl = () => (theme.resolved === 'light' ? STYLE_LIGHT : STYLE_DARK);
+	const styleUrl = () => basemapUrl(theme.resolved);
 	// The projection, the 5-minute snap and the GetMap builder live in
 	// $lib/map/nexrad, where a runner can reach them. Both the TIME rule and
 	// the Mercator latitude term look right while being wrong, and neither
@@ -3383,6 +3382,7 @@
 
 	function addBaseSourcesAndLayers(t: 'light' | 'dark') {
 		if (!map) return;
+		tuneBasemap(map, t);
 		map.addSource('ranges', { type: 'geojson', data: rangesGeo() });
 		map.addLayer({
 			id: 'range-fill',
