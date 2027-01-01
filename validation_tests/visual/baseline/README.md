@@ -31,6 +31,8 @@ A second capture taken right after agreed with this one on 27 states. It
 lost `02-composite-nowcast` on both tries, because the deployment's
 nowcast was failing its freshness check at the time and no frame loaded.
 
+It was replaced a third time on 2027-01-01, from v0.22.0. State 25 is the rivers now, since the terrain has one switch and state 24 shows it in 3D. The rivers, the dams, and the map labels are new layers, and the C-band range ring draws only while that radar is selected (`a3e8346`). This capture has the dark theme's colors, where the one before had the light theme's. A second capture taken at the same time agreed on all 28 states.
+
 Compare the current code against it:
 
 ```bash

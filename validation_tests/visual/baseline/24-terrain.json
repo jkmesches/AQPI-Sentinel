@@ -15,9 +15,9 @@
   "nexrad": false,
   "opacity": 0.8,
   "reservoirs": false,
+  "rivers": false,
   "streamGauges": false,
   "terrain": true,
-  "terrain3D": false,
   "tiltEl": 0,
   "v": 1,
   "watersheds": false
@@ -29,7 +29,7 @@
     -122.6,
     37.95
    ],
-   "pitch": 0,
+   "pitch": 50,
    "zoom": 7.2
   },
   "layerOrder": [
@@ -98,7 +98,7 @@
    "comp-overlay-layer": {
     "id": "comp-overlay-layer",
     "layout": {
-     "visibility": "visible"
+     "visibility": "none"
     },
     "paint": {
      "raster-fade-duration": 0,
@@ -110,10 +110,10 @@
    "hillshade-layer": {
     "id": "hillshade-layer",
     "paint": {
-     "hillshade-accent-color": "#202020",
+     "hillshade-accent-color": "#0a0a0a",
      "hillshade-exaggeration": 0.55,
-     "hillshade-highlight-color": "#ffffff",
-     "hillshade-shadow-color": "#3a3a3a"
+     "hillshade-highlight-color": "#3a3a3a",
+     "hillshade-shadow-color": "#000000"
     },
     "source": "terrain-dem",
     "type": "hillshade"
@@ -186,8 +186,8 @@
      ]
     },
     "paint": {
-     "text-color": "#1c1f1c",
-     "text-halo-color": "#ffffff",
+     "text-color": "#e3e8e1",
+     "text-halo-color": "#0a<AGE>",
      "text-halo-width": 1.2
     },
     "source": "radars",
@@ -209,7 +209,7 @@
       5.5,
       4
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": 1
     },
     "source": "radars",
@@ -218,7 +218,7 @@
    "range-fill": {
     "id": "range-fill",
     "layout": {
-     "visibility": "visible"
+     "visibility": "none"
     },
     "paint": {
      "fill-color": [
@@ -233,7 +233,7 @@
    "range-stroke": {
     "id": "range-stroke",
     "layout": {
-     "visibility": "visible"
+     "visibility": "none"
     },
     "paint": {
      "line-color": [
@@ -310,7 +310,7 @@
    },
    "ranges": {
     "data": {
-     "featureCount": 6,
+     "featureCount": 5,
      "propertyKeys": [
       "active",
       "color",
@@ -351,6 +351,7 @@
    "overlayBuilds": {
     "burnScars": 1,
     "reservoirs": 1,
+    "rivers": 1,
     "streamGauges": 1,
     "terrain": 1,
     "watersheds": 1
@@ -361,17 +362,20 @@
    "prefsReady": true,
    "profile": "aqpi",
    "reservoirsOn": false,
+   "riversOn": false,
    "stepCount": 31,
    "stepIdx": 30,
    "stepsDropped": 0,
    "stepsFor": "comp_ref",
    "streamGaugesOn": false,
-   "terrain3DOn": false,
    "terrainOn": true,
    "tiltEl": 0,
    "watershedsOn": false
   },
-  "terrain": null
+  "terrain": {
+   "exaggeration": 1.2,
+   "source": "terrain-dem"
+  }
  },
  "unstableOrder": false,
  "volatile": [

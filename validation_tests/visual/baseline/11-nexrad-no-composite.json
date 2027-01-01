@@ -15,9 +15,9 @@
   "nexrad": true,
   "opacity": 0.8,
   "reservoirs": false,
+  "rivers": false,
   "streamGauges": false,
   "terrain": false,
-  "terrain3D": false,
   "tiltEl": 0,
   "v": 1,
   "watersheds": false
@@ -171,8 +171,8 @@
      ]
     },
     "paint": {
-     "text-color": "#1c1f1c",
-     "text-halo-color": "#ffffff",
+     "text-color": "#e3e8e1",
+     "text-halo-color": "#0a<AGE>",
      "text-halo-width": 1.2
     },
     "source": "radars",
@@ -194,7 +194,7 @@
       5.5,
       4
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": 1
     },
     "source": "radars",
@@ -295,7 +295,7 @@
    },
    "ranges": {
     "data": {
-     "featureCount": 6,
+     "featureCount": 5,
      "propertyKeys": [
       "active",
       "color",
@@ -326,6 +326,7 @@
    "overlayBuilds": {
     "burnScars": 1,
     "reservoirs": 1,
+    "rivers": 1,
     "streamGauges": 1,
     "terrain": 1,
     "watersheds": 1
@@ -336,12 +337,12 @@
    "prefsReady": true,
    "profile": "aqpi",
    "reservoirsOn": false,
+   "riversOn": false,
    "stepCount": 18,
    "stepIdx": 17,
    "stepsDropped": 0,
    "stepsFor": "",
    "streamGaugesOn": false,
-   "terrain3DOn": false,
    "terrainOn": false,
    "tiltEl": 0,
    "watershedsOn": false

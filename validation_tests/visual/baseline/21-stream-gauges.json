@@ -1,7 +1,7 @@
 {
  "counts": {
-  "layers": 60,
-  "ours": 7,
+  "layers": 61,
+  "ours": 8,
   "sources": 4
  },
  "name": "21-stream-gauges",
@@ -15,9 +15,9 @@
   "nexrad": false,
   "opacity": 0.8,
   "reservoirs": false,
+  "rivers": false,
   "streamGauges": true,
   "terrain": false,
-  "terrain3D": false,
   "tiltEl": 0,
   "v": 1,
   "watersheds": false
@@ -90,6 +90,7 @@
    "range-fill",
    "range-stroke",
    "stream-gauge-marker",
+   "stream-gauge-label",
    "radar-halo",
    "radar-point",
    "radar-label"
@@ -175,8 +176,8 @@
      ]
     },
     "paint": {
-     "text-color": "#1c1f1c",
-     "text-halo-color": "#ffffff",
+     "text-color": "#e3e8e1",
+     "text-halo-color": "#0a<AGE>",
      "text-halo-width": 1.2
     },
     "source": "radars",
@@ -198,7 +199,7 @@
       5.5,
       4
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": 1
     },
     "source": "radars",
@@ -255,6 +256,49 @@
     "source": "ranges",
     "type": "line"
    },
+   "stream-gauge-label": {
+    "id": "stream-gauge-label",
+    "layout": {
+     "symbol-sort-key": [
+      "case",
+      [
+       "==",
+       [
+        "get",
+        "status"
+       ],
+       "R"
+      ],
+      0,
+      1
+     ],
+     "text-field": [
+      "get",
+      "name"
+     ],
+     "text-font": [
+      "Stadia Regular"
+     ],
+     "text-justify": "auto",
+     "text-max-width": 11,
+     "text-radial-offset": 0.8,
+     "text-size": 12,
+     "text-variable-anchor": [
+      "left",
+      "right",
+      "top",
+      "bottom"
+     ]
+    },
+    "minzoom": 11,
+    "paint": {
+     "text-color": "#b5dcec",
+     "text-halo-color": "#0a<AGE>",
+     "text-halo-width": 1.3
+    },
+    "source": "stream-gauges",
+    "type": "symbol"
+   },
    "stream-gauge-marker": {
     "id": "stream-gauge-marker",
     "paint": {
@@ -268,8 +312,8 @@
        ],
        "R"
       ],
-      "#0a6f9b",
-      "#5d8aa8"
+      "#6ec2e0",
+      "#6e8aa0"
      ],
      "circle-opacity": [
       "case",
@@ -297,7 +341,7 @@
       5.5,
       3
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": [
       "case",
       [
@@ -359,7 +403,7 @@
    },
    "ranges": {
     "data": {
-     "featureCount": 6,
+     "featureCount": 5,
      "propertyKeys": [
       "active",
       "color",
@@ -374,7 +418,11 @@
      "featureCount": 468,
      "propertyKeys": [
       "comid",
-      "status"
+      "kind",
+      "name",
+      "siteNo",
+      "status",
+      "tidal"
      ],
      "type": "FeatureCollection"
     },
@@ -401,6 +449,7 @@
    "overlayBuilds": {
     "burnScars": 1,
     "reservoirs": 1,
+    "rivers": 1,
     "streamGauges": 1,
     "terrain": 1,
     "watersheds": 1
@@ -411,12 +460,12 @@
    "prefsReady": true,
    "profile": "aqpi",
    "reservoirsOn": false,
+   "riversOn": false,
    "stepCount": 31,
    "stepIdx": 30,
    "stepsDropped": 0,
    "stepsFor": "comp_ref",
    "streamGaugesOn": true,
-   "terrain3DOn": false,
    "terrainOn": false,
    "tiltEl": 0,
    "watershedsOn": false

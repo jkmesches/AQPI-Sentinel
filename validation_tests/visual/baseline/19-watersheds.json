@@ -1,8 +1,8 @@
 {
  "counts": {
-  "layers": 60,
-  "ours": 7,
-  "sources": 4
+  "layers": 61,
+  "ours": 8,
+  "sources": 5
  },
  "name": "19-watersheds",
  "prefs": {
@@ -15,9 +15,9 @@
   "nexrad": false,
   "opacity": 0.8,
   "reservoirs": false,
+  "rivers": false,
   "streamGauges": false,
   "terrain": false,
-  "terrain3D": false,
   "tiltEl": 0,
   "v": 1,
   "watersheds": true
@@ -90,6 +90,7 @@
    "range-fill",
    "range-stroke",
    "watershed-line",
+   "watershed-label",
    "radar-halo",
    "radar-point",
    "radar-label"
@@ -175,8 +176,8 @@
      ]
     },
     "paint": {
-     "text-color": "#1c1f1c",
-     "text-halo-color": "#ffffff",
+     "text-color": "#e3e8e1",
+     "text-halo-color": "#0a<AGE>",
      "text-halo-width": 1.2
     },
     "source": "radars",
@@ -198,7 +199,7 @@
       5.5,
       4
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": 1
     },
     "source": "radars",
@@ -255,12 +256,42 @@
     "source": "ranges",
     "type": "line"
    },
+   "watershed-label": {
+    "id": "watershed-label",
+    "layout": {
+     "text-field": [
+      "get",
+      "NAME"
+     ],
+     "text-font": [
+      "Stadia Regular"
+     ],
+     "text-letter-spacing": 0.14,
+     "text-max-width": 9,
+     "text-padding": 8,
+     "text-size": 12,
+     "text-transform": "uppercase"
+    },
+    "maxzoom": 12,
+    "minzoom": 7.5,
+    "paint": {
+     "text-color": "#86a5b3",
+     "text-halo-color": "#0a<AGE>",
+     "text-halo-width": 1.2
+    },
+    "source": "watershed-names",
+    "type": "symbol"
+   },
    "watershed-line": {
     "id": "watershed-line",
     "paint": {
-     "line-color": "#3f6478",
-     "line-opacity": 0.4,
-     "line-width": 0.7
+     "line-color": "#5a8aa0",
+     "line-dasharray": [
+      4,
+      2
+     ],
+     "line-opacity": 0.5,
+     "line-width": 0.8
     },
     "source": "watersheds",
     "type": "line"
@@ -309,11 +340,21 @@
    },
    "ranges": {
     "data": {
-     "featureCount": 6,
+     "featureCount": 5,
      "propertyKeys": [
       "active",
       "color",
       "id"
+     ],
+     "type": "FeatureCollection"
+    },
+    "type": "geojson"
+   },
+   "watershed-names": {
+    "data": {
+     "featureCount": 84,
+     "propertyKeys": [
+      "NAME"
      ],
      "type": "FeatureCollection"
     },
@@ -351,6 +392,7 @@
    "overlayBuilds": {
     "burnScars": 1,
     "reservoirs": 1,
+    "rivers": 1,
     "streamGauges": 1,
     "terrain": 1,
     "watersheds": 1
@@ -361,12 +403,12 @@
    "prefsReady": true,
    "profile": "aqpi",
    "reservoirsOn": false,
+   "riversOn": false,
    "stepCount": 31,
    "stepIdx": 30,
    "stepsDropped": 0,
    "stepsFor": "comp_ref",
    "streamGaugesOn": false,
-   "terrain3DOn": false,
    "terrainOn": false,
    "tiltEl": 0,
    "watershedsOn": true

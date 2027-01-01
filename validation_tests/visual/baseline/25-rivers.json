@@ -1,10 +1,10 @@
 {
  "counts": {
-  "layers": 60,
-  "ours": 7,
-  "sources": 4
+  "layers": 61,
+  "ours": 8,
+  "sources": 5
  },
- "name": "25-terrain-3d",
+ "name": "25-rivers",
  "prefs": {
   "activeRadars": [],
   "burnScarYears": 2,
@@ -15,9 +15,9 @@
   "nexrad": false,
   "opacity": 0.8,
   "reservoirs": false,
+  "rivers": true,
   "streamGauges": false,
-  "terrain": true,
-  "terrain3D": true,
+  "terrain": false,
   "tiltEl": 0,
   "v": 1,
   "watersheds": false
@@ -86,10 +86,11 @@
    "place_country_other",
    "place_country_major",
    "place-continent",
-   "hillshade-layer",
    "comp-overlay-layer",
    "range-fill",
    "range-stroke",
+   "river-line",
+   "river-label",
    "radar-halo",
    "radar-point",
    "radar-label"
@@ -98,7 +99,7 @@
    "comp-overlay-layer": {
     "id": "comp-overlay-layer",
     "layout": {
-     "visibility": "none"
+     "visibility": "visible"
     },
     "paint": {
      "raster-fade-duration": 0,
@@ -106,17 +107,6 @@
     },
     "source": "comp-overlay",
     "type": "raster"
-   },
-   "hillshade-layer": {
-    "id": "hillshade-layer",
-    "paint": {
-     "hillshade-accent-color": "#202020",
-     "hillshade-exaggeration": 0.55,
-     "hillshade-highlight-color": "#ffffff",
-     "hillshade-shadow-color": "#3a3a3a"
-    },
-    "source": "terrain-dem",
-    "type": "hillshade"
    },
    "radar-halo": {
     "id": "radar-halo",
@@ -186,8 +176,8 @@
      ]
     },
     "paint": {
-     "text-color": "#1c1f1c",
-     "text-halo-color": "#ffffff",
+     "text-color": "#e3e8e1",
+     "text-halo-color": "#0a<AGE>",
      "text-halo-width": 1.2
     },
     "source": "radars",
@@ -209,7 +199,7 @@
       5.5,
       4
      ],
-     "circle-stroke-color": "#ffffff",
+     "circle-stroke-color": "#0a<AGE>",
      "circle-stroke-width": 1
     },
     "source": "radars",
@@ -218,7 +208,7 @@
    "range-fill": {
     "id": "range-fill",
     "layout": {
-     "visibility": "none"
+     "visibility": "visible"
     },
     "paint": {
      "fill-color": [
@@ -233,7 +223,7 @@
    "range-stroke": {
     "id": "range-stroke",
     "layout": {
-     "visibility": "none"
+     "visibility": "visible"
     },
     "paint": {
      "line-color": [
@@ -264,6 +254,143 @@
      ]
     },
     "source": "ranges",
+    "type": "line"
+   },
+   "river-label": {
+    "filter": [
+     "all",
+     [
+      "has",
+      "name"
+     ],
+     [
+      ">=",
+      [
+       "get",
+       "order"
+      ],
+      [
+       "step",
+       [
+        "zoom"
+       ],
+       6,
+       8,
+       5,
+       9,
+       4,
+       10,
+       3,
+       11,
+       1
+      ]
+     ]
+    ],
+    "id": "river-label",
+    "layout": {
+     "symbol-placement": "line",
+     "symbol-sort-key": [
+      "-",
+      0,
+      [
+       "get",
+       "order"
+      ]
+     ],
+     "symbol-spacing": 190,
+     "text-field": [
+      "get",
+      "name"
+     ],
+     "text-font": [
+      "Stadia Italic"
+     ],
+     "text-letter-spacing": 0.06,
+     "text-max-angle": 55,
+     "text-padding": 6,
+     "text-size": [
+      "interpolate",
+      [
+       "linear"
+      ],
+      [
+       "get",
+       "order"
+      ],
+      3,
+      12,
+      7,
+      14
+     ]
+    },
+    "paint": {
+     "text-color": "#8fc3df",
+     "text-halo-color": "#0a<AGE>",
+     "text-halo-width": 1.4
+    },
+    "source": "river-names",
+    "type": "symbol"
+   },
+   "river-line": {
+    "filter": [
+     ">=",
+     [
+      "get",
+      "order"
+     ],
+     [
+      "step",
+      [
+       "zoom"
+      ],
+      6,
+      7,
+      5,
+      8,
+      4,
+      9,
+      3,
+      10,
+      1
+     ]
+    ],
+    "id": "river-line",
+    "layout": {
+     "line-cap": "round",
+     "line-join": "round"
+    },
+    "paint": {
+     "line-color": "#4c8db3",
+     "line-opacity": 0.85,
+     "line-width": [
+      "interpolate",
+      [
+       "linear"
+      ],
+      [
+       "zoom"
+      ],
+      7,
+      [
+       "*",
+       [
+        "get",
+        "order"
+       ],
+       0.22
+      ],
+      12,
+      [
+       "*",
+       [
+        "get",
+        "order"
+       ],
+       0.5
+      ]
+     ]
+    },
+    "source": "rivers",
     "type": "line"
    }
   },
@@ -310,7 +437,7 @@
    },
    "ranges": {
     "data": {
-     "featureCount": 6,
+     "featureCount": 5,
      "propertyKeys": [
       "active",
       "color",
@@ -320,15 +447,26 @@
     },
     "type": "geojson"
    },
-   "terrain-dem": {
-    "attribution": "Terrain: AWS / Mapzen Open Data",
-    "encoding": "terrarium",
-    "maxzoom": 15,
-    "tileSize": 256,
-    "tiles": [
-     "https://s3.amazonaws.com/elevation-tiles-prod/v2/terrarium/{z}/{x}/{y}.png"
-    ],
-    "type": "raster-dem"
+   "river-names": {
+    "data": {
+     "featureCount": 5249,
+     "propertyKeys": [
+      "order"
+     ],
+     "type": "FeatureCollection"
+    },
+    "tolerance": 10,
+    "type": "geojson"
+   },
+   "rivers": {
+    "data": {
+     "featureCount": 5249,
+     "propertyKeys": [
+      "order"
+     ],
+     "type": "FeatureCollection"
+    },
+    "type": "geojson"
    }
   },
   "state": {
@@ -351,6 +489,7 @@
    "overlayBuilds": {
     "burnScars": 1,
     "reservoirs": 1,
+    "rivers": 1,
     "streamGauges": 1,
     "terrain": 1,
     "watersheds": 1
@@ -361,20 +500,17 @@
    "prefsReady": true,
    "profile": "aqpi",
    "reservoirsOn": false,
+   "riversOn": true,
    "stepCount": 31,
    "stepIdx": 30,
    "stepsDropped": 0,
    "stepsFor": "comp_ref",
    "streamGaugesOn": false,
-   "terrain3DOn": true,
-   "terrainOn": true,
+   "terrainOn": false,
    "tiltEl": 0,
    "watershedsOn": false
   },
-  "terrain": {
-   "exaggeration": 1.2,
-   "source": "terrain-dem"
-  }
+  "terrain": null
  },
  "unstableOrder": false,
  "volatile": [
