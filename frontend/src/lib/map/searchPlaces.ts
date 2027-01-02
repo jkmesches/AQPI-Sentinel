@@ -7,7 +7,7 @@
  */
 import { BURN_SCAR_YEARS_MAX } from '$lib/mapPrefs';
 import { ALARM_DATE, burnScarWindow } from './burnScars';
-import { cameraSite } from './cameras';
+import { cameraSite, hasVideo } from './cameras';
 import { svgEsc } from './gaugeChart';
 import { DAMS_URL, WATERSHEDS_URL } from './layers/geography';
 import { burnScarUrl } from './layers/burnScars';
@@ -172,7 +172,30 @@ export function gaugePlaces(sites: readonly GaugeSite[]): SearchEntry[] {
 }
 
 /**
- * List the places with a camera, which can also be found by the cameras' ids.
+ * The ways people write a road's number, by how a camera's place writes it.
+ *
+ * Each has only the names of its own class, or "US 12" would find SR 121.
+ */
+const STATE_ROUTE = ['SR', 'State Route', 'CA', 'Highway', 'Hwy', 'Route'];
+const ROAD_WORDS: Readonly<Record<string, readonly string[]>> = {
+	US: ['US', 'Highway', 'Hwy', 'Route'],
+	SR: STATE_ROUTE,
+	// The signs on SR 37 say "Highway".
+	Highway: STATE_ROUTE,
+	I: ['I', 'Interstate', 'Highway', 'Hwy', 'Freeway']
+};
+
+/** Write out the numbered roads in a text in each way, with and without a space. */
+function roadNames(place: string): string[] {
+	return [...place.matchAll(/\b(US|SR|I|Highway)[ -](\d+)\b/g)].flatMap(([, road, n]) =>
+		ROAD_WORDS[road].flatMap((word) => [`${word} ${n}`, `${word}${n}`]));
+}
+
+/**
+ * List the places with a camera.
+ *
+ * They can also be found by the cameras' ids, the towns and roads nearby, the
+ * owner, and the words for a camera.
  *
  * @param cameras The camera list.
  * @returns One entry per place.
@@ -182,9 +205,15 @@ export function cameraPlaces(cameras: GeoJSON.FeatureCollection): SearchEntry[] 
 		const at = pointOf(f);
 		const site = cameraSite(f.properties);
 		if (!at || !site.name) return [];
+		const near = text(f.properties?.near).split(',').map((n) => n.trim()).filter(Boolean);
 		return [{
 			id: `camera-${i}`, name: site.name, kind: 'camera', ...at,
-			aliases: site.views.map((view) => view.id), detail: site.owner || undefined,
+			aliases: site.views.map((view) => view.id),
+			hints: [...near, ...roadNames(`${site.name}, ${near.join(', ')}`), site.owner,
+				...(hasVideo(site) ? ['video'] : [])],
+			phrases: ['cameras', 'webcams', 'cctv', 'live feeds', 'live cameras', 'traffic cameras',
+				'traffic cams', ...(hasVideo(site) ? ['live video'] : [])],
+			detail: [near[0], site.owner].filter(Boolean).join(' · ') || undefined,
 			zoom: 13, overlay: 'cameras', props: f.properties ?? {}
 		}];
 	});

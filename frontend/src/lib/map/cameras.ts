@@ -14,7 +14,15 @@ export interface CameraView {
 	name: string;
 	/** Where its newest picture is. The address stays and the picture changes. */
 	url: string;
+	/** A small copy of the picture, for its age, where the owner has one. */
+	thumb?: string;
+	/** Its live stream, for the few cameras that have one that plays. */
+	video?: string;
 }
+
+/** Whether an optional address is absent or one to load over HTTPS. */
+const isOptionalUrl = (value: unknown): boolean =>
+	value === undefined || (typeof value === 'string' && value.startsWith('https://'));
 
 /** A place with one or more cameras. */
 export interface CameraSite {
@@ -26,8 +34,25 @@ export interface CameraSite {
 const isView = (entry: unknown): entry is CameraView => {
 	const v = entry as Partial<CameraView> | null;
 	return typeof v?.id === 'string' && typeof v.name === 'string'
-		&& typeof v.url === 'string' && v.url.startsWith('https://');
+		&& typeof v.url === 'string' && v.url.startsWith('https://')
+		&& isOptionalUrl(v.thumb) && isOptionalUrl(v.video);
 };
+
+/**
+ * Tell whether a place's cameras may send a card in place of a picture.
+ *
+ * @param site The place.
+ * @returns True for Caltrans's. See `isUnavailableCard`.
+ */
+export const hasCards = (site: CameraSite): boolean => site.owner === 'Caltrans';
+
+/**
+ * Tell whether a place has live video.
+ *
+ * @param site The place.
+ * @returns True if one of its cameras has a stream.
+ */
+export const hasVideo = (site: CameraSite): boolean => site.views.some((v) => !!v.video);
 
 /**
  * Read a place from the properties of its marker.
@@ -61,12 +86,15 @@ export function cameraPopupHtml(site: CameraSite): string {
 	const views = site.views.map((view) => {
 		const label = [site.name, view.name].filter(Boolean).join(', ');
 		const name = view.name ? `<span>${svgEsc(view.name)}</span>` : '';
+		const video = view.video
+			? `<video aria-label="${svgEsc(label)}, live" controls muted playsinline hidden></video>`
+			: '';
 		return `<div class="camera-view" data-camera="${svgEsc(view.id)}">`
 			+ `<a href="${svgEsc(view.url)}" target="_blank" rel="noopener noreferrer"`
 			+ ` aria-label="${svgEsc(label)}, full size">`
-			+ `<img alt="${svgEsc(label)}" hidden></a>`
+			+ `<img alt="${svgEsc(label)}" hidden></a>${video}`
 			+ `<div class="camera-line">${name}<span class="gauge-muted" data-camera-status>`
-			+ 'loading…</span></div></div>';
+			+ 'loading…</span><span class="sr-only" role="status" data-camera-news></span></div></div>';
 	}).join('');
 	return `<div class="gauge-popup camera-popup"><div class="gauge-title">${svgEsc(site.name)}</div>`
 		+ `<div class="gauge-muted">${svgEsc(site.owner)}</div>`

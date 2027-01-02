@@ -438,9 +438,11 @@ python -m pytest validation_tests/test_fetch_cameras.py
 node validation_tests/js/run_map_cameras.mjs
 ```
 
-The script leaves out a USGS camera that hasn't sent a picture for 14 days and a Caltrans camera that isn't in service, and it names them. It also names the working USGS cameras in the region that the list doesn't have. Cameras with the same place name share one marker, and each then needs a view name, such as "upstream".
+The script leaves out a USGS camera that hasn't sent a picture for 14 days and a Caltrans camera that isn't in service, and it names them. It also names the working USGS cameras in the region that the list doesn't have. Cameras with the same place name share one marker, and each then needs a view name, such as "upstream". A new place also needs its towns, roads, and waters in `NEAR`, which the search box finds it by.
 
-The ids come from [Caltrans's camera list](https://cwwp2.dot.ca.gov/data/d4/cctv/cctvStatusD04.json) for the Bay Area (District 4), where an id is the first word of `locationName`, and from [USGS's camera service](https://api.waterdata.usgs.gov/docs/nims/). Caltrans keeps a broken camera in service and sends a "Temporarily Unavailable" card as its picture. The map recognizes the card by its colors, in `isUnavailableCard` in `frontend/src/lib/map/cameras.ts`. If such cards start to show on the map, Caltrans has changed their look.
+The ids come from [Caltrans's camera list](https://cwwp2.dot.ca.gov/data/d4/cctv/cctvStatusD04.json) for the Bay Area (District 4), where an id is the first word of `locationName`, and from [USGS's camera service](https://api.waterdata.usgs.gov/docs/nims/). Caltrans keeps a broken camera in service and sends a "Temporarily Unavailable" card as its picture. The map recognizes the card by its colors, in `isUnavailableCard` in `frontend/src/lib/map/cameras.ts`. If such cards start to show on the map, Caltrans has changed their look, and `is_unavailable_card` in `backend/camera_archive/files.py` needs the same change.
+
+The script also writes `backend/reference/saved_cameras.json`, the cameras whose pictures the backend can save ([Camera Pictures](11-camera-pictures.md)). Commit both files together. Set `video=True` on a Caltrans camera only after its stream has played in a browser, since its list has streams that are gone, damaged, or say "No video".
 
 ### Edit detection thresholds
 

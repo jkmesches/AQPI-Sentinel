@@ -61,6 +61,7 @@
 	import { basemapUrl, swapBasemap, tuneBasemap } from '$lib/map/basemap';
 	import { MarkerSizes } from '$lib/map/markerSize';
 	import { damPopupHtml, type DamProps } from '$lib/map/damPopup';
+	import CameraControls from './CameraControls.svelte';
 	import HydrologyControls from './HydrologyControls.svelte';
 	import type { Ramp } from '$lib/map/ramps/invert';
 	import {
@@ -139,6 +140,13 @@
 		 * dock's own tabs say which.
 		 */
 		inDock?: boolean;
+		/**
+		 * Whether the toolbar's search box is this pane's.
+		 *
+		 * It is the box of the pane the dock drives, also while the dock
+		 * is closed.
+		 */
+		hasSearch?: boolean;
 	}
 	let {
 		pane = 0,
@@ -153,7 +161,8 @@
 		sharedCursor = $bindable(null),
 		sharedPins = $bindable([]),
 		uiScale = DEFAULT_UI_SCALE,
-		inDock = false
+		inDock = false,
+		hasSearch = false
 	}: Props = $props();
 
 	/** Whether this pane owns the time strip, the prefs and the address bar. */
@@ -216,7 +225,7 @@
 		ensureTerrainSource, removeTerrainSourceIfUnused, terrainLayer
 	} from '$lib/map/layers/terrain';
 	import { burnScarsLayer } from '$lib/map/layers/burnScars';
-	import { CAMERA_LAYER, CAMERA_PATH, camerasLayer } from '$lib/map/layers/cameras';
+	import { CAMERA_LAYER, camerasLayer } from '$lib/map/layers/cameras';
 	import { GAUGE_LAYER, LIVE_STATUS, streamGaugesLayer } from '$lib/map/layers/streamGauges';
 	import {
 		frameExtent, isSelectable, radarPointsGeo, radarRangesGeo, rangeSpanDeg,
@@ -241,6 +250,9 @@
 	}
 
 	let mapDiv: HTMLDivElement;
+	/** The map's size in CSS pixels, which limits a camera's popup in `app.css`. */
+	let mapWidth = $state(0);
+	let mapHeight = $state(0);
 	let map: maplibregl.Map | undefined;
 	let resizeObs: ResizeObserver | undefined;
 	let radars = $state<RadarMeta[]>([]);
@@ -362,6 +374,8 @@
 	const gaugeLayer = streamGaugesLayer(fetch,
 		{ onShown: (ranked) => { gaugesRanked = ranked; } });
 
+	const cameraLayer = camerasLayer({ get profile() { return siteProfile; } });
+
 	// The overlays that the registry owns.
 	//
 	// Watersheds and reservoirs shared one `refreshGeography`, and the
@@ -381,7 +395,7 @@
 			years: () => burnScarYears,
 			onLoaded: (through) => { burnScarThrough = through; }
 		}),
-		camerasLayer({ get profile() { return siteProfile; } })
+		cameraLayer
 	];
 
 	/** Whether each overlay should be on, by module id. */
@@ -892,7 +906,7 @@
 				duration: 800
 			});
 			// The flight puts the place in the middle, where a picture doesn't fit below it.
-			if (entry.kind === 'camera') map.once('moveend', keepPopupInView);
+			if (entry.kind === 'camera') fitPopupWhenStill();
 		}
 		searchOpen = false;
 		searchText = '';
@@ -3589,7 +3603,19 @@
 		};
 	});
 	$effect(() => {
-		if (camerasOn) return () => markerName.clear();
+		if (!camerasOn) {
+			// An open one would go on asking for pictures.
+			if (popupCameras && placePopup?.isOpen()) placePopup.remove();
+			return;
+		}
+		const stop = whileVisible(() => {
+			const m = map;
+			if (m) void cameraLayer.refresh(m, () => map === m && styleReady && !mapDead);
+		}, 60_000);
+		return () => {
+			stop();
+			markerName.clear();
+		};
 	});
 
 	/** The gauge that the open popup is about, if it is about one. */
@@ -3667,6 +3693,19 @@
 		if (x !== 0 || y !== 0) map.panBy([x, y], { duration: 300 });
 	}
 
+	/**
+	 * Bring the open popup into view when the map's flight is over.
+	 *
+	 * For a reader who wants less motion the flight is a jump, which is over
+	 * before this is called.
+	 */
+	function fitPopupWhenStill(): void {
+		const popup = placePopup;
+		const fit = (): void => { if (popup === placePopup && popup?.isOpen()) keepPopupInView(); };
+		if (map?.isMoving()) map.once('moveend', fit);
+		else fit();
+	}
+
 	/** Stops the open popup's pictures. Removing the map doesn't close its popups. */
 	let stopCameras: (() => void) | null = null;
 
@@ -3681,7 +3720,6 @@
 		element.querySelector<HTMLElement>('.maplibregl-popup-close-button')
 			?.focus({ preventScroll: true });
 		popupCameras = site.name;
-		element.style.setProperty('--map-height', `${mapDiv?.clientHeight ?? 0}px`);
 		keepPopupInView();
 		const stop = watchCameras(element, site);
 		stopCameras = stop;
@@ -4744,6 +4782,10 @@
 		     are set on the canvas, so this has to win over them. -->
 		<div
 			bind:this={mapDiv}
+			bind:clientWidth={mapWidth}
+			bind:clientHeight={mapHeight}
+			style:--map-width="{mapWidth}px"
+			style:--map-height="{mapHeight}px"
 			class="h-full w-full [&_.maplibregl-canvas-container]:!cursor-none [&_canvas]:!cursor-none"
 		></div>
 		{#if compare}
@@ -5026,18 +5068,19 @@
 	     Drawn in the toolbar rather than in the dock, because finding a
 	     place moves the camera and the cameras are locked together, so
 	     it is the console's control and not one pane's. The pane that
-	     fills the dock owns it, for the same reason that pane owns the
-	     product picker. -->
-	{#if inDock}
+	     the dock drives owns it, for the same reason that pane owns the
+	     product picker, and it stays while the dock is closed. -->
+	{#if hasSearch}
 		<div
 			use:portal={'[data-toolbar-search-slot]'}
-			class="relative w-[min(20rem,38vw)]"
+			class="relative w-[min(21rem,41vw)]"
 		>
 			<input
 				bind:this={searchInput}
 				data-place-search
 				type="search"
-				placeholder={hasOverlay('rivers') ? 'find a river, lake, dam, gauge, or radar'
+				placeholder={hasOverlay('cameras') ? 'find a river, lake, dam, gauge, camera, or radar'
+					: hasOverlay('rivers') ? 'find a river, lake, dam, gauge, or radar'
 					: 'find a radar or burn scar'}
 				aria-label="Find a place on the map"
 				class="w-full rounded-sm border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] text-[var(--color-bright)] placeholder:text-[var(--color-faint)] focus:border-[var(--color-info)] focus:outline-none"
@@ -5090,8 +5133,8 @@
 					{/if}
 					{#if searchMatches.length > searchHits.length}
 						<div class="border-t border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-muted)]">
-							{searchMatches.length - searchHits.length} more. Add a word, such as the
-							watershed, to narrow the list.
+							{searchMatches.length - searchHits.length} more. Add a word, such as a town
+							or a watershed, to narrow the list.
 						</div>
 					{/if}
 					{#if searchMissing.length > 0}
@@ -5203,26 +5246,7 @@
 			flowKey={gaugesRanked}
 		/>
 		{#if hasOverlay('cameras')}
-		<button
-			class="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
-			onclick={() => (camerasOn = !camerasOn)}
-			aria-pressed={camerasOn}
-			data-cameras
-		>
-			<span class="flex items-center gap-2">
-				<svg
-					viewBox="0 0 20 14" width="17" height="12" aria-hidden="true"
-					class="-mx-1 shrink-0 {camerasOn
-						? 'text-[var(--color-camera)]' : 'text-[var(--color-faint)]'}"
-				>
-					<path d={CAMERA_PATH} fill="currentColor" />
-				</svg>
-				<span class="text-[var(--color-default)]">Cameras</span>
-			</span>
-			<span class="num text-[12px] {camerasOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
-				{camerasOn ? 'ON' : 'OFF'}
-			</span>
-		</button>
+		<CameraControls bind:on={camerasOn} />
 		{/if}
 		<div class="px-3 pt-2 pb-1">
 			<span class="label">Land</span>

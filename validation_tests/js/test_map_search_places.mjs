@@ -56,6 +56,35 @@ export async function runTests({ places, dams, search, scars, data }) {
       check(`"${query}" finds a ${kind}`, hit?.kind === kind && hit.name.includes(name),
         `${hit?.kind}: ${hit?.name}`);
     }
+    const camerasFor = (q) => search.searchEntries(index, q, Infinity)
+      .map((h) => h.entry).filter((e) => e.kind === 'camera').map((e) => e.name);
+    const shown = all.places.filter((p) => p.kind === 'camera').length;
+    check('there are cameras to find', shown > 30, String(shown));
+    for (const query of ['camera', 'cameras', 'webcam', 'live feed', 'cctv', 'traffic camera']) {
+      check(`"${query}" lists all the cameras`, camerasFor(query).length === shown,
+        String(camerasFor(query).length));
+    }
+    const withVideo = all.places.filter((p) => p.kind === 'camera'
+      && p.props.views.some((v) => v.video)).map((p) => p.name).sort();
+    for (const query of ['video', 'live video', 'camera video']) {
+      check(`"${query}" lists the cameras with live video only`, withVideo.length > 0
+        && camerasFor(query).sort().join() === withVideo.join(), camerasFor(query).join('; '));
+    }
+    for (const [query, name] of [['caltrans', 'Lucky Drive'], ['hwy 37', 'Atherton'],
+      ['sr37', 'SR 121'], ['highway 101', 'Manzanita'], ['i880', 'Coyote Creek'],
+      ['state route 37', 'Atherton'], ['ca 84', 'Dumbarton'], ['interstate 580', 'San Rafael'],
+      ['novato', 'Atherton'], ['mill valley', 'Manzanita'], ['san jose camera', 'Guadalupe'],
+      ['livermore', 'Altamont'], ['delta camera', 'Rio Vista']]) {
+      check(`"${query}" finds the camera at ${name}`,
+        camerasFor(query).some((n) => n.includes(name)), camerasFor(query).join('; '));
+    }
+    for (const [query, what] of [['us 12', 'a road of another kind'],
+      ['interstate 37', 'a state route as an interstate'], ['live oak', 'a town called Oakley']]) {
+      check(`"${query}" doesn't find ${what}`, camerasFor(query).length === 0,
+        camerasFor(query).join('; '));
+    }
+    check('a creek by the town\'s name is before a camera in the town',
+      first('novato').name === 'Novato Creek', first('novato').name);
     check('nothing is missing', all.missing.length === 0, all.missing.join());
     check('each entry can be flown to', index.length === all.places.length,
       `${index.length} of ${all.places.length}`);

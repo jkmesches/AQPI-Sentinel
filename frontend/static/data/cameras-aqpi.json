@@ -5,6 +5,7 @@
    "type": "Feature",
    "properties": {
     "name": "Manzanita, US 101 at SR 1",
+    "near": "Mill Valley, Sausalito, Tam Junction, Richardson Bay",
     "owner": "Caltrans",
     "views": [
      {
@@ -26,6 +27,7 @@
    "type": "Feature",
    "properties": {
     "name": "Marin City, US 101",
+    "near": "Sausalito, Mill Valley",
     "owner": "Caltrans",
     "views": [
      {
@@ -47,6 +49,7 @@
    "type": "Feature",
    "properties": {
     "name": "Lucky Drive, US 101",
+    "near": "Corte Madera, Larkspur, Greenbrae",
     "owner": "Caltrans",
     "views": [
      {
@@ -68,6 +71,7 @@
    "type": "Feature",
    "properties": {
     "name": "San Rafael, I-580 at Francisco Boulevard",
+    "near": "San Rafael, Canal district",
     "owner": "Caltrans",
     "views": [
      {
@@ -89,6 +93,7 @@
    "type": "Feature",
    "properties": {
     "name": "Highway 37 at Atherton Avenue",
+    "near": "Novato, Black Point, Petaluma River",
     "owner": "Caltrans",
     "views": [
      {
@@ -110,12 +115,14 @@
    "type": "Feature",
    "properties": {
     "name": "Highway 37 at SR 121",
+    "near": "Sonoma, Sears Point, Tolay Creek",
     "owner": "Caltrans",
     "views": [
      {
       "id": "TV136",
       "name": "",
-      "url": "https://cwwp2.dot.ca.gov/data/d4/cctv/image/tv136sr37sr121/tv136sr37sr121.jpg"
+      "url": "https://cwwp2.dot.ca.gov/data/d4/cctv/image/tv136sr37sr121/tv136sr37sr121.jpg",
+      "video": "https://wzmedia.dot.ca.gov/D4/W37_JEO_JCT_121.stream/playlist.m3u8"
      }
     ]
    },
@@ -131,6 +138,7 @@
    "type": "Feature",
    "properties": {
     "name": "Dumbarton Bridge, west approach",
+    "near": "Menlo Park, East Palo Alto, SR 84",
     "owner": "Caltrans",
     "views": [
      {
@@ -152,6 +160,7 @@
    "type": "Feature",
    "properties": {
     "name": "US 101 near San Francisquito Creek",
+    "near": "Palo Alto, East Palo Alto, Embarcadero Road",
     "owner": "Caltrans",
     "views": [
      {
@@ -173,6 +182,7 @@
    "type": "Feature",
    "properties": {
     "name": "I-880 at Coyote Creek",
+    "near": "Fremont, Milpitas, SR 262",
     "owner": "Caltrans",
     "views": [
      {
@@ -193,13 +203,84 @@
   {
    "type": "Feature",
    "properties": {
+    "name": "US 101 at Woodside Road",
+    "near": "Redwood City, SR 84, Redwood Creek",
+    "owner": "Caltrans",
+    "views": [
+     {
+      "id": "TV429",
+      "name": "",
+      "url": "https://cwwp2.dot.ca.gov/data/d4/cctv/image/tv429us101northofsr84woodsideroad/tv429us101northofsr84woodsideroad.jpg",
+      "video": "https://wzmedia.dot.ca.gov/D4/S101_NOF_84_Woodside_Rd.stream/playlist.m3u8"
+     }
+    ]
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -122.22067,
+     37.4918
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SR 92 at Foster City Boulevard",
+    "near": "Foster City, San Mateo, San Mateo Bridge",
+    "owner": "Caltrans",
+    "views": [
+     {
+      "id": "TVE01",
+      "name": "",
+      "url": "https://cwwp2.dot.ca.gov/data/d4/cctv/image/tve01sr92justwestoffostercityblvd/tve01sr92justwestoffostercityblvd.jpg",
+      "video": "https://wzmedia.dot.ca.gov/D4/E92_JWO_Foster_City_Bl.stream/playlist.m3u8"
+     }
+    ]
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -122.27849,
+     37.56008
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "SR 237 at North First Street",
+    "near": "Alviso, San Jose, Milpitas",
+    "owner": "Caltrans",
+    "views": [
+     {
+      "id": "TVC98",
+      "name": "",
+      "url": "https://cwwp2.dot.ca.gov/data/d4/cctv/image/tvc98sr237northfirststreet/tvc98sr237northfirststreet.jpg",
+      "video": "https://wzmedia.dot.ca.gov/D4/W237_at_N_First_Street.stream/playlist.m3u8"
+     }
+    ]
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -121.95977,
+     37.41967
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
     "name": "Guadalupe River above US 101",
+    "near": "San Jose, Santa Clara",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA/CA_GUADALUPE_R_ABV_HWY_101_A_SAN_JOSE_CA_newest.jpg"
      }
     ]
    },
@@ -215,12 +296,14 @@
    "type": "Feature",
    "properties": {
     "name": "San Francisquito Creek at Stanford",
+    "near": "Stanford, Palo Alto, Menlo Park",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_San_Francisquito_C_A_Stanford_University",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Francisquito_C_A_Stanford_University/CA_San_Francisquito_C_A_Stanford_University_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Francisquito_C_A_Stanford_University/CA_San_Francisquito_C_A_Stanford_University_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_San_Francisquito_C_A_Stanford_University/CA_San_Francisquito_C_A_Stanford_University_newest.jpg"
      }
     ]
    },
@@ -236,12 +319,14 @@
    "type": "Feature",
    "properties": {
     "name": "San Antonio Creek near Sunol",
+    "near": "Sunol, Indian Creek Road",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol/CA_San_Antonio_C_A_Indian_Creek_Road_nr_Sunol_newest.jpg"
      }
     ]
    },
@@ -257,12 +342,14 @@
    "type": "Feature",
    "properties": {
     "name": "Arroyo de la Laguna at Sunol",
+    "near": "Sunol, SR 84",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA/CA_Arroyo_De_La_Laguna_at_Highway_84_at_Sunol_CA_newest.jpg"
      }
     ]
    },
@@ -278,12 +365,14 @@
    "type": "Feature",
    "properties": {
     "name": "Arroyo de la Laguna near Pleasanton",
+    "near": "Pleasanton",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton/CA_Arroyo_DE_LA_Laguna_A_Corte_Madrid_nr_Pleasanton_newest.jpg"
      }
     ]
    },
@@ -299,17 +388,20 @@
    "type": "Feature",
    "properties": {
     "name": "Altamont Creek",
+    "near": "Livermore",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Altamont_Creek_Upstream_View",
       "name": "upstream",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Altamont_Creek_Upstream_View/CA_Altamont_Creek_Upstream_View_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Altamont_Creek_Upstream_View/CA_Altamont_Creek_Upstream_View_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Altamont_Creek_Upstream_View/CA_Altamont_Creek_Upstream_View_newest.jpg"
      },
      {
       "id": "CA_Altamont_Creek_Downstream_View",
       "name": "downstream",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Altamont_Creek_Downstream_View/CA_Altamont_Creek_Downstream_View_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Altamont_Creek_Downstream_View/CA_Altamont_Creek_Downstream_View_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Altamont_Creek_Downstream_View/CA_Altamont_Creek_Downstream_View_newest.jpg"
      }
     ]
    },
@@ -325,12 +417,14 @@
    "type": "Feature",
    "properties": {
     "name": "San Andreas Lake at the dam",
+    "near": "Millbrae, San Bruno",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_San_Andreas_Lake_A_Dam_nr_Millbrae",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Andreas_Lake_A_Dam_nr_Millbrae/CA_San_Andreas_Lake_A_Dam_nr_Millbrae_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Andreas_Lake_A_Dam_nr_Millbrae/CA_San_Andreas_Lake_A_Dam_nr_Millbrae_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_San_Andreas_Lake_A_Dam_nr_Millbrae/CA_San_Andreas_Lake_A_Dam_nr_Millbrae_newest.jpg"
      }
     ]
    },
@@ -346,12 +440,14 @@
    "type": "Feature",
    "properties": {
     "name": "San Francisco Bay north of the San Mateo Bridge",
+    "near": "San Leandro, San Mateo, Hayward",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge/CA_San_Francisco_Bay_521_MI_N_of_San_Mateo_Bridge_newest.jpg"
      }
     ]
    },
@@ -367,17 +463,20 @@
    "type": "Feature",
    "properties": {
     "name": "Santa Cruz beach",
+    "near": "Santa Cruz, Dream Inn, Cowell Beach, Monterey Bay",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Santa_Cruz_Dream_Inn_C1",
       "name": "camera 1",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Santa_Cruz_Dream_Inn_C1/CA_Santa_Cruz_Dream_Inn_C1_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Santa_Cruz_Dream_Inn_C1/CA_Santa_Cruz_Dream_Inn_C1_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Santa_Cruz_Dream_Inn_C1/CA_Santa_Cruz_Dream_Inn_C1_newest.jpg"
      },
      {
       "id": "CA_Santa_Cruz_Dream_Inn_C2",
       "name": "camera 2",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Santa_Cruz_Dream_Inn_C2/CA_Santa_Cruz_Dream_Inn_C2_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Santa_Cruz_Dream_Inn_C2/CA_Santa_Cruz_Dream_Inn_C2_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Santa_Cruz_Dream_Inn_C2/CA_Santa_Cruz_Dream_Inn_C2_newest.jpg"
      }
     ]
    },
@@ -393,17 +492,20 @@
    "type": "Feature",
    "properties": {
     "name": "Sunset State Beach",
+    "near": "Watsonville, Monterey Bay",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Sunset_State_Beach_C1",
       "name": "camera 1",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sunset_State_Beach_C1/CA_Sunset_State_Beach_C1_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sunset_State_Beach_C1/CA_Sunset_State_Beach_C1_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Sunset_State_Beach_C1/CA_Sunset_State_Beach_C1_newest.jpg"
      },
      {
       "id": "CA_Sunset_State_Beach_C2",
       "name": "camera 2",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sunset_State_Beach_C2/CA_Sunset_State_Beach_C2_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sunset_State_Beach_C2/CA_Sunset_State_Beach_C2_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Sunset_State_Beach_C2/CA_Sunset_State_Beach_C2_newest.jpg"
      }
     ]
    },
@@ -419,12 +521,14 @@
    "type": "Feature",
    "properties": {
     "name": "Old River near Byron",
+    "near": "Byron, Discovery Bay, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Old_River_Near_Byron_CA",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Old_River_Near_Byron_CA/CA_Old_River_Near_Byron_CA_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Old_River_Near_Byron_CA/CA_Old_River_Near_Byron_CA_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Old_River_Near_Byron_CA/CA_Old_River_Near_Byron_CA_newest.jpg"
      }
     ]
    },
@@ -440,12 +544,14 @@
    "type": "Feature",
    "properties": {
     "name": "Old River at Bacon Island",
+    "near": "Bacon Island, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Old_R_A_Bacon_Island",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Old_R_A_Bacon_Island/CA_Old_R_A_Bacon_Island_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Old_R_A_Bacon_Island/CA_Old_R_A_Bacon_Island_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Old_R_A_Bacon_Island/CA_Old_R_A_Bacon_Island_newest.jpg"
      }
     ]
    },
@@ -461,12 +567,14 @@
    "type": "Feature",
    "properties": {
     "name": "Middle River",
+    "near": "Middle River, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Middle_River_at_Middle_River",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Middle_River_at_Middle_River/CA_Middle_River_at_Middle_River_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Middle_River_at_Middle_River/CA_Middle_River_at_Middle_River_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Middle_River_at_Middle_River/CA_Middle_River_at_Middle_River_newest.jpg"
      }
     ]
    },
@@ -482,12 +590,14 @@
    "type": "Feature",
    "properties": {
     "name": "Connection Slough at the swing bridge",
+    "near": "Orwood, Mandeville Island, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Connection_Slough_A_Swing_Br_nr_Orwood",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Connection_Slough_A_Swing_Br_nr_Orwood/CA_Connection_Slough_A_Swing_Br_nr_Orwood_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Connection_Slough_A_Swing_Br_nr_Orwood/CA_Connection_Slough_A_Swing_Br_nr_Orwood_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Connection_Slough_A_Swing_Br_nr_Orwood/CA_Connection_Slough_A_Swing_Br_nr_Orwood_newest.jpg"
      }
     ]
    },
@@ -503,12 +613,14 @@
    "type": "Feature",
    "properties": {
     "name": "Dutch Slough at Jersey Island",
+    "near": "Oakley, Bethel Island, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island/CA_Dutch_Slough_below_Jersey_Island_Road_at_Jersey_Island_newest.jpg"
      }
     ]
    },
@@ -524,12 +636,14 @@
    "type": "Feature",
    "properties": {
     "name": "Suisun Slough near Benicia",
+    "near": "Benicia, Suisun Marsh",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Suisun_Slough_nr_Benicia",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Suisun_Slough_nr_Benicia/CA_Suisun_Slough_nr_Benicia_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Suisun_Slough_nr_Benicia/CA_Suisun_Slough_nr_Benicia_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Suisun_Slough_nr_Benicia/CA_Suisun_Slough_nr_Benicia_newest.jpg"
      }
     ]
    },
@@ -545,12 +659,14 @@
    "type": "Feature",
    "properties": {
     "name": "Montezuma Slough below Hunter Cut",
+    "near": "Cordelia, Suisun Marsh",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia/CA_Montezuma_Slough_bl_Hunter_Cut_nr_Cordelia_newest.jpg"
      }
     ]
    },
@@ -566,12 +682,14 @@
    "type": "Feature",
    "properties": {
     "name": "First Mallard Branch near Fairfield",
+    "near": "Fairfield, Suisun Marsh",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_First_Mallard_Branch_nr_Fairfield",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_First_Mallard_Branch_nr_Fairfield/CA_First_Mallard_Branch_nr_Fairfield_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_First_Mallard_Branch_nr_Fairfield/CA_First_Mallard_Branch_nr_Fairfield_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_First_Mallard_Branch_nr_Fairfield/CA_First_Mallard_Branch_nr_Fairfield_newest.jpg"
      }
     ]
    },
@@ -587,12 +705,14 @@
    "type": "Feature",
    "properties": {
     "name": "Sacramento River at Rio Vista",
+    "near": "Rio Vista, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Sacramento_R_A_Rio_Vista",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_R_A_Rio_Vista/CA_Sacramento_R_A_Rio_Vista_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_R_A_Rio_Vista/CA_Sacramento_R_A_Rio_Vista_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Sacramento_R_A_Rio_Vista/CA_Sacramento_R_A_Rio_Vista_newest.jpg"
      }
     ]
    },
@@ -608,12 +728,14 @@
    "type": "Feature",
    "properties": {
     "name": "Nemeth Slough near Courtland",
+    "near": "Courtland, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Nemeth_Slough_nr_Courtland",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Nemeth_Slough_nr_Courtland/CA_Nemeth_Slough_nr_Courtland_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Nemeth_Slough_nr_Courtland/CA_Nemeth_Slough_nr_Courtland_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Nemeth_Slough_nr_Courtland/CA_Nemeth_Slough_nr_Courtland_newest.jpg"
      }
     ]
    },
@@ -629,12 +751,14 @@
    "type": "Feature",
    "properties": {
     "name": "Green Slough near Courtland",
+    "near": "Courtland, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Green_Slough_nr_Courtland",
       "name": "",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Green_Slough_nr_Courtland/CA_Green_Slough_nr_Courtland_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Green_Slough_nr_Courtland/CA_Green_Slough_nr_Courtland_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Green_Slough_nr_Courtland/CA_Green_Slough_nr_Courtland_newest.jpg"
      }
     ]
    },
@@ -650,17 +774,20 @@
    "type": "Feature",
    "properties": {
     "name": "Sacramento River at Freeport",
+    "near": "Freeport, Sacramento, Delta",
     "owner": "USGS",
     "views": [
      {
       "id": "CA_Sacramento_River_at_Freeport",
       "name": "west fender",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_River_at_Freeport/CA_Sacramento_River_at_Freeport_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_River_at_Freeport/CA_Sacramento_River_at_Freeport_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Sacramento_River_at_Freeport/CA_Sacramento_River_at_Freeport_newest.jpg"
      },
      {
       "id": "CA_Sacramento_River_at_Freeport_Bridge_East_Fender",
       "name": "east fender",
-      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_River_at_Freeport_Bridge_East_Fender/CA_Sacramento_River_at_Freeport_Bridge_East_Fender_newest.jpg"
+      "url": "https://usgs-nims-images.s3.amazonaws.com/720/CA_Sacramento_River_at_Freeport_Bridge_East_Fender/CA_Sacramento_River_at_Freeport_Bridge_East_Fender_newest.jpg",
+      "thumb": "https://usgs-nims-images.s3.amazonaws.com/thumbnail/CA_Sacramento_River_at_Freeport_Bridge_East_Fender/CA_Sacramento_River_at_Freeport_Bridge_East_Fender_newest.jpg"
      }
     ]
    },

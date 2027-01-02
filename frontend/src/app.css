@@ -289,27 +289,39 @@ svg.spark path.stroke { opacity: 0.95; }
 	margin-top: 6px; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px;
 }
 
-/* A camera's popup. The box is as tall as the tallest pictures before one
-   arrives, so the popup doesn't grow past the map's edge. Two pictures of one
-   place are smaller. MapView sets --map-height. */
+/* A camera's popup. The box is as tall as the tallest picture, 720 x 602, before
+   one arrives, so the popup doesn't grow past the map's edge. Two pictures of one
+   place are smaller. MapView sets the map's size on its box, and the popup's
+   edges and its distance from the map's take 40 px of the width. */
 .camera-popup {
-	width: min(400px, 78vw); max-height: calc(var(--map-height, 80vh) - 60px);
+	width: min(400px, calc(var(--map-width, 78vw) - 40px));
+	max-height: calc(var(--map-height, 80vh) - 60px);
 	overflow-y: auto;
 }
 /* Above the compass, which would cover the close button. */
 .maplibregl-popup:has(.camera-popup) { z-index: 25; }
-.camera-popup:has(.camera-view + .camera-view) { width: min(290px, 78vw); }
+.camera-popup:has(.camera-view + .camera-view) {
+	width: min(290px, calc(var(--map-width, 78vw) - 40px));
+}
 .camera-view { margin-top: 6px; }
 .camera-view a { display: block; background: var(--color-surface-hi); }
-.camera-view a:has(img[hidden]) { aspect-ratio: 16 / 13; }
+.camera-view a:has(img[hidden]) { aspect-ratio: 720 / 602; }
 .camera-view a[hidden] { display: none; }
 .camera-view img { display: block; width: 100%; height: auto; }
 .camera-view img[hidden] { display: none; }
+/* Chromium without a GPU skips the part of the map it takes to be behind the
+   video, and gets the place wrong, which leaves a blank box beside the popup.
+   It draws a popup that isn't quite opaque as one piece, and the map whole.
+   validation_tests/visual/shoot_camera_video.py measures it. */
+.camera-popup:has(video) { opacity: 0.999; }
+/* The picture takes the video's shape, so the popup keeps its size when the video
+   starts. */
+.camera-view:has(video) a, .camera-view video {
+	display: block; width: 100%; aspect-ratio: 16 / 9;
+}
+.camera-view:has(video) a[hidden], .camera-view video[hidden] { display: none; }
+.camera-view:has(video) img { height: 100%; object-fit: contain; }
 .camera-line { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 3px; }
-
-/* A camera, as layers/cameras.ts draws it on the map. */
-:root, [data-theme="dark"] { --color-camera: #d9b8ff; }
-[data-theme="light"] { --color-camera: #5b2a86; }
 
 /* A dam's ring, as layers/geography.ts draws it on the map. */
 :root, [data-theme="dark"] { --color-dam: #e0b070; }

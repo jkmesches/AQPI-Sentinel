@@ -104,6 +104,27 @@ export function runTests(mod) {
     check('the start of a word and the middle of one score differently',
       scoreEntry(lake, 'berry') === SCORE_WORD && scoreEntry(lake, 'ticello') === SCORE_SUBSTRING,
       `${scoreEntry(lake, 'berry')} / ${scoreEntry(lake, 'ticello')}`);
+    const camera = { id: 'camera-0', name: 'Manzanita', kind: 'camera', lng: -122, lat: 38,
+      hints: ['Mill Valley', 'Highway 101'], phrases: ['live feeds'] };
+    const mill = { id: 'river-9', name: 'Old Mill Creek', kind: 'river', lng: -122, lat: 38 };
+    const road = { id: 'gauge-9', name: 'Long Gulch Above Highway 1014 Crossing', kind: 'gauge',
+      lng: -122, lat: 38 };
+    const near = (q) => searchEntries([camera, mill, road], q).map((h) => h.entry.id).join();
+    check('several words in hints come after the same words in a name',
+      near('101 highway') === 'gauge-9,camera-0', near('101 highway'));
+    check('...and after the middle of a word in a name',
+      near('ill') === 'river-9' && scoreEntry(camera, 'mill valley') < SCORE_SUBSTRING);
+    check('a phrase is matched from its start', near('live') === 'camera-0'
+      && near('live fee') === 'camera-0', near('live fee'));
+    check('...and never mixed with other words', near('live valley') === '', near('live valley'));
+    check('a hint finds a place by what is near it', near('mill valley') === 'camera-0'
+      && near('valley') === 'camera-0' && near('highway 101').endsWith('camera-0'),
+      near('mill valley'));
+    check('...after all that have it in their names', near('mill') === 'river-9,camera-0',
+      near('mill'));
+    check('...and together with other words', near('camera mill') === 'camera-0',
+      near('camera mill'));
+    check('...but not from the middle of a word', near('alley') === '', near('alley'));
     check('the internal id is not searched', found('river-2') === '' && found('dam-1') === '',
       `${found('river-2')} / ${found('dam-1')}`);
     // The dam's name is shorter, so the length rule alone would put it first.

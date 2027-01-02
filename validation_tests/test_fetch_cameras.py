@@ -23,7 +23,14 @@ PICTURE = "https://cwwp2.dot.ca.gov/data/d4/cctv/image/a/a.jpg"
 
 def caltrans(name: str = "TV950 -- SR-84 : AT SUBSTATION", **over: str) -> dict[str, Any]:
     """Build one camera as Caltrans sends it."""
-    given = {"longitude": "-122.1371", "latitude": "37.4918", "url": PICTURE, "on": "true", **over}
+    given = {
+        "longitude": "-122.1371",
+        "latitude": "37.4918",
+        "url": PICTURE,
+        "video": "Not Reported",
+        "on": "true",
+        **over,
+    }
     return {
         "cctv": {
             "location": {
@@ -32,7 +39,10 @@ def caltrans(name: str = "TV950 -- SR-84 : AT SUBSTATION", **over: str) -> dict[
                 "latitude": given["latitude"],
             },
             "inService": given["on"],
-            "imageData": {"static": {"currentImageURL": given["url"]}},
+            "imageData": {
+                "streamingVideoURL": given["video"],
+                "static": {"currentImageURL": given["url"]},
+            },
         }
     }
 
@@ -49,6 +59,26 @@ def test_a_caltrans_camera_has_its_place_and_picture() -> None:
     assert found == {"TV950": fetch.Found(-122.1371, 37.4918, PICTURE)}
 
 
+def test_a_video_is_listed_only_for_a_camera_chosen_for_it() -> None:
+    stream = "https://wzmedia.dot.ca.gov/D4/a.stream/playlist.m3u8"
+    found = fetch.read_caltrans({"data": [caltrans(video=stream)]})
+    assert found["TV950"].video == stream
+    for wanted, video in ((True, stream), (False, None)):
+        chosen = (fetch.Camera("TV950", "Bridge", video=wanted),)
+        [bridge] = fetch.build_features("Caltrans", chosen, found)
+        assert bridge["properties"]["views"][0].get("video") == video
+
+
+def test_a_video_from_elsewhere_is_left_out() -> None:
+    found = fetch.read_caltrans({"data": [caltrans(video="https://elsewhere.test/a.m3u8")]})
+    assert not found["TV950"].video
+
+
+def test_the_server_saves_only_caltrans_pictures() -> None:
+    collection, _ = fetch.build(NOW, answers().__getitem__)
+    assert fetch.saved_pictures(collection) == {"TV950": PICTURE}
+
+
 @pytest.mark.parametrize(
     "over",
     [
@@ -56,11 +86,57 @@ def test_a_caltrans_camera_has_its_place_and_picture() -> None:
         {"url": ""},
         {"url": "http://elsewhere.test/a.jpg"},
         {"latitude": "Not Reported"},
+        {"latitude": "nan"},
+        {"longitude": "-inf"},
+        {"longitude": "0"},
+        {"latitude": "1e308"},
         {"name": ""},
     ],
 )
 def test_a_caltrans_camera_that_cannot_be_shown_is_left_out(over: dict[str, str]) -> None:
     assert fetch.read_caltrans({"data": [caltrans(**over)]}) == {}
+
+
+@pytest.mark.parametrize("entry", [None, 4, {}, {"cctv": None}, {"cctv": {"location": []}}])
+def test_an_odd_caltrans_entry_costs_only_itself(entry: object) -> None:
+    assert list(fetch.read_caltrans({"data": [entry, caltrans()]})) == ["TV950"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        None,
+        "a",
+        {},
+        usgs("b", lat=None),
+        usgs("b", lat="nan"),
+        usgs("b", lng="12.5"),
+        usgs("b", newestImageDT="soon"),
+        usgs("b", newestImageDT="2027-01-02T11:00:00"),
+        usgs("../b"),
+        usgs("b", camId=None),
+    ],
+)
+def test_an_odd_usgs_entry_costs_only_itself(entry: object) -> None:
+    odd: Any = entry
+    assert list(fetch.read_usgs([odd, usgs("a")], NOW)) == ["a"]
+
+
+@pytest.mark.parametrize("reply", [None, [], {}, {"data": None}, "busy"])
+def test_an_answer_that_is_no_list_stops_it(reply: Any) -> None:  # noqa: ANN401  any JSON
+    with pytest.raises(ValueError, match="no list of cameras"):
+        fetch.read_caltrans(reply)
+    with pytest.raises(ValueError, match="no list of cameras"):
+        fetch.read_usgs(reply if reply != [] else None, NOW)
+
+
+def test_a_file_that_cannot_be_written_whole_keeps_the_old_one(tmp_path: Path) -> None:
+    out = tmp_path / "a.json"
+    fetch.write_json(out, {"a": 1})
+    with pytest.raises(ValueError, match=r"."):
+        fetch.write_json(out, {"a": float("nan")})
+    assert json.loads(out.read_text()) == {"a": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"]
 
 
 @pytest.mark.parametrize(("days", "kept"), [(0, True), (14, True), (14.01, False), (700, False)])
@@ -89,6 +165,7 @@ def test_cameras_at_one_place_share_a_marker() -> None:
     assert creek["geometry"]["coordinates"] == [-122.12346, 37.65432]
     assert creek["properties"] == {
         "name": "Creek",
+        "near": "",
         "owner": "USGS",
         "views": [
             {"id": "up", "name": "upstream", "url": "https://x.test/1"},
@@ -131,7 +208,8 @@ def test_a_failed_service_keeps_the_old_file(
     out = tmp_path / "cameras.json"
     out.write_text("old")
     monkeypatch.setattr(requests, "get", refuse)
-    monkeypatch.setattr(sys, "argv", ["fetch_cameras.py", "--out", str(out)])
+    given = ["--out", str(out), "--saved-out", str(tmp_path / "saved.json")]
+    monkeypatch.setattr(sys, "argv", ["fetch_cameras.py", *given])
     assert fetch.main() == 1
     assert out.read_text() == "old"
     assert "was not written" in capsys.readouterr().err
@@ -140,6 +218,10 @@ def test_a_failed_service_keeps_the_old_file(
 def test_no_camera_is_chosen_twice() -> None:
     chosen = [camera.id for camera in (*fetch.CALTRANS, *fetch.USGS)]
     assert len(set(chosen)) == len(chosen)
+
+
+def test_each_place_says_what_it_is_near() -> None:
+    assert set(fetch.NEAR) == {camera.place for camera in (*fetch.CALTRANS, *fetch.USGS)}
 
 
 @pytest.mark.parametrize("profile", ["config.py", "profiles/xqpi.py"])

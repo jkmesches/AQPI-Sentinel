@@ -41,6 +41,19 @@ export interface SearchEntry {
 	bounds?: Bounds;
 	/** Other names it goes by, such as a call sign, a lake, or a COMID. */
 	aliases?: string[];
+	/**
+	 * Other words a reader may look for it by, such as a town nearby.
+	 *
+	 * They aren't its name, so a match that needs one comes after the others.
+	 */
+	hints?: string[];
+	/**
+	 * Phrases for what it is, such as "live feeds".
+	 *
+	 * Their words aren't mixed with the others, or "live oak" would find a
+	 * live feed near Oakley.
+	 */
+	phrases?: string[];
 	/** The map overlay that draws it, by module id. */
 	overlay?: string;
 	/** What its popup shows, as the map feature's properties. */
@@ -74,6 +87,9 @@ export const SCORE_WORDS = 200;
 /** The query appears somewhere in the name or an alias. */
 export const SCORE_SUBSTRING = 100;
 
+/** It matches only with a hint or a phrase. */
+export const SCORE_HINT = 50;
+
 /** How many results the box shows at once. */
 export const MAX_HITS = 12;
 
@@ -87,7 +103,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
 	reservoir: 'lake pond',
 	lagoon: 'lake pond',
 	'burn scar': 'fire',
-	camera: 'webcam cam cctv live picture',
+	camera: 'webcam cam cctv',
 	watershed: 'basin huc'
 };
 
@@ -117,8 +133,12 @@ export function fold(text: string): string {
 interface Folded {
 	/** The name and the aliases. */
 	names: string[];
-	/** The words of those, of the detail, and of the kind. */
+	/** The hints and the phrases. */
+	hints: string[];
+	/** The words of the names, of the detail, and of the kind. */
 	words: string[];
+	/** Those and the words of the hints. */
+	allWords: string[];
 }
 
 const foldedEntries = new WeakMap<SearchEntry, Folded>();
@@ -127,8 +147,15 @@ function foldedOf(entry: SearchEntry): Folded {
 	const known = foldedEntries.get(entry);
 	if (known) return known;
 	const names = [entry.name, ...(entry.aliases ?? [])].map(fold);
+	const hints = (entry.hints ?? []).map(fold);
 	const rest = fold(`${entry.detail ?? ''} ${entry.kind} ${KIND_WORDS[entry.kind] ?? ''}`);
-	const folded = { names, words: [...names, rest].flatMap((t) => t.split(' ')) };
+	const words = [...names, rest].flatMap((t) => t.split(' '));
+	const folded = {
+		names,
+		hints: [...hints, ...(entry.phrases ?? []).map(fold)],
+		words,
+		allWords: [...words, ...hints.flatMap((t) => t.split(' '))]
+	};
 	foldedEntries.set(entry, folded);
 	return folded;
 }
@@ -146,15 +173,16 @@ function foldedOf(entry: SearchEntry): Folded {
  */
 export function scoreEntry(entry: SearchEntry, query: string): number {
 	if (query === '') return 0;
-	const { names, words } = foldedOf(entry);
+	const { names, hints, words, allWords } = foldedOf(entry);
 	if (names.includes(query)) return SCORE_EXACT;
 	if (names.some((n) => n.startsWith(query))) return SCORE_PREFIX;
 	if (names.some((n) => n.includes(` ${query}`))) return SCORE_WORD;
 	const asked = query.split(' ');
-	if (asked.length > 1 && asked.every((q) => words.some((w) => w.startsWith(q)))) {
-		return SCORE_WORDS;
-	}
-	return names.some((n) => n.includes(query)) ? SCORE_SUBSTRING : 0;
+	const inWords = (among: readonly string[]): boolean =>
+		asked.length > 1 && asked.every((q) => among.some((w) => w.startsWith(q)));
+	if (inWords(words)) return SCORE_WORDS;
+	if (names.some((n) => n.includes(query))) return SCORE_SUBSTRING;
+	return inWords(allWords) || hints.some((h) => ` ${h}`.includes(` ${query}`)) ? SCORE_HINT : 0;
 }
 
 /** Whether an entry's own name has the query, or all its words in any order. */
