@@ -1,0 +1,175 @@
+{
+ "type": "FeatureCollection",
+ "title": "Current watches, warnings, and advisories for California",
+ "updated": "2027-01-02T13:15:59+00:00",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Wind Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-02T00:00:00-08:00",
+    "effective": "2027-01-01T22:05:00-08:00",
+    "ends": "2027-01-02T13:00:00-08:00",
+    "expires": "2027-01-02T09:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Cold Weather Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Alert",
+    "onset": "2027-01-02T00:00:00-08:00",
+    "effective": "2027-01-01T22:05:00-08:00",
+    "ends": "2027-01-02T09:00:00-08:00",
+    "expires": "2027-01-02T09:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Cold Weather Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-02T00:00:00-08:00",
+    "effective": "2027-01-01T22:05:00-08:00",
+    "ends": "2027-01-02T09:00:00-08:00",
+    "expires": "2027-01-02T09:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "High Surf Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-01T16:37:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-02T10:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Coastal Flood Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-01T16:37:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-05T12:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Coastal Flood Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-01T16:37:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-05T12:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "High Surf Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-01T16:37:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-02T10:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Coastal Flood Advisory",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Update",
+    "onset": "2027-01-03T05:00:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-03T11:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Beach Hazards Statement",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Alert",
+    "onset": "2027-01-02T10:00:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-02T21:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Beach Hazards Statement",
+    "senderName": "NWS San Francisco CA",
+    "messageType": "Alert",
+    "onset": "2027-01-02T10:00:00-08:00",
+    "effective": "2027-01-01T16:37:00-08:00",
+    "ends": "2027-01-02T21:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Flood Advisory",
+    "senderName": "NWS San Diego CA",
+    "messageType": "Update",
+    "onset": "2027-01-02T04:41:00-08:00",
+    "effective": "2027-01-02T04:41:00-08:00",
+    "ends": "2027-01-02T06:00:00-08:00",
+    "expires": "2027-01-02T06:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Flood Advisory",
+    "senderName": "NWS San Diego CA",
+    "messageType": "Update",
+    "onset": "2027-01-02T04:41:00-08:00",
+    "effective": "2027-01-02T04:41:00-08:00",
+    "ends": "2027-01-02T06:00:00-08:00",
+    "expires": "2027-01-02T06:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Flood Warning",
+    "senderName": "NWS Las Vegas NV",
+    "messageType": "Update",
+    "onset": "2027-01-02T03:59:00-08:00",
+    "effective": "2027-01-02T03:59:00-08:00",
+    "ends": "2027-01-03T14:00:00-08:00",
+    "expires": "2027-01-03T14:00:00-08:00"
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "event": "Flood Watch",
+    "senderName": "NWS Las Vegas NV",
+    "messageType": "Update",
+    "onset": "2027-01-02T03:46:00-08:00",
+    "effective": "2027-01-02T03:46:00-08:00",
+    "ends": "2027-01-02T10:00:00-08:00",
+    "expires": "2027-01-02T10:00:00-08:00"
+   }
+  }
+ ]
+}

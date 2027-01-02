@@ -91,6 +91,10 @@ services:
       # The servers that may push their vitals here, with the hashes of their
       # tokens. Unset = off. See docs/10-server-vitals.md.
       SENTINEL_VITALS_SERVERS: ${SENTINEL_VITALS_SERVERS:-}
+      # Saving the map's Caltrans pictures in the image archive. Off unless set
+      # to 1. See docs/11-camera-pictures.md.
+      SENTINEL_CAMERA_ARCHIVE_ENABLED: ${SENTINEL_CAMERA_ARCHIVE_ENABLED:-0}
+      SENTINEL_CAMERA_KEEP_DAYS:       ${SENTINEL_CAMERA_KEEP_DAYS:-90}
       # Continuous capture of every moment + tilt. Off unless set to 1; see
       # docs/91-env-vars.md for the measured cost before enabling.
       SENTINEL_PREWARM_ENABLED:     ${SENTINEL_PREWARM_ENABLED:-0}

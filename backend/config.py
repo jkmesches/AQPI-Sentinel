@@ -78,6 +78,11 @@ class Settings:
     # Whether products and radars are also read from radarca. HAS_RADARCA is
     # the answer for a deployment, since a profile may have no radarca at all.
     radarca_enabled: bool = True
+    # Whether the map's Caltrans pictures are saved in the image archive, and
+    # for how many days all of them are kept. Off by default, because it asks
+    # two public services for something every few minutes.
+    camera_archive_enabled: bool = False
+    camera_keep_days: int = 90
 
 
 def _switch(var: str, *, default: bool) -> bool:
@@ -101,6 +106,21 @@ def _switch(var: str, *, default: bool) -> bool:
     if v in ("0", "false", "no", "off"):
         return False
     raise ValueError(f"{var} must be 1 or 0, got {v!r}")
+
+
+def _camera_keep_days() -> int:
+    """Read for how many days all camera pictures are kept.
+
+    Returns:
+        The days, 90 when unset. For anything but a whole number 0, which the camera archive
+        refuses to start with. A typo then stops the saving and not the backend.
+    """
+    var = "SENTINEL_CAMERA_KEEP_DAYS"
+    value = os.environ.get(var, "").strip() or "90"
+    if value.isascii() and value.isdigit():
+        return int(value)
+    logging.getLogger(__name__).error("%s must be a whole number, got %r", var, value)
+    return 0
 
 
 def _opt_path(var: str) -> Path | None:
@@ -218,6 +238,8 @@ def _load() -> Settings:
             os.environ.get("SENTINEL_NO_ECHO_ALERT_RADARS", "").upper().replace(",", " ").split()
         ),
         radarca_enabled=_switch("SENTINEL_RADARCA_ENABLED", default=True),
+        camera_archive_enabled=_switch("SENTINEL_CAMERA_ARCHIVE_ENABLED", default=False),
+        camera_keep_days=_camera_keep_days(),
     )
 
 
@@ -2022,6 +2044,13 @@ COSMOS_SKILL_ENABLED: bool = bool(
 
 # Needs the main archive mounted, and a profile that names composites to count.
 COMPOSITE_COUNT_ENABLED: bool = bool(SETTINGS.backend_root and COMPOSITE_FILE_SETS)
+
+# Needs the image archive, and a profile with cameras on its map (backend/camera_archive/).
+CAMERA_ARCHIVE_ENABLED: bool = (
+    SETTINGS.camera_archive_enabled and SETTINGS.archive_enabled and "cameras" in MAP_OVERLAYS
+)
+# The forecast office for the cameras' area. Days with one of its flood alerts are kept for good.
+CAMERA_ALERT_OFFICE: str = "NWS San Francisco CA"
 
 # The servers that push their vitals here, and what was wrong with the setting. Empty on a
 # deployment that receives none, which then has neither the routes nor the checks. A bad entry is

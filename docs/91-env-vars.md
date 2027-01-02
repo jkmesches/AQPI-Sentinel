@@ -107,6 +107,15 @@ see when an email lands.
 
 ---
 
+## Camera pictures
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SENTINEL_CAMERA_ARCHIVE_ENABLED` | no | `0` | `1` saves the pictures of the map's Caltrans cameras in the image archive, about 145 MB a day. The backend then asks Caltrans and the National Weather Service for something every few minutes. See [Camera Pictures](11-camera-pictures.md). |
+| `SENTINEL_CAMERA_KEEP_DAYS` | no | `90` | Days that all the pictures are kept. Days with a flood alert are kept for good. |
+
+---
+
 ## Server vitals
 
 | Variable | Required | Default | Purpose |

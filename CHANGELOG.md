@@ -31,6 +31,7 @@ unknown`.
 ### Added
 
 - **The map has live cameras.** The new "Cameras" switch marks 34 places around the Bay Area with a small camera, and a click opens the newest picture with its time. 26 of the cameras are USGS's, at rivers, sloughs, and beaches. The other 12 are Caltrans's, at low roads near the shore. The marker is bright for a picture from the last 90 minutes, paler for one from the last day, and gray for an older one or a camera that is down. Four Caltrans cameras play live video in the popup, and a video camera marks them on the map, where the others have a photo camera. An open popup shows a new picture within 30 s of its arrival. Caltrans sends one about every 5 minutes, and USGS every 15 to 60. A Caltrans camera that is down sends a card that says so, and the popup says "camera unavailable" instead. The search box finds them with "camera", "webcam", or "live video", and it finds a single one by its place, its road, a town nearby, its owner, or its id. The pictures go straight from their owners to the browser, so the server needs no new access.
+- **Sentinel can save the Caltrans pictures.** Set `SENTINEL_CAMERA_ARCHIVE_ENABLED=1` in the env file to save them in the image archive, about 145 MB a day. Caltrans doesn't keep them, and USGS keeps its own. All are kept for 90 days, and days with a flood alert from the National Weather Service for good. `GET /api/cameras/saved` shows whether it works. See `docs/11-camera-pictures.md`.
 
 ### Fixed
 

@@ -80,7 +80,7 @@ while read -r rel; do
     actual=$(sha256sum "$DST/$rel" 2>/dev/null | cut -d' ' -f1)
     checked=$((checked+1))
     [ "$expect" = "$actual" ] || { echo "  MISMATCH $rel"; echo "    name: $expect"; echo "    hash: $actual"; bad=$((bad+1)); }
-done < <(shuf -n "$SAMPLE" "$WORK/dst.txt")
+done < <(grep -v '^cameras/' "$WORK/dst.txt" | shuf -n "$SAMPLE")  # those are named by time
 echo "  checked $checked, $bad mismatches"
 if [ "$bad" -ne 0 ]; then echo "  FAIL — content does not match content-addressed name"; fail=1
 else echo "  PASS — every sampled blob hashes to its own name"; fi

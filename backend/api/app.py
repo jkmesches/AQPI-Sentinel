@@ -16,7 +16,14 @@ from ..checks.network import NetworkMonitor
 from ..checks.transports import CheckContext
 from ..checks.transports.browser import BrowserClient
 from ..checks.transports.http import HttpClient
-from ..config import COMPOSITE_COUNT_ENABLED, COSMOS_SKILL_ENABLED, SETTINGS, VITALS_SERVERS
+from ..config import (
+    CAMERA_ALERT_OFFICE,
+    CAMERA_ARCHIVE_ENABLED,
+    COMPOSITE_COUNT_ENABLED,
+    COSMOS_SKILL_ENABLED,
+    SETTINGS,
+    VITALS_SERVERS,
+)
 from ..db.store import Store
 from ..registry import CHECKS, all_stages
 from ..scheduler import Scheduler
@@ -25,6 +32,7 @@ from .routes import digest as digest_routes
 from .routes import ack as ack_routes
 from .routes import alarms as alarms_routes
 from .routes import auth as auth_routes
+from .routes import cameras as cameras_routes
 from .routes import checks as checks_routes
 from .routes import cosmos_skill as cosmos_skill_routes
 from .routes import users as users_routes
@@ -39,6 +47,7 @@ from .routes import vitals as vitals_routes
 from .ws import ConnectionManager, router as ws_router
 
 if TYPE_CHECKING:
+    from ..camera_archive.task import CameraArchiveTask
     from ..composite_files.task import CompositeCountTask
     from ..cosmos_skill.task import CosmosSkillTask
 
@@ -102,6 +111,30 @@ async def _start_composite_count(pool: Pool | None) -> CompositeCountTask | None
         await task.start()
     except Exception:
         log.exception("composite count: not started, the rest of sentinel runs without it")
+        return None
+    return task
+
+
+def _start_camera_archive() -> CameraArchiveTask | None:
+    """Start saving the camera pictures, or return None when it is off or cannot start.
+
+    Returns:
+        The running task, or None.
+    """
+    if not CAMERA_ARCHIVE_ENABLED:
+        return None
+    try:
+        from ..camera_archive.task import build_task  # noqa: PLC0415  # inside the guard
+
+        task = build_task(
+            SETTINGS.archive_root,
+            SETTINGS.storage_marker,
+            SETTINGS.camera_keep_days,
+            CAMERA_ALERT_OFFICE,
+        )
+        task.start()
+    except Exception:
+        log.exception("camera archive: not started, the rest of sentinel runs without it")
         return None
     return task
 
@@ -257,9 +290,12 @@ async def lifespan(app: FastAPI):
     # rest of Sentinel runs without it.
     cosmos_skill = await _start_cosmos_skill(store.pool)
     composite_count = await _start_composite_count(store.pool)
+    camera_archive = app.state.camera_archive = _start_camera_archive()
     try:
         yield
     finally:
+        if camera_archive is not None:
+            await camera_archive.stop()
         if cosmos_skill is not None:
             try:
                 await cosmos_skill.stop()
@@ -408,6 +444,7 @@ def create_app() -> FastAPI:
     app.include_router(silences_routes.router)
     app.include_router(history_routes.router)
     app.include_router(cosmos_skill_routes.router)
+    app.include_router(cameras_routes.router)
     app.include_router(radars_routes.router)
     app.include_router(upstream_routes.router)
     app.include_router(debug_routes.router)
