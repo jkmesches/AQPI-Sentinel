@@ -28,6 +28,12 @@ unknown`.
 
 ## [Unreleased]
 
+### Added
+
+- **Stream gauges are colored by how full their rivers are.** The dot compares the newest reading with the flow USGS measured there on the same day in other years, from brown for much below normal to blue for much above normal. The two outer classes also have a heavy ring. The popup gives the class and the percentile in words, such as "92nd percentile for January 1". The colors refresh while the page is open. Gray gauges have no class, such as canals, reservoirs, and tidal gauges. The colors need the mounted archive.
+- **A gauge's chart shows the forecast of 18 hours ago.** It is a dashed line under the observed flow, so you can see how close that forecast came.
+- **A gauge's name appears when the pointer is over its dot.**
+
 ### Changed
 
 - **Map playback is smooth.** The page now downloads the whole loop ahead, nearest frame first, and all layers change together. The bar marks the frame that is on the map. It used to run ahead by about 0.65 s at normal speed on a slow line, and with several radars on, frames could appear out of order. While a loop is still downloading it plays at the speed the frames arrive instead of stopping and starting. The strip shades the frames that are downloaded and says when a picture is loading or missing. The phone's map works the same way, and loads the whole loop only while it plays.
@@ -42,6 +48,7 @@ unknown`.
 - **A frame always matches its time.** The backend went by the frame's position in the list, which moves as new frames arrive, so a page with an older list could show a picture a few minutes off its label.
 - **A composite frame that can't be loaded leaves the map empty.** The last frame used to stay up under the new time.
 - **Pinned probes show in an exported map image.** Their rings and readings were left out. A reading too close to the right edge goes to the left of its ring.
+- An hour's tooltip on a gauge's chart lists all its values, and an hour without a forecast value no longer flattens the chart.
 
 ## [0.23.0] - 2027-01-01
 
