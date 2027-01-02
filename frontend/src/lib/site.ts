@@ -86,6 +86,8 @@ export interface SiteMap {
 	hasRadarca: boolean;
 	/** Whether radar-display's elevations can be offered on the map. */
 	hasRadarDisplay: boolean;
+	/** Whether frames come off a mount, so the map may load a whole loop ahead. */
+	hasMount: boolean;
 	/** Whether servers push their vitals here, which the Servers page shows. */
 	hasServers: boolean;
 	/**
@@ -286,7 +288,7 @@ export async function resolveHomeView(
 	const miss: SiteMap = {
 		profile: PROFILE_UNKNOWN,
 		name: FALLBACK_NAME, dataSource: FALLBACK_SOURCE, hasRadarca: true,
-		hasRadarDisplay: true, hasServers: false,
+		hasRadarDisplay: true, hasMount: false, hasServers: false,
 		products: null, compositeProduct: '', home: fallback, overlays: ALL_OVERLAYS,
 		compExtent: null, compExtentProvisional: [], momentPrefixes: null,
 		productUnits: null
@@ -327,6 +329,7 @@ export async function resolveHomeView(
 			// A backend older than this field had both or neither.
 			hasRadarDisplay: typeof body?.has_radar_display === 'boolean'
 				? body.has_radar_display : body?.has_radarca !== false,
+			hasMount: body?.has_mount === true,
 			hasServers: body?.has_servers === true,
 			compositeProduct: typeof body?.composite_product === 'string'
 				? body.composite_product : '',

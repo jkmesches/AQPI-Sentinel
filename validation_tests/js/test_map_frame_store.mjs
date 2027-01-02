@@ -264,6 +264,110 @@ export async function runTests(mod) {
     check('a layer turned off lets go', radar.isClosed && !next.isClosed);
   }
 
+  console.log('\na picture held far down the line does not keep the decoder busy:');
+  {
+    // Three pictures fit. A radar that failed near step 1 still shows step 6.
+    for (const held of ['shown', 'next']) {
+      const f = fakes({ width: 10, height: 10 });
+      const s = new FrameStore(f.source, { ...LIMITS, pictureBytes: 1300 });
+      const far = s.request('radar', { key: '6', url: '6' });
+      await f.land('6');
+      await far;
+      if (held === 'shown') s.show('radar', '6');
+      s.plan('a', refs('1', '2', '3', '4', '5', '6', '7', '8'));
+      await f.landAll();
+      for (let i = 0; i < 50; i++) await settle();
+      check(`held as ${held}, the two nearest are decoded beside it`,
+        f.decoded.join() === '6,1,2', f.decoded.join());
+      check('...and none is thrown away', f.closed.length === 0, f.closed.join());
+    }
+  }
+
+  console.log('\na frame about to be shown is safe, and is let go when it is not needed:');
+  {
+    const f = fakes({ width: 10, height: 10 });
+    const s = new FrameStore(f.source, { ...LIMITS, pictureBytes: 400 });
+    const load = async (slot, key) => {
+      const p = s.request(slot, { key, url: key });
+      await f.land(key);
+      return (await p).picture;
+    };
+    await load('comp', 'c1');
+    s.show('comp', 'c1');
+    const next = await load('comp', 'c2');
+    await load('radar', 'r1');
+    check('another layer coming in leaves it alone', !next.isClosed);
+    s.stay('comp');
+    check('staying with the old one lets it go', next.isClosed);
+    s.stay('nobody');
+    check('a slot that never was is no error', true);
+  }
+
+  console.log('\na download nobody waits for anymore is stopped:');
+  {
+    const f = fakes();
+    const s = new FrameStore(f.source, LIMITS);
+    const ask = (slot, key) => s.request(slot, { key, url: key }).then(() => 'came', () => 'left');
+    s.plan('a', refs('1'));
+    const hung = ask('comp', '1');
+    s.release('comp');
+    check('a planned one goes on', f.aborted.length === 0);
+    s.plan('a', []);
+    check('a map that goes away stops its own', f.aborted.join() === '1', f.aborted.join());
+    check('...and the caller hears of it', (await hung) === 'left');
+    const again = ask('comp', '1');
+    check('the next map starts a new one', f.asked.join() === '1,1', f.asked.join());
+    await f.land('1');
+    check('...which arrives', (await again) === 'came');
+
+    const first = ask('comp', '2');
+    const second = ask('comp', '3');
+    check('a slot that moves on stops the one before', (await first) === 'left');
+    const loose = s.load({ key: '4', url: '4' }).then(() => 'came', () => 'left');
+    ask('comp', '5');
+    check('...but not one that somebody else loads',
+      (await second) === 'left' && f.open.has('4'));
+    await f.land('4');
+    check('...which arrives', (await loose) === 'came');
+  }
+
+  console.log('\na step counts as ready when nothing is left to wait for:');
+  {
+    const f = fakes();
+    const s = new FrameStore(f.source, { ...LIMITS, aheadDownloads: 9 });
+    let told = 0;
+    s.onChange(() => { told++; });
+    s.plan('a', refs('c1', 'r1', 'c2', 'r2'));
+    check('not while it loads', !s.covers(refs('c1', 'r1'), true));
+    await f.land('c1');
+    check('not with a layer to come', !s.covers(refs('c1', 'r1'), true));
+    told = 0;
+    await f.fail('r1');
+    check('a layer that failed is done without', s.covers(refs('c1', 'r1'), true));
+    check('...and the page is told', told === 1, String(told));
+    await f.fail('c2');
+    await f.land('r2');
+    check('the composite is not done without', !s.covers(refs('c2', 'r2'), true));
+    check('radars on their own are', s.covers(refs('c2', 'r2'), false));
+    check('a step with nothing is not ready',
+      !s.covers([], false) && !s.covers(refs('r1'), false));
+  }
+
+  console.log('\na file that will not decode is not loaded ahead over and over:');
+  {
+    const f = fakes();
+    f.source.decode = async (file) => { f.decoded.push(file.url); throw new Error('bad'); };
+    const s = new FrameStore(f.source, LIMITS);
+    s.plan('a', refs('1'));
+    for (let i = 0; i < 20 && f.open.size > 0; i++) await f.land('1');
+    check('once', f.asked.length === 1 && f.decoded.length === 1,
+      `${f.asked.length} downloads, ${f.decoded.length} decodes`);
+    s.plan('a', refs('x'));
+    s.plan('a', refs('1'));
+    check('planned anew, it gets another try', f.asked.filter((u) => u === '1').length === 2,
+      f.asked.join());
+  }
+
   console.log('\nclearing lets go of everything:');
   {
     const f = fakes();

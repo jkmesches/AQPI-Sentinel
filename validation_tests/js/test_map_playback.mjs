@@ -132,6 +132,10 @@ export function runTests(mod) {
     // had drawn it, and the loop seemed to skip.
     check('a frame that took the whole dwell still shows for the least time',
       remainingDwell(1000, 1900, 900) === MIN_DWELL_MS);
+    const waits = [0, 1, 2, 3, 50].map((n) => mod.dwellAfter(n, 900)).join();
+    check('one failed frame is passed over, and a server that is down is given time',
+      waits === `900,${MIN_DWELL_MS},900,5000,5000`, waits);
+    check('...and never less than the speed asks for', mod.dwellAfter(9, 8000) === 8000);
     check('so does one that took far longer',
       remainingDwell(1000, 5000, 900) === MIN_DWELL_MS, String(remainingDwell(1000, 5000, 900)));
     check('an instant frame waits the full dwell',

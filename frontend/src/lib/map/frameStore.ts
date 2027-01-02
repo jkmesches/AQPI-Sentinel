@@ -73,8 +73,6 @@ export const PHONE_LIMITS: FrameLimits = {
 interface Download {
 	promise: Promise<Blob>;
 	abort: AbortController;
-	/** Whether someone is waiting on it, as opposed to fetching it ahead. */
-	wanted: boolean;
 }
 
 /** What one place on the map shows now, and what it is about to show. */
@@ -99,6 +97,8 @@ export class FrameStore<P extends Picture> {
 	private readonly pictureSizes = new Map<string, number>();
 	private readonly failedAt = new Map<string, number>();
 	private readonly slots = new Map<string, Slot>();
+	/** How many callers of `load` wait for each frame. */
+	private readonly callers = new Map<string, number>();
 	private readonly plans = new Map<string, readonly FrameRef[]>();
 	/** Each planned frame's place in line, 0 being the most urgent. */
 	private rank = new Map<string, number>();
@@ -147,6 +147,22 @@ export class FrameStore<P extends Picture> {
 	}
 
 	/**
+	 * Whether a step can be shown with what is here.
+	 *
+	 * A layer whose frame failed is shown without, so it doesn't count
+	 * against the step, unless it is the one the step is about.
+	 *
+	 * @param refs The step's frames, the one it is about first.
+	 * @param needsFirst Whether the step is no use without its first frame.
+	 * @returns True when nothing is left to wait for and there is a picture.
+	 */
+	covers(refs: readonly FrameRef[], needsFirst: boolean): boolean {
+		if (needsFirst && refs.length > 0 && !this.has(refs[0].key)) return false;
+		return refs.some((r) => this.has(r.key))
+			&& refs.every((r) => this.has(r.key) || this.recentlyFailed(r.key));
+	}
+
+	/**
 	 * Load a frame that is about to be shown, ahead of everything planned.
 	 *
 	 * The picture stays decoded until the slot asks for another frame or is
@@ -155,11 +171,13 @@ export class FrameStore<P extends Picture> {
 	 * @param slot The place on the map, such as one pane's composite.
 	 * @param ref The frame.
 	 * @returns The decoded frame.
-	 * @throws When the download or the decode fails.
+	 * @throws When the download or the decode fails, or when the slot moves on
+	 *     to another frame first and nothing else wants this one.
 	 */
 	async request(slot: string, ref: FrameRef): Promise<LoadedFrame<P>> {
 		this.slot(slot).next = ref.key;
-		return this.load(ref);
+		this.stopUnwanted();
+		return this.bring(ref);
 	}
 
 	/**
@@ -170,9 +188,21 @@ export class FrameStore<P extends Picture> {
 	 * @throws When the download or the decode fails.
 	 */
 	async load(ref: FrameRef): Promise<LoadedFrame<P>> {
+		this.callers.set(ref.key, (this.callers.get(ref.key) ?? 0) + 1);
+		try {
+			return await this.bring(ref);
+		} finally {
+			const left = (this.callers.get(ref.key) ?? 1) - 1;
+			if (left > 0) this.callers.set(ref.key, left);
+			else this.callers.delete(ref.key);
+		}
+	}
+
+	/** Download and decode a frame ahead of everything planned. */
+	private async bring(ref: FrameRef): Promise<LoadedFrame<P>> {
 		this.waiting++;
 		try {
-			const file = await this.file(ref, true);
+			const file = await this.file(ref);
 			const picture = await this.picture(ref.key, file);
 			return { key: ref.key, picture, file };
 		} finally {
@@ -195,12 +225,26 @@ export class FrameStore<P extends Picture> {
 	}
 
 	/**
+	 * Say that a slot goes on showing what it shows, whatever it asked for last.
+	 *
+	 * @param slot The place on the map.
+	 */
+	stay(slot: string): void {
+		const s = this.slots.get(slot);
+		if (!s || s.next === null) return;
+		s.next = null;
+		this.stopUnwanted();
+		this.trimPictures();
+	}
+
+	/**
 	 * Say that a slot shows nothing anymore.
 	 *
 	 * @param slot The place on the map.
 	 */
 	release(slot: string): void {
 		this.slots.delete(slot);
+		this.stopUnwanted();
 		this.trimPictures();
 	}
 
@@ -231,9 +275,7 @@ export class FrameStore<P extends Picture> {
 				this.line.push(ref);
 			}
 		}
-		for (const [key, d] of this.downloads) {
-			if (!d.wanted && !this.rank.has(key)) d.abort.abort();
-		}
+		this.stopUnwanted();
 		this.forgetUnplanned();
 		this.pump();
 	}
@@ -254,6 +296,19 @@ export class FrameStore<P extends Picture> {
 		this.fileTotal = 0;
 		this.pictureTotal = 0;
 		this.changed();
+	}
+
+	/**
+	 * Stop each download that no map plans and nobody waits for.
+	 *
+	 * A map that went away would otherwise leave a hung one behind, and the
+	 * next map to want that frame would wait for it as well.
+	 */
+	private stopUnwanted(): void {
+		const next = new Set([...this.slots.values()].map((s) => s.next));
+		for (const [key, d] of this.downloads) {
+			if (!this.rank.has(key) && !next.has(key) && !this.callers.has(key)) d.abort.abort();
+		}
 	}
 
 	/** Drop the notes on frames that are neither planned nor held, so they don't add up. */
@@ -283,7 +338,7 @@ export class FrameStore<P extends Picture> {
 	}
 
 	/** The frame's file, from memory, from a download underway or from a new one. */
-	private file(ref: FrameRef, wanted: boolean): Promise<Blob> {
+	private file(ref: FrameRef): Promise<Blob> {
 		const held = this.files.get(ref.key);
 		if (held) {
 			this.files.delete(ref.key);
@@ -291,10 +346,7 @@ export class FrameStore<P extends Picture> {
 			return Promise.resolve(held);
 		}
 		const underway = this.downloads.get(ref.key);
-		if (underway && !underway.abort.signal.aborted) {
-			if (wanted) underway.wanted = true;
-			return underway.promise;
-		}
+		if (underway && !underway.abort.signal.aborted) return underway.promise;
 		const abort = new AbortController();
 		const promise = this.source.fetchFile(ref.url, abort.signal).then(
 			(file) => {
@@ -304,10 +356,13 @@ export class FrameStore<P extends Picture> {
 			},
 			(e: unknown) => {
 				this.ended(ref.key, abort);
-				if (!abort.signal.aborted) this.failedAt.set(ref.key, this.source.now());
+				if (!abort.signal.aborted) {
+					this.failedAt.set(ref.key, this.source.now());
+					this.changed();
+				}
 				throw e;
 			});
-		this.downloads.set(ref.key, { promise, abort, wanted });
+		this.downloads.set(ref.key, { promise, abort });
 		return promise;
 	}
 
@@ -429,12 +484,12 @@ export class FrameStore<P extends Picture> {
 	private pump(): void {
 		if (this.waiting > 0) return;
 		let room = this.limits.aheadDownloads - this.downloads.size;
-		for (const ref of this.fitting(this.fileSizes, this.limits.fileBytes, 0)) {
+		for (const ref of this.fitting(this.fileSizes, this.limits.fileBytes)) {
 			if (room <= 0) break;
 			if (this.files.has(ref.key) || this.downloads.has(ref.key)
 				|| this.recentlyFailed(ref.key)) continue;
 			room--;
-			this.file(ref, false).then(
+			this.file(ref).then(
 				() => { this.pump(); },
 				() => { this.pump(); });
 		}
@@ -444,12 +499,8 @@ export class FrameStore<P extends Picture> {
 	/** Decode the nearest downloaded frame that is not decoded, if there is room for it. */
 	private decodeAhead(): void {
 		if (this.decodes.size > 0) return;
-		// A picture on screen that is not in the line takes room as well.
-		let taken = 0;
-		for (const key of this.slotKeys()) {
-			if (!this.rank.has(key)) taken += this.pictureSizes.get(key) ?? 0;
-		}
-		for (const ref of this.fitting(this.pictureSizes, this.limits.pictureBytes, taken)) {
+		for (const ref of this.fitting(this.pictureSizes, this.limits.pictureBytes,
+			this.slotKeys())) {
 			const file = this.files.get(ref.key);
 			if (!file || this.pictures.has(ref.key) || this.recentlyFailed(ref.key)) continue;
 			this.picture(ref.key, file).then(
@@ -469,11 +520,13 @@ export class FrameStore<P extends Picture> {
 	 *
 	 * @param sizes The sizes known so far, by key.
 	 * @param limit The most they may add up to.
-	 * @param taken What is used already by frames outside the plan.
+	 * @param kept Frames held whatever their place in line. They take their
+	 *     room first and are left out of the answer. One far down the line
+	 *     would otherwise push out a near frame, again and again.
 	 * @returns The frames worth holding.
 	 */
 	private fitting(sizes: ReadonlyMap<string, number>, limit: number,
-		taken: number): FrameRef[] {
+		kept: ReadonlySet<string> = new Set()): FrameRef[] {
 		let known = 0;
 		let count = 0;
 		for (const ref of this.line) {
@@ -484,8 +537,10 @@ export class FrameStore<P extends Picture> {
 		}
 		const typical = count > 0 ? known / count : 0;
 		const out: FrameRef[] = [];
-		let total = taken;
+		let total = 0;
+		for (const key of kept) total += sizes.get(key) ?? 0;
 		for (const ref of this.line) {
+			if (kept.has(ref.key)) continue;
 			total += sizes.get(ref.key) ?? typical;
 			if (total > limit) break;
 			out.push(ref);
@@ -516,6 +571,12 @@ export function frameAddress(key: string): string {
 export function frameKeyOf(address: string): string {
 	return address.slice(FRAME_SCHEME.length + 3);
 }
+
+/**
+ * How many frames around the one shown are loaded while nothing plays, where
+ * the whole loop would cost too much.
+ */
+export const NEAR_FRAMES = 3;
 
 /**
  * The order to load a loop's frames in.

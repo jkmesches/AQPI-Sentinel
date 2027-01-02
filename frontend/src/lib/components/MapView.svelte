@@ -194,8 +194,8 @@
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
-		LoadPace, nextInterestingStep, readyAhead, remainingDwell, steadyDwell, stepTo, dwellFor,
-		normalizeSpeed, DEFAULT_SPEED, MIN_DWELL_MS
+		LoadPace, nextInterestingStep, readyAhead, remainingDwell, steadyDwell, stepTo,
+		dwellAfter, dwellFor, normalizeSpeed, DEFAULT_SPEED, FAILURES_TO_SLOW
 	} from '$lib/map/playback';
 	import {
 		compositeImagePath, compositeKey, compositeStepsPath, extentCorners, scanBuster,
@@ -203,7 +203,7 @@
 		type ImageCorners
 	} from '$lib/map/frames';
 	import { frameStore, sampled, sourceUrl } from '$lib/map/browserFrames';
-	import { loadOrder, type FrameRef, type LoadedFrame } from '$lib/map/frameStore';
+	import { loadOrder, NEAR_FRAMES, type FrameRef, type LoadedFrame } from '$lib/map/frameStore';
 	import { GATE_WAIT_MS } from '$lib/map/frameGate';
 	import {
 		LayerBuilds, buildClaims, prepareFrame,
@@ -969,7 +969,7 @@
 	// composite is the one the cursor is over nearly everywhere.
 	const compSampler = new FrameSampler(bumpRadarFrames);
 	let compFrame = $state<
-		{ extent: Extent; product: string; unit: string | null } | null>(null);
+		{ extent: Extent; product: string; unit: string | null; key: string } | null>(null);
 	// The tilt frame on screen, held apart from the radar samplers. Those
 	// hold Chivo frames, painted from other tables over other ranges, and
 	// the tilt radar's own Chivo frame stays held while its tilt shows. A
@@ -1406,6 +1406,8 @@
 	// Blank until /api/version answers. See the note on FALLBACK_SOURCE.
 	let dataSource = $state('');
 	let hasRadarca = $state(true);
+	/** Whether frames come off a mount, so a whole loop may be loaded ahead. */
+	let hasMount = $state(false);
 	let hasRadarDisplay = $state(true);
 	const tiltTitle = $derived(
 		`Processed scan is the backend's own frame for this radar${
@@ -1833,18 +1835,12 @@
 	 * started in for as long as it ran.
 	 */
 	async function refreshStepsInPlace(): Promise<void> {
-		const wasLive = !playing && stepIdx >= steps.length - 1;
-		const heldTs = wasLive ? null : (steps[stepIdx]?.ts ?? null);
-		await loadComposite({ keepPosition: { wasLive, heldTs } });
+		await loadComposite({ keepPosition: true });
 	}
 
-	type KeepPosition = { wasLive: boolean; heldTs: string | null };
-
-	async function loadComposite(
-		opts: { keepPosition?: KeepPosition } = {}
-	): Promise<void> {
+	async function loadComposite(opts: { keepPosition?: boolean } = {}): Promise<void> {
 		const token = ++stepsToken;
-		const keep = opts.keepPosition;
+		const keep = opts.keepPosition === true;
 		// A background reload must not stop playback or wipe the activity
 		// trace; only a real selection change means those are now wrong.
 		if (!keep) {
@@ -1934,32 +1930,36 @@
 	/**
 	 * Show the frame a newly loaded step list calls for.
 	 *
-	 * @param keep Where the reader was, when the list only replaces an older
-	 *     one. A playing loop then goes on by itself, and a frame it is
-	 *     loading is still the right one, since frames go by time.
+	 * @param keep Whether the list only replaces an older one, so the reader
+	 *     stays at the same time. A playing loop then goes on by itself, and a
+	 *     frame it is loading is still the right one, since frames go by time.
 	 */
-	function settleOnStep(keep: KeepPosition | undefined): void {
-		if (keep) restorePosition(keep);
+	function settleOnStep(keep: boolean): void {
+		if (keep) restorePosition();
 		if (!keep || !playing) void syncAllToStep();
 	}
 
 	/**
-	 * Put the scrubber back where it was after a background reload.
+	 * Where the reader was in the list that `setSteps` replaced last.
 	 *
-	 * @param keep Where the operator was before the list was replaced.
+	 * Noted at the moment of the swap. A loop plays on while the new list
+	 * loads, and a place noted before the request would send it back.
 	 */
-	function restorePosition(keep: KeepPosition): void {
+	let _leftAt: { wasLive: boolean; ts: string | null } = { wasLive: true, ts: null };
+
+	/** Put the scrubber back where it was after a background reload. */
+	function restorePosition(): void {
 		if (steps.length === 0) {
 			stepIdx = -1;
 			return;
 		}
 		// At the live end, stay at the live end: that is a request for "the
 		// newest frame", so it should follow the newest frame.
-		if (keep.wasLive || !keep.heldTs) {
+		if (_leftAt.wasLive || !_leftAt.ts) {
 			stepIdx = steps.length - 1;
 			return;
 		}
-		const same = steps.findIndex((s) => s.ts === keep.heldTs);
+		const same = steps.findIndex((s) => s.ts === _leftAt.ts);
 		// A held frame that has aged out of the window is gone, so fall back
 		// to the oldest frame still available rather than jumping to live,
 		// which would look like the map had decided to move on by itself.
@@ -1987,6 +1987,9 @@
 				`${forProduct || 'this source'} published ${next.length} steps `
 				+ `holding ${tidy.steps.length} distinct times`);
 		}
+		_leftAt = {
+			wasLive: !playing && stepIdx >= steps.length - 1, ts: steps[stepIdx]?.ts ?? null
+		};
 		steps = tidy.steps;
 		stepsFor = forProduct;
 		// A link asked for a time, not a step. Matched once, against the
@@ -2045,8 +2048,10 @@
 	function compositeRefAt(i: number): FrameRef | null {
 		const s = steps[i];
 		if (!s || stepsFor !== composite || !compositeExtent()) return null;
-		const frame = { product: composite, step: i, ts: s.ts, unit: frameUnit };
-		return { key: compositeKey(frame, s.frame), url: apiUrl(compositeImagePath(frame)) };
+		const frame = {
+			product: composite, step: i, ts: s.ts, frame: s.frame, unit: frameUnit
+		};
+		return { key: compositeKey(frame), url: apiUrl(compositeImagePath(frame)) };
 	}
 
 	/** Take the composite off the map, with the reading it answered for. */
@@ -2079,7 +2084,7 @@
 		if (!e || (stepIdx < 0 && stepsFor === composite)) return dropComposite;
 		const ref = compositeRefAt(stepIdx);
 		if (!ref) return null;
-		const held = { extent: e, product: composite, unit: frameUnit };
+		const held = { extent: e, product: composite, unit: frameUnit, key: ref.key };
 		const coords = extentCorners(e);
 		const frame = await frameStore().request(slotOf('composite'), ref);
 		if (!isCurrent()) return null;
@@ -2174,15 +2179,13 @@
 			const shown = await syncAllToStep();
 			if (!playing || id !== _playLoopId) return;
 			failures = shown ? 0 : failures + 1;
+			if (failures >= FAILURES_TO_SLOW) pictureMissing = true;
 			// Read the speed each pass, so changing it takes effect on the
 			// next frame rather than after the loop is stopped and started.
-			// One frame that will not load is passed over at once. More in a
-			// row means the server is down, and asking faster won't help it.
-			const left = failures === 1
-				? MIN_DWELL_MS
-				: remainingDwell(started, performance.now(), steadyDwell(dwellFor(playSpeed),
+			const left = dwellAfter(failures,
+				remainingDwell(started, performance.now(), steadyDwell(dwellFor(playSpeed),
 					readyAhead(stepIdx, readySteps), readySteps.filter((r) => !r).length,
-					loadPace.msPerFrame));
+					loadPace.msPerFrame)));
 			if (left > 0) {
 				await new Promise<void>((resolve) => setTimeout(resolve, left));
 			}
@@ -2392,7 +2395,10 @@
 		if (!map || !nexradEnabled || !map.getSource('nexrad')) return null;
 		const ref = nexradRefAt(stepIdx);
 		const token = ++nexradFetchToken;
-		if (ref.key === _appliedNexrad) return null;
+		if (ref.key === _appliedNexrad) {
+			frameStore().stay(slotOf('nexrad'));
+			return null;
+		}
 		const coordinates = extentCorners(nexradExtent);
 		await frameStore().request(slotOf('nexrad'), ref);
 		if (token !== nexradFetchToken) return null;
@@ -2445,16 +2451,17 @@
 	/** Tell the frame store what this pane will want, nearest step first. */
 	function planFrames(): void {
 		plannedSteps = steps.map((_, i) => frameRefsAt(i));
+		const order = loadOrder(stepIdx, steps.length, playing);
 		frameStore().plan(slotOf('plan'),
-			loadOrder(stepIdx, steps.length, playing).flatMap((i) => plannedSteps[i]));
+			(playing || hasMount ? order : order.slice(0, NEAR_FRAMES))
+				.flatMap((i) => plannedSteps[i]));
 		markReady();
 	}
 
 	/** Note which steps can be shown without waiting for the network. */
 	function markReady(): void {
 		const store = frameStore();
-		const next = plannedSteps.map((refs) => refs.length > 0
-			&& refs.every((r) => store.has(r.key)));
+		const next = plannedSteps.map((refs) => store.covers(refs, stepsFor !== ''));
 		loadPace.note(next.filter(Boolean).length, performance.now());
 		const now = untrack(() => readySteps);
 		if (next.length !== now.length || next.some((r, i) => r !== now[i])) readySteps = next;
@@ -2463,6 +2470,7 @@
 	$effect(() => {
 		void steps; void stepIdx; void playing; void composite; void stepsFor; void frameUnit;
 		void drawnRadars; void currentMoment; void nexradEnabled; void tiltEngaged; void tiltEl;
+		void hasMount;
 		untrack(planFrames);
 	});
 
@@ -3113,9 +3121,26 @@
 	const LOADING_NOTICE_MS = 300;
 	$effect(() => {
 		loadingShown = false;
-		if (steps.length === 0 || paintedTs === (steps[stepIdx]?.ts ?? null)) return;
+		// The step list still describes the last product, whose picture is up.
+		const listDue = composite !== 'none' && !tiltEngaged && stepsFor !== composite;
+		if (!listDue
+			&& (steps.length === 0 || paintedTs === (steps[stepIdx]?.ts ?? null))) return;
 		const timer = setTimeout(() => { loadingShown = true; }, LOADING_NOTICE_MS);
 		return () => { clearTimeout(timer); };
+	});
+	/** How often a picture that is missing at rest is asked for again. */
+	const MISSING_RETRY_MS = 10_000;
+	$effect(() => {
+		if (!pictureMissing || playing) return;
+		const timer = setInterval(() => {
+			if (!document.hidden) void syncAllToStep();
+		}, MISSING_RETRY_MS);
+		return () => { clearInterval(timer); };
+	});
+	/** What the strip says about the picture. A loop that keeps failing isn't loading. */
+	const pictureNote = $derived.by(() => {
+		if (pictureMissing && (playing || !loadingShown)) return 'no picture';
+		return loadingShown ? 'loading' : null;
 	});
 	// The page draws the strip, below both panes, so neither pane loses
 	// height to it. Only the primary pane publishes one.
@@ -3124,7 +3149,7 @@
 			? {
 				stepIdx: stripIdx, totalSteps: steps.length, stepLabel, playing,
 				ready: readySteps,
-				note: loadingShown ? 'loading' : pictureMissing ? 'no picture' : null,
+				note: pictureNote,
 				activity, times: steps.map((s) => s.ts ?? null),
 				speed: playSpeed,
 				onFirst: stepFirst, onPrev: stepPrev,
@@ -3206,7 +3231,10 @@
 			// runs on each step change plus the 120s poke, and the key
 			// carries the time and the cache-buster, so a genuine refresh
 			// still gets through.
-			if (_appliedRadarUrl.get(t.id) === t.ref.key && radarSamplers.has(t.id)) return null;
+			if (_appliedRadarUrl.get(t.id) === t.ref.key && radarSamplers.has(t.id)) {
+				frameStore().stay(slotOf(`radar:${t.id}`));
+				return null;
+			}
 			try {
 				const frame = await frameStore().request(slotOf(`radar:${t.id}`), t.ref);
 				return isCurrent() ? { ...t, frame } : null;
@@ -3772,7 +3800,7 @@
 				id: 'sheet-composite',
 				corners: ring(compFrame.extent),
 				image: comp,
-				version: `${compFrame.product}|${paintedTs ?? ''}`,
+				version: compFrame.key,
 				opacity: layerOpacity.composite
 			});
 		}
@@ -4077,6 +4105,7 @@
 		siteName = site.name;
 		dataSource = site.dataSource;
 		hasRadarca = site.hasRadarca;
+		hasMount = site.hasMount;
 		hasRadarDisplay = site.hasRadarDisplay;
 		siteProducts = site.products;
 		siteProfile = site.profile;

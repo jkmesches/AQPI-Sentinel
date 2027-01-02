@@ -143,17 +143,20 @@ export function runTests(mod) {
 
   console.log('\na composite is known by its picture, not by its place in the list:');
   {
-    const f = { product: 'comp_now', step: 7, ts: '2027-01-01T12:00:00', unit: 'dBZ' };
-    const key = compositeKey(f, '1200.png@11:00');
-    check('the window moving on keeps the key',
-      key === compositeKey({ ...f, step: 6 }, '1200.png@11:00'));
-    check('a new run at the same time changes it', key !== compositeKey(f, '1200.png@11:02'));
-    check('so does another product',
-      key !== compositeKey({ ...f, product: 'comp_ref' }, '1200.png@11:00'));
-    check('so does another unit', key !== compositeKey({ ...f, unit: 'mm' }, '1200.png@11:00'));
+    const f = { product: 'comp_now', step: 7, ts: '2027-01-01T12:00:00', unit: 'dBZ',
+      frame: '1200.png@11:00' };
+    const key = compositeKey(f);
+    check('the window moving on keeps the key', key === compositeKey({ ...f, step: 6 }));
+    check('a new run at the same time changes it',
+      key !== compositeKey({ ...f, frame: '1200.png@11:02' }));
+    check('so does another product', key !== compositeKey({ ...f, product: 'comp_ref' }));
+    check('so does another unit', key !== compositeKey({ ...f, unit: 'mm' }));
+    check('the request names the picture', qs(compositeImagePath(f)).get('frame') === f.frame);
     for (const none of [null, undefined, '']) {
+      const bare = { ...f, frame: none };
       check(`without a picture (${none}) the path stands in`,
-        compositeKey(f, none) === compositeImagePath(f));
+        compositeKey(bare) === compositeImagePath(bare)
+          && !qs(compositeImagePath(bare)).has('frame'));
     }
   }
 

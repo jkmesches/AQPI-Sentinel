@@ -171,6 +171,27 @@ export function remainingDwell(
 	return Math.max(MIN_DWELL_MS, dwellMs - (now - startedAt));
 }
 
+/** How many frames in a row may fail before playback says so and slows down. */
+export const FAILURES_TO_SLOW = 3;
+
+/** How long playback waits between tries of a server that is down, in milliseconds. */
+export const FAILING_DWELL_MS = 5000;
+
+/**
+ * How long to wait after a frame, given how many in a row didn't load.
+ *
+ * One frame is passed over at once. More in a row means that the server is
+ * down, and asking faster won't help it.
+ *
+ * @param failures How many frames in a row have failed.
+ * @param normalMs The wait after a frame that loaded.
+ * @returns Milliseconds to wait.
+ */
+export function dwellAfter(failures: number, normalMs: number): number {
+	if (failures === 1) return MIN_DWELL_MS;
+	return failures >= FAILURES_TO_SLOW ? Math.max(normalMs, FAILING_DWELL_MS) : normalMs;
+}
+
 /** The longest dwell a slow network may ask for, in milliseconds. */
 export const MAX_DWELL_MS = 5000;
 

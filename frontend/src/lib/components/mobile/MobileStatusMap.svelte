@@ -28,7 +28,7 @@
 		compositeImagePath, compositeKey, compositeStepsPath, extentCorners, scanImagePath,
 		type ImageCorners
 	} from '$lib/map/frames';
-	import { loadOrder, type FrameRef } from '$lib/map/frameStore';
+	import { loadOrder, NEAR_FRAMES, type FrameRef } from '$lib/map/frameStore';
 	import { remainingDwell } from '$lib/map/playback';
 	interface Step {
 		i: number; ts: string | null; imageName: string;
@@ -83,9 +83,9 @@
 			});
 		}
 		if (composite === 'none' || stepsFor !== composite) return [];
-		const frame = { product: composite, step: i, ts: s.ts };
+		const frame = { product: composite, step: i, ts: s.ts, frame: s.frame };
 		return [{ id: 'comp',
-			ref: { key: compositeKey(frame, s.frame), url: apiUrl(compositeImagePath(frame)) },
+			ref: { key: compositeKey(frame), url: apiUrl(compositeImagePath(frame)) },
 			coordinates: extentCorners(EXTENT_LARGE), opacity: 0.78 }];
 	}
 
@@ -131,9 +131,6 @@
 			paint: { 'raster-opacity': o.opacity, 'raster-fade-duration': 0 }
 		}, map.getLayer('radar-halo') ? 'radar-halo' : undefined);
 	}
-
-	/** How many frames around the one shown are loaded while nothing plays. */
-	const NEAR_FRAMES = 3;
 
 	/** Load the coming frames ahead: the whole loop while it plays, else the nearest. */
 	function planFrames(): void {

@@ -63,6 +63,11 @@ export interface CompositeFrame {
 	 */
 	ts?: string | null;
 	/**
+	 * The step's `frame` from the step list, which the backend looks for
+	 * first. A list can hold two pictures for one time.
+	 */
+	frame?: string | null;
+	/**
 	 * A 30-second-quantized value that forces a genuine refetch.
 	 *
 	 * Quantized rather than `Date.now()`, so several force-refreshes inside
@@ -86,6 +91,7 @@ export interface CompositeFrame {
 export function compositeImagePath(f: CompositeFrame): string {
 	const q = new URLSearchParams({ product_id: f.product, step: String(f.step) });
 	if (f.ts) q.set('ts', f.ts);
+	if (f.frame) q.set('frame', f.frame);
 	if (f.unit) q.set('unit', f.unit);
 	if (f.buster) q.set('_t', String(f.buster));
 	return `/api/upstream/product_image.png?${q.toString()}`;
@@ -98,14 +104,13 @@ export function compositeImagePath(f: CompositeFrame): string {
  * the window advances, and a forecast's new run puts another picture under
  * the same time. The backend names each step's picture in the step list.
  *
- * @param f Which frame.
- * @param picture The step's `frame` from the step list, or null when it gave
- *     none. The path then stands in, which costs a download per window.
+ * @param f Which frame. Without its `frame` the path stands in, which costs a
+ *     download per window.
  * @returns A key for the frame store.
  */
-export function compositeKey(f: CompositeFrame, picture: string | null | undefined): string {
-	if (!picture) return compositeImagePath(f);
-	const q = new URLSearchParams({ product_id: f.product, frame: picture });
+export function compositeKey(f: CompositeFrame): string {
+	if (!f.frame) return compositeImagePath(f);
+	const q = new URLSearchParams({ product_id: f.product, frame: f.frame });
 	if (f.unit) q.set('unit', f.unit);
 	return `/api/upstream/product_image.png?${q.toString()}`;
 }
