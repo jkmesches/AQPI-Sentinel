@@ -18,4 +18,4 @@ execFileSync(join(root, 'frontend/node_modules/.bin/esbuild'),
 
 const mod = await import(out);
 const { runTests } = await import('./test_map_sampler.mjs');
-process.exit(runTests(mod));
+process.exit(await runTests(mod));

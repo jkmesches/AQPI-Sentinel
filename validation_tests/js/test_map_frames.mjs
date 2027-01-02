@@ -16,7 +16,8 @@
 export function runTests(mod) {
   const {
     compositeStepsPath,
-    extentCorners, compositeImagePath, scanImagePath, tiltImagePath
+    extentCorners, compositeImagePath, compositeKey, scanBuster, scanImagePath,
+    tiltImagePath, SCAN_SETTLED_MS
   } = mod;
   const failures = [];
   const check = (label, cond, detail = '') => {
@@ -127,6 +128,44 @@ export function runTests(mod) {
     check('a whole-number elevation has no decimal point',
       qs(tiltImagePath({ radar: 'XEBY', elevation: 2, moment: 'DBZH', frame: 0 }))
         .get('el') === '2');
+  }
+
+  console.log('\na tilt is asked for by time where the time is known:');
+  {
+    const t = { radar: 'XEBY', elevation: 2, moment: 'DBZH', frame: 3 };
+    const p = tiltImagePath({ ...t, time: '2027-01-01T12:00:00Z' });
+    check('the time is sent', qs(p).get('time') === '2027-01-01T12:00:00Z');
+    // Each new scan renumbers the frames, so an index would point elsewhere.
+    check('the index is not', qs(p).get('frame') === null);
+    check('a null time falls back on the index',
+      qs(tiltImagePath({ ...t, time: null })).get('frame') === '3');
+  }
+
+  console.log('\na composite is known by its picture, not by its place in the list:');
+  {
+    const f = { product: 'comp_now', step: 7, ts: '2027-01-01T12:00:00', unit: 'dBZ' };
+    const key = compositeKey(f, '1200.png@11:00');
+    check('the window moving on keeps the key',
+      key === compositeKey({ ...f, step: 6 }, '1200.png@11:00'));
+    check('a new run at the same time changes it', key !== compositeKey(f, '1200.png@11:02'));
+    check('so does another product',
+      key !== compositeKey({ ...f, product: 'comp_ref' }, '1200.png@11:00'));
+    check('so does another unit', key !== compositeKey({ ...f, unit: 'mm' }, '1200.png@11:00'));
+    for (const none of [null, undefined, '']) {
+      check(`without a picture (${none}) the path stands in`,
+        compositeKey(f, none) === compositeImagePath(f));
+    }
+  }
+
+  console.log('\na scan is asked for again only while its answer can change:');
+  {
+    const now = 1_800_000_000_000;
+    check('the newest scan always', scanBuster(null, now, 5) === 5);
+    check('a recent time as well', scanBuster(now - 60_000, now, 5) === 5);
+    check('a time in the future as well', scanBuster(now + 60_000, now, 5) === 5);
+    check('an old one never', scanBuster(now - SCAN_SETTLED_MS - 1, now, 5) === undefined);
+    // A time that cannot be read can't be called settled.
+    check('an unreadable time is asked for again', scanBuster(NaN, now, 5) === 5);
   }
 
   console.log('\nthe paths are relative to the API origin:');

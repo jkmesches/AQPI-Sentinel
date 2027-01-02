@@ -11,6 +11,8 @@
 		playing = false,
 		activity = [],
 		times = [],
+		ready = [],
+		note = null,
 		speed = DEFAULT_SPEED,
 		onFirst,
 		onPrev,
@@ -28,6 +30,10 @@
 		activity?: readonly number[];
 		/** Each frame's timestamp, so the axis can place it by time. */
 		times?: readonly (string | null)[];
+		/** Whether each frame is downloaded. */
+		ready?: readonly boolean[];
+		/** What to say about the picture for this step, if anything. */
+		note?: string | null;
 		speed?: number;
 		onFirst?: () => void;
 		onPrev?: () => void;
@@ -259,6 +265,18 @@
 		<div class="relative h-2">
 			<!-- track -->
 			<div class="absolute inset-0 rounded-full bg-[var(--color-border)]"></div>
+			<!-- the frames that are downloaded, as a video player shows them -->
+			<div class="absolute inset-0 overflow-hidden rounded-full">
+				{#each axis.bars as b (b.index)}
+					{#if ready[b.index]}
+						<div
+							data-ready-frame
+							class="absolute top-0 h-full bg-[var(--color-faint)]/40"
+							style="left: {b.start * 100}%; width: {b.width * 100}%"
+						></div>
+					{/if}
+				{/each}
+			</div>
 			<!-- gaps again, so the hole is visible on the track as well -->
 			{#each axis.gaps as g (g.after)}
 				<div
@@ -302,6 +320,9 @@
 			<span>{disabled ? 'pick a composite to scrub' : 'oldest'}</span>
 			<span class="num text-[var(--color-muted)]">
 				{disabled ? '' : `${stepIdx + 1} / ${totalSteps}`}
+				{#if note && !disabled}
+					<span data-picture-note>· {note}</span>
+				{/if}
 				{#if axis.gaps.length}
 					<span class="text-[var(--color-warn)]">
 						· {axis.gaps.length === 1

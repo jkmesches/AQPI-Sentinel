@@ -92,6 +92,49 @@ export function compositeImagePath(f: CompositeFrame): string {
 }
 
 /**
+ * What identifies one composite frame's picture.
+ *
+ * Not the image path, since the same picture moves to a lower step index as
+ * the window advances, and a forecast's new run puts another picture under
+ * the same time. The backend names each step's picture in the step list.
+ *
+ * @param f Which frame.
+ * @param picture The step's `frame` from the step list, or null when it gave
+ *     none. The path then stands in, which costs a download per window.
+ * @returns A key for the frame store.
+ */
+export function compositeKey(f: CompositeFrame, picture: string | null | undefined): string {
+	if (!picture) return compositeImagePath(f);
+	const q = new URLSearchParams({ product_id: f.product, frame: picture });
+	if (f.unit) q.set('unit', f.unit);
+	return `/api/upstream/product_image.png?${q.toString()}`;
+}
+
+/**
+ * How long after a time the radars' scans for it have all arrived.
+ *
+ * A scan is asked for by time and the backend answers with the nearest one,
+ * so the answer can change until the scans on both sides are published. They
+ * come every 2 to 5 minutes and publish a few minutes later.
+ */
+export const SCAN_SETTLED_MS = 15 * 60_000;
+
+/**
+ * The cache-buster for a scan, or undefined once its answer can't change.
+ *
+ * @param timeMs The time asked for, or null for the newest scan.
+ * @param nowMs The time now.
+ * @param buster The page's current value.
+ * @returns The value to put on the request.
+ */
+export function scanBuster(
+	timeMs: number | null, nowMs: number, buster: number
+): number | undefined {
+	if (timeMs !== null && nowMs - timeMs > SCAN_SETTLED_MS) return undefined;
+	return buster;
+}
+
+/**
  * The path and query for a product's step list.
  *
  * The unit belongs on this call as well as on the image. A millimeter
@@ -148,6 +191,11 @@ export interface TiltFrame {
 	moment: string;
 	/** The display tier's frame index, where 0 is newest. */
 	frame: number;
+	/**
+	 * The frame's own time. Every new scan renumbers the frames, so where the
+	 * time is known it is asked for instead of the index.
+	 */
+	time?: string | null;
 }
 
 /**
@@ -160,8 +208,9 @@ export function tiltImagePath(f: TiltFrame): string {
 	const q = new URLSearchParams({
 		radar: f.radar,
 		el: String(f.elevation),
-		moment: f.moment,
-		frame: String(f.frame)
+		moment: f.moment
 	});
+	if (f.time) q.set('time', f.time);
+	else q.set('frame', String(f.frame));
 	return `/api/upstream/tilt_image.png?${q.toString()}`;
 }

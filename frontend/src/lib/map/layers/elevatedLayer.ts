@@ -29,12 +29,10 @@ export interface SheetSpec {
 	/**
 	 * What to draw.
 	 *
-	 * A canvas when the console already holds the decoded frame, which
-	 * is the composite and whichever radar the readout is sampling. The
-	 * sheet then draws exactly the frame the readout reports, and no
-	 * second fetch happens. A url for the rest.
+	 * The canvas the readout samples, so the sheet draws exactly the frame
+	 * the readout reports.
 	 */
-	image: TexImageSource | string;
+	image: TexImageSource;
 	/**
 	 * Changes whenever `image` holds something new.
 	 *
@@ -131,8 +129,6 @@ export class ElevatedSheet implements CustomLayerInterface {
 	private uOpacity: WebGLUniformLocation | null = null;
 	/** Which version the texture holds, so a repaint does not reload it. */
 	private loaded: string | null = null;
-	/** Set while an image is in flight, so one load runs at a time. */
-	private loading = false;
 
 	constructor(spec: SheetSpec) {
 		this.id = spec.id;
@@ -204,9 +200,10 @@ export class ElevatedSheet implements CustomLayerInterface {
 	}
 
 	/**
-	 * Fetch the current frame into the texture, once per url.
+	 * Put a frame in the texture.
 	 *
 	 * @param gl The context.
+	 * @param src The frame.
 	 */
 	private upload(gl: WebGLRenderingContext, src: TexImageSource): void {
 		if (!this.texture) return;
@@ -229,32 +226,7 @@ export class ElevatedSheet implements CustomLayerInterface {
 	 */
 	private ensureTexture(gl: WebGLRenderingContext): void {
 		const { image, version } = this.spec;
-		if (this.loaded === version || this.loading || !image) return;
-		if (typeof image !== 'string') {
-			this.upload(gl, image);
-			return;
-		}
-		this.loading = true;
-		const img = new Image();
-		img.crossOrigin = 'anonymous';
-		const want = version;
-		img.onload = () => {
-			this.loading = false;
-			// The frame may have moved on while this was in flight, and
-			// uploading it then would put an old frame on screen under
-			// a new frame's number.
-			if (this.spec.version !== want) return;
-			this.upload(gl, img);
-			this.map?.triggerRepaint();
-		};
-		img.onerror = () => {
-			this.loading = false;
-			// Left unloaded on purpose. The sheet then draws nothing,
-			// which is the same as the draped layer failing to fetch,
-			// and the console's own frame error path already reports a
-			// frame that will not load.
-		};
-		img.src = image;
+		if (this.loaded !== version) this.upload(gl, image);
 	}
 
 	/**

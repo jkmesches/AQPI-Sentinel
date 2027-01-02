@@ -406,13 +406,8 @@ Two pieces worth knowing:
   With the current roster: XSCW pins top-left, XSCR pins bottom-right.
   Same algorithm runs on `MobileStatusMap` so mobile and desktop
   share orientation.
-- **NEXRAD prefetch** — `prefetchNexradFrames()` background-warms the
-  blob cache for every synthesized step URL the moment NEXRAD toggles
-  on. With blobs already in memory, `syncNexradTime` swaps via
-  `src.updateImage({url: blobURL})` instantly — no per-tick HTTP
-  fetch, no flicker. Latest synthesized frame is offset 6 min back from
-  wall-clock to dodge WMS publication lag (asking for a frame that
-  hasn't been published yet returns an empty tile).
+- **Frame store.** `$lib/map/frameStore` downloads the whole loop ahead, nearest frame first, and keeps the nearest pictures decoded. All layers of a step swap together once they are loaded. While a loop is still downloading, playback slows to the speed the frames arrive at. The newest NEXRAD-only step is 6 min behind the clock, since a mosaic that isn't published yet comes back empty.
+- **Frame warming.** `backend/frame_warm.py` reads each new composite frame off the mount once, encodes it as lossless WebP, and measures it for the activity bars. It runs only where the published tree is mounted.
 
 `MobileStatusMap.svelte` also carries a composite chip strip + play/
 pause/step buttons + range slider — same backing endpoints

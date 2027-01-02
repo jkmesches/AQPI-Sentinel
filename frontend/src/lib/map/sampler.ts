@@ -1,18 +1,18 @@
 /**
  * Reading pixels back out of the overlay frame that is on screen.
  *
- * The frame is drawn to an offscreen canvas once, when it swaps, and sampled
- * one pixel at a time on pointer move. Drawing per move would redo a 700 by
- * 700 blit for every mouse event; sampling a single pixel from a canvas
- * already drawn costs nothing measurable.
+ * The frame is drawn to an offscreen canvas the first time it is sampled, and
+ * read one pixel at a time on pointer move. Most frames of a loop play with no
+ * cursor on the map, so drawing each one as it swapped was wasted work on the
+ * thread that has to paint the next.
  *
  * The geometry is in `./readout` and the color lookup in `./ramps/invert`.
  * This holds only the part that cannot be pure, which is the canvas.
  *
- * Every overlay URL this samples is same-origin through the backend proxy,
- * and `preloadImage` sets `crossOrigin` before `src`, so the canvas is never
- * tainted. A tainted canvas throws on read, and `at` reports that as no
- * reading rather than letting it escape into a pointer handler.
+ * The frames come from `./frameStore`, which fetches their bytes, so the
+ * canvas is never tainted. A canvas that refuses a read throws, and `at`
+ * reports that as no reading rather than letting it escape into a pointer
+ * handler.
  *
  * A 2D canvas stores color premultiplied by alpha, so a partly transparent
  * pixel comes back rounded: by up to 29, 75 and 41 summed channel units at
@@ -20,15 +20,22 @@
  * A fully opaque pixel came back unchanged in all three. So a partly
  * transparent sample reads the file's own bytes instead, through WebGL
  * with premultiplication off, which returned every byte of that frame
- * unchanged in all three engines. The canvas answers when that read
- * fails, and `exact` says whether the last sample was the file's own.
+ * unchanged in all three engines. That read decodes the file again and takes
+ * a moment, so the canvas answers until it is done, and for good when it
+ * fails. `exact` says whether the last sample was the file's own.
  */
 
 /** One pixel, as the canvas stores it. */
 export type Rgba = [number, number, number, number];
 
-/** Reads a decoded frame's own RGBA bytes, or null where it cannot. */
-export type ExactReader = (img: Drawable & CanvasImageSource) => Uint8Array | null;
+/** One decoded frame, as a sampler takes it. */
+export interface SampledFrame {
+	readonly image: CanvasImageSource;
+	readonly width: number;
+	readonly height: number;
+	/** Reads the file's own RGBA bytes, or null where it cannot. */
+	readonly readExact?: () => Promise<Uint8Array | null>;
+}
 
 /**
  * The WebGL context exact reads go through, made on first use and shared.
@@ -74,7 +81,7 @@ function readGl(): WebGLRenderingContext | null {
  * @returns Its RGBA bytes, top row first, or null when WebGL is missing or
  *     lost, the frame is larger than a texture may be, or any step fails.
  */
-export function readExactBytes(img: Drawable & CanvasImageSource): Uint8Array | null {
+export function readExactBytes(img: HTMLImageElement): Uint8Array | null {
 	const gl = readGl();
 	if (!gl) return null;
 	const w = img.naturalWidth;
@@ -110,10 +117,30 @@ export function readExactBytes(img: Drawable & CanvasImageSource): Uint8Array | 
 	}
 }
 
-/** What a sampler needs from a drawable frame. */
-export interface Drawable {
-	naturalWidth: number;
-	naturalHeight: number;
+/**
+ * A frame file's own bytes.
+ *
+ * The map's picture of the frame has its colors multiplied by alpha already,
+ * so the file is decoded once more without that. It goes through an image
+ * element, because WebKit multiplies an ImageBitmap's colors even when asked
+ * not to. Measured on 2027-01-01, its bytes were then off by up to 252.
+ *
+ * @param file The frame as downloaded.
+ * @returns Its RGBA bytes, top row first, or null when any step fails.
+ */
+export async function readExactFile(file: Blob): Promise<Uint8Array | null> {
+	const url = URL.createObjectURL(file);
+	try {
+		const img = new Image();
+		img.src = url;
+		await img.decode();
+		return readExactBytes(img);
+	} catch {
+		// The canvas path answers instead.
+		return null;
+	} finally {
+		URL.revokeObjectURL(url);
+	}
 }
 
 /** The 2D canvas operations a sampler uses, so a test can stand in for one. */
@@ -130,37 +157,34 @@ export interface SamplerCanvas {
  * size arrives, because allocating a canvas per frame churns memory during
  * playback.
  *
- * The exact bytes are read the first time a partly transparent pixel of a
- * frame is sampled. The read took 6 to 11 ms on a
- * 843 by 1108 composite frame in a headless loop and up to 103 ms on a first
- * hover, and holds the frame's bytes, 21 MB for a 1801 by 2872 water frame.
- * Playback swaps frames whether or not a cursor is over the map, and most
- * of a frame is opaque. Each frame is its own decoded image, never reused
- * for another URL, so holding it until then is safe.
+ * The exact bytes are asked for the first time a partly transparent pixel of
+ * a frame is sampled, since most of a frame is opaque and they take as much
+ * memory as the picture, 21 MB for a 1801 by 2872 water frame.
  */
 export class FrameSampler {
 	private canvas: SamplerCanvas | null = null;
 	private ctx: CanvasRenderingContext2D | null = null;
-	private width = 0;
-	private height = 0;
-	private readonly make: () => SamplerCanvas;
-	private readonly readExact: ExactReader;
-	/** The frame drawn last, until its bytes have been read. */
-	private pending: (Drawable & CanvasImageSource) | null = null;
-	/** Its own bytes, or null where they could not be read. */
+	private held: SampledFrame | null = null;
+	/** Whether the held frame is on the canvas yet. */
+	private drawn = false;
+	/** Whether its own bytes have been asked for. */
+	private asked = false;
+	/** Its own bytes, once read, or null where they could not be. */
 	private bytes: Uint8Array | null = null;
 	/** Whether the pixel `at` returned last was the file's own. */
 	private lastExact = false;
+	private readonly make: () => SamplerCanvas;
+	private readonly onExact: () => void;
 
 	/**
+	 * @param onExact Called when a frame's own bytes arrive, so that a
+	 *     reading taken from the canvas can be taken again.
 	 * @param make Builds a canvas. Defaults to a detached document canvas,
 	 *     and is injectable so a runner can supply one.
-	 * @param readExact Reads a frame's own bytes. Defaults to WebGL, and is
-	 *     injectable for the same reason.
 	 */
-	constructor(make?: () => SamplerCanvas, readExact: ExactReader = readExactBytes) {
+	constructor(onExact: () => void = () => undefined, make?: () => SamplerCanvas) {
+		this.onExact = onExact;
 		this.make = make ?? ((): SamplerCanvas => document.createElement('canvas'));
-		this.readExact = readExact;
 	}
 
 	/**
@@ -175,9 +199,7 @@ export class FrameSampler {
 
 	/** The current frame's size in pixels, or null when nothing is held. */
 	get size(): { width: number; height: number } | null {
-		return this.width > 0 && this.height > 0
-			? { width: this.width, height: this.height }
-			: null;
+		return this.held ? { width: this.held.width, height: this.held.height } : null;
 	}
 
 	/**
@@ -192,7 +214,7 @@ export class FrameSampler {
 	 * @returns The canvas holding the frame, or null when none is held.
 	 */
 	get frame(): TexImageSource | null {
-		if (!this.size || !this.canvas) return null;
+		if (!this.paint()) return null;
 		// Narrowed rather than cast, because a test runner supplies a
 		// stub canvas that holds pixels and is not a DOM object, and GL
 		// cannot upload one of those. The map always has a real canvas
@@ -209,62 +231,70 @@ export class FrameSampler {
 	/**
 	 * Take a frame, replacing whatever was held.
 	 *
-	 * @param img The decoded frame.
-	 * @returns True when the frame was drawn and can be sampled.
+	 * @param frame The decoded frame. Its image must stay open while held.
+	 * @returns True when there is a frame to sample.
 	 */
-	draw(img: (Drawable & CanvasImageSource) | null): boolean {
-		if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
-			this.clear();
-			return false;
-		}
+	hold(frame: SampledFrame | null): boolean {
+		this.clear();
+		if (!frame || !(frame.width > 0) || !(frame.height > 0)) return false;
+		this.held = frame;
+		return true;
+	}
+
+	/** Forget the current frame, so nothing reads back until another is held. */
+	clear(): void {
+		this.held = null;
+		this.drawn = false;
+		this.asked = false;
+		this.bytes = null;
+		this.lastExact = false;
+	}
+
+	/**
+	 * Put the held frame on the canvas, unless it is there already.
+	 *
+	 * @returns True when the canvas shows the held frame.
+	 */
+	private paint(): boolean {
+		const frame = this.held;
+		if (!frame) return false;
+		if (this.drawn) return true;
 		try {
 			if (!this.canvas) {
 				this.canvas = this.make();
 				this.ctx = this.canvas.getContext('2d');
 			}
-			if (!this.ctx) {
-				this.clear();
-				return false;
+			if (this.ctx) {
+				if (this.canvas.width !== frame.width || this.canvas.height !== frame.height) {
+					this.canvas.width = frame.width;
+					this.canvas.height = frame.height;
+				}
+				this.ctx.clearRect(0, 0, frame.width, frame.height);
+				this.ctx.drawImage(frame.image, 0, 0);
+				this.drawn = true;
 			}
-			if (this.canvas.width !== img.naturalWidth
-				|| this.canvas.height !== img.naturalHeight) {
-				this.canvas.width = img.naturalWidth;
-				this.canvas.height = img.naturalHeight;
-			}
-			this.ctx.clearRect(0, 0, img.naturalWidth, img.naturalHeight);
-			this.ctx.drawImage(img, 0, 0);
-			this.width = img.naturalWidth;
-			this.height = img.naturalHeight;
-			this.pending = img;
-			this.bytes = null;
-			return true;
 		} catch {
-			// A frame that cannot be drawn leaves no stale pixels behind. A
-			// readout off the previous frame would be a number from a
-			// different minute.
-			this.clear();
-			return false;
+			this.drawn = false;
 		}
+		// A frame that cannot be drawn leaves no stale pixels behind. A
+		// readout off the previous frame would be a number from a different
+		// minute.
+		if (!this.drawn) this.clear();
+		return this.drawn;
 	}
 
-	/** Forget the current frame, so nothing reads back until one is drawn. */
-	clear(): void {
-		this.width = 0;
-		this.height = 0;
-		this.pending = null;
-		this.bytes = null;
-		this.lastExact = false;
-	}
-
-	/** Read the held frame's own bytes, once, if that has not been tried. */
-	private settle(): void {
-		if (!this.pending) return;
-		const img = this.pending;
-		this.pending = null;
-		const got = this.readExact(img);
-		this.bytes = got !== null && got.length === this.width * this.height * 4
-			? got
-			: null;
+	/** Ask for the held frame's own bytes, unless that has been done. */
+	private askExact(): void {
+		const frame = this.held;
+		if (!frame?.readExact || this.asked) return;
+		this.asked = true;
+		frame.readExact().then(
+			(got) => {
+				if (this.held !== frame || got?.length !== frame.width * frame.height * 4) return;
+				this.bytes = got;
+				this.onExact();
+			},
+			() => undefined);
 	}
 
 	/**
@@ -277,10 +307,11 @@ export class FrameSampler {
 	 */
 	at(x: number, y: number): Rgba | null {
 		this.lastExact = false;
-		if (!this.ctx || this.width === 0 || this.height === 0) return null;
-		if (!Number.isInteger(x) || !Number.isInteger(y)) return null;
-		if (x < 0 || y < 0 || x >= this.width || y >= this.height) return null;
+		const size = this.size;
+		if (!size || !Number.isInteger(x) || !Number.isInteger(y)) return null;
+		if (x < 0 || y < 0 || x >= size.width || y >= size.height) return null;
 		if (!this.bytes) {
+			if (!this.paint() || !this.ctx) return null;
 			let pixel: Rgba;
 			try {
 				const d = this.ctx.getImageData(x, y, 1, 1).data;
@@ -293,10 +324,10 @@ export class FrameSampler {
 				this.lastExact = true;
 				return pixel;
 			}
-			this.settle();
-			if (!this.bytes) return pixel;
+			this.askExact();
+			return pixel;
 		}
-		const i = (y * this.width + x) * 4;
+		const i = (y * size.width + x) * 4;
 		this.lastExact = true;
 		return [this.bytes[i], this.bytes[i + 1], this.bytes[i + 2], this.bytes[i + 3]];
 	}

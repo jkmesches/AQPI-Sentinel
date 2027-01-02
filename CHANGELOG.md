@@ -28,8 +28,17 @@ unknown`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Map playback is smooth.** The page now downloads the whole loop ahead, nearest frame first, and all layers change together. The bar marks the frame that is on the map. It used to run ahead by about 0.65 s at normal speed on a slow line, and with several radars on, frames could appear out of order. While a loop is still downloading it plays at the speed the frames arrive instead of stopping and starting. The strip shades the frames that are downloaded and says when a picture is loading or missing. The phone's map works the same way, and loads the whole loop only while it plays.
+- **Composites reach the map sooner.** Where the archive is mounted, the backend reads each new frame before anyone asks for it and keeps a lossless WebP copy, which is about a third smaller. Measuring the activity bars no longer holds up other requests.
+- **A loop left playing picks up new frames.** It used to repeat the hour it was started in. Coming back to the tab also refreshes the map at once.
+
 ### Fixed
 
+- **The nowcast and the CoSMoS maps show the newest run.** A new run writes its frames under the same names as the last, and Sentinel kept the first copy it saw. Near the present, the map could show a forecast from an older run.
+- **A frame always matches its time.** The backend went by the frame's position in the list, which moves as new frames arrive, so a page with an older list could show a picture a few minutes off its label.
+- **A composite frame that can't be loaded leaves the map empty.** The last frame used to stay up under the new time.
 - **Pinned probes show in an exported map image.** Their rings and readings were left out. A reading too close to the right edge goes to the left of its ring.
 
 ## [0.23.0] - 2027-01-01

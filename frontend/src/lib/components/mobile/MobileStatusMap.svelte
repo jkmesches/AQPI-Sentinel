@@ -24,7 +24,16 @@
 		id: string; lat: number; lon: number; range_m: number;
 		frame_half_m?: number; kind: string; name: string;
 	}
-	interface Step { i: number; ts: string | null; imageName: string; day: string; date: string; time: string }
+	import {
+		compositeImagePath, compositeKey, compositeStepsPath, extentCorners, scanImagePath,
+		type ImageCorners
+	} from '$lib/map/frames';
+	import { loadOrder, type FrameRef } from '$lib/map/frameStore';
+	import { remainingDwell } from '$lib/map/playback';
+	interface Step {
+		i: number; ts: string | null; imageName: string;
+		day: string; date: string; time: string; frame?: string | null;
+	}
 
 	// Same regional extent the desktop composite uses for X-band + forecast
 	// products. Source of truth: backend/checks/imaging.py.
@@ -36,6 +45,7 @@
 	let mapDiv: HTMLDivElement | undefined = $state();
 	let map: any = null;
 	let maplibregl: any = null;
+	let frames: typeof import('$lib/map/browserFrames') | null = null;
 	// Tapping a radar pin should do what tapping its row in the list does —
 	// open that radar's drilldown. The mobile map has no per-radar image
 	// overlays (it shows status pins plus one composite raster), so the
@@ -46,23 +56,37 @@
 	// single-radar sweep is unreadable on a phone screen.
 	let activeRadars = $state<string[]>([]);
 	const radarsActive = $derived(activeRadars.length > 0);
-	const _addedOverlays = new Set<string>();
-	// Last image URL actually applied per radar. refreshRadarOverlays is
-	// reached from several legitimate paths (selection change, every step
-	// change, the play tick, style-ready), and MapLibre re-fetches on every
-	// updateImage call even when the URL is identical — so one state change
-	// was re-requesting the same frame half a dozen times. Each caller is
-	// correct; the update just needs to be idempotent.
-	const _appliedUrl = new Map<string, string>();
 
-	const radarSrcId = (id: string) => `radar-img-${id}`;
-	const radarLayerId = (id: string) => `radar-img-layer-${id}`;
+	/** One picture on the map: the composite, or a radar's scan. */
+	interface Overlay { id: string; ref: FrameRef; coordinates: ImageCorners; opacity: number }
 
-	function radarScanUrl(id: string): string {
-		const qs = new URLSearchParams({ radar: id, moment: 'Reflectivity' });
-		const t = steps[stepIdx]?.ts;
-		if (t) qs.set('time', t);
-		return apiUrl(`/api/upstream/xband_scan.png?${qs.toString()}`);
+	/** The frame each overlay's source was given last, by overlay id. */
+	const _applied = new Map<string, string>();
+
+	const srcId = (id: string) => `${id}-src`;
+	const layerId = (id: string) => `${id}-layer`;
+	const slotOf = (id: string) => `phone:${id}`;
+
+	/** The pictures the map shows at one step. */
+	function overlaysAt(i: number): Overlay[] {
+		const s = steps[i];
+		if (!s) return [];
+		// Radars win: their sweeps and the regional composite overlap the
+		// same ground, and stacking them is unreadable on a phone.
+		if (radarsActive) {
+			return activeRadars.flatMap((id) => {
+				const r = radars.find((x) => x.id === id);
+				if (!r) return [];
+				const key = scanImagePath({ radar: id, moment: 'Reflectivity', time: s.ts });
+				return [{ id: `radar-img-${id}`, ref: { key, url: apiUrl(key) },
+					coordinates: extentCorners(frameExtent(r)), opacity: 0.82 }];
+			});
+		}
+		if (composite === 'none' || stepsFor !== composite) return [];
+		const frame = { product: composite, step: i, ts: s.ts };
+		return [{ id: 'comp',
+			ref: { key: compositeKey(frame, s.frame), url: apiUrl(compositeImagePath(frame)) },
+			coordinates: extentCorners(EXTENT_LARGE), opacity: 0.78 }];
 	}
 
 	function toggleRadar(id: string) {
@@ -77,47 +101,80 @@
 
 	async function refreshForSelection() {
 		await loadSteps();
-		await renderComposite();
-		refreshRadarOverlays();
+		await syncFrame();
 	}
 
-	function refreshRadarOverlays() {
-		if (!mapAlive() || !styleReady || !maplibregl) return;
-		const active = new Set(activeRadars);
-		for (const id of [..._addedOverlays]) {
-			if (active.has(id)) continue;
-			if (map.getLayer(radarLayerId(id))) map.removeLayer(radarLayerId(id));
-			if (map.getSource(radarSrcId(id))) map.removeSource(radarSrcId(id));
-			_addedOverlays.delete(id);
-			_appliedUrl.delete(id);
+	/** Take one picture off the map. */
+	function removeOverlay(id: string): void {
+		if (map.getLayer(layerId(id))) map.removeLayer(layerId(id));
+		if (map.getSource(srcId(id))) map.removeSource(srcId(id));
+		_applied.delete(id);
+		frames?.frameStore().release(slotOf(id));
+	}
+
+	/** Put one loaded picture on the map, in place of its last. */
+	function putOverlay(o: Overlay): void {
+		if (!frames) return;
+		frames.frameStore().show(slotOf(o.id), o.ref.key);
+		if (_applied.get(o.id) === o.ref.key) return;
+		_applied.set(o.id, o.ref.key);
+		const image = { url: frames.sourceUrl(o.ref), coordinates: o.coordinates };
+		const src = map.getSource(srcId(o.id));
+		if (src) {
+			src.updateImage(image);
+			return;
 		}
-		for (const id of active) {
-			const r = radars.find((x) => x.id === id);
-			if (!r) continue;
-			const e = frameExtent(r);
-			const coords: [number, number][] = [
-				[e.west, e.north], [e.east, e.north],
-				[e.east, e.south], [e.west, e.south]
-			];
-			const url = radarScanUrl(id);
-			const src = map.getSource(radarSrcId(id)) as any;
-			if (src && typeof src.updateImage === 'function') {
-				if (_appliedUrl.get(id) === url) continue;   // already showing this frame
-				src.updateImage({ url, coordinates: coords });
-				_appliedUrl.set(id, url);
-				continue;
-			}
-			if (_addedOverlays.has(id)) continue;
-			map.addSource(radarSrcId(id), { type: 'image', url, coordinates: coords });
-			// Below the halo so the status pins stay readable on top.
-			const beforeId = map.getLayer('radar-halo') ? 'radar-halo' : undefined;
-			map.addLayer({
-				id: radarLayerId(id), type: 'raster', source: radarSrcId(id),
-				paint: { 'raster-opacity': 0.82 }
-			}, beforeId);
-			_addedOverlays.add(id);
-			_appliedUrl.set(id, url);
+		map.addSource(srcId(o.id), { type: 'image', ...image });
+		// Below the halo so the status pins stay readable on top.
+		map.addLayer({
+			id: layerId(o.id), type: 'raster', source: srcId(o.id),
+			paint: { 'raster-opacity': o.opacity, 'raster-fade-duration': 0 }
+		}, map.getLayer('radar-halo') ? 'radar-halo' : undefined);
+	}
+
+	/** How many frames around the one shown are loaded while nothing plays. */
+	const NEAR_FRAMES = 3;
+
+	/** Load the coming frames ahead: the whole loop while it plays, else the nearest. */
+	function planFrames(): void {
+		const order = loadOrder(stepIdx, steps.length, playing);
+		frames?.frameStore().plan(slotOf('plan'),
+			(playing ? order : order.slice(0, NEAR_FRAMES))
+				.flatMap((i) => overlaysAt(i).map((o) => o.ref)));
+	}
+
+	let _frameToken = 0;
+	/**
+	 * Show the current step, every picture of it at once.
+	 *
+	 * A picture that will not load is taken off the map, since the last
+	 * step's would be a wrong map under this step's time. Playback passes
+	 * over a step with none at all.
+	 */
+	async function syncFrame(): Promise<void> {
+		const token = ++_frameToken;
+		if (!mapAlive() || !styleReady || !frames) return;
+		const store = frames.frameStore();
+		const at = steps[stepIdx]?.ts ?? null;
+		const wanted = overlaysAt(stepIdx);
+		planFrames();
+		const loads = await Promise.allSettled(
+			wanted.map((o) => store.request(slotOf(o.id), o.ref)));
+		if (token !== _frameToken || !mapAlive()) return;
+		const ready = wanted.filter((_, i) => loads[i].status === 'fulfilled');
+		if (playing && ready.length === 0) return;
+		try {
+			const keep = new Set(ready.map((o) => o.id));
+			for (const id of [..._applied.keys()]) if (!keep.has(id)) removeOverlay(id);
+			for (const o of ready) putOverlay(o);
+		} catch {
+			// The style went away between the alive check and the change, so
+			// later calls have to stop early.
+			mapDead = true;
+			stopPlay();
+			return;
 		}
+		shownTs = at;
 	}
 
 	let radars = $state<RadarMeta[]>([]);
@@ -158,8 +215,18 @@
 	let composite = $state<Composite>('comp_ref');
 	let steps = $state<Step[]>([]);
 	let stepIdx = $state(-1);
+	/** The composite `steps` lists, or '' when they are radar scans. */
+	let stepsFor = '';
 	let playing = $state(false);
-	let playTimer: ReturnType<typeof setInterval> | undefined;
+	let _playLoopId = 0;
+	/** The time of the frame on the map. */
+	let shownTs = $state<string | null>(null);
+	/** The step to mark: while playing the one on the map, else the one chosen. */
+	const markedIdx = $derived.by(() => {
+		if (!playing) return stepIdx;
+		const at = steps.findIndex((s) => s.ts === shownTs);
+		return at >= 0 ? at : stepIdx;
+	});
 
 	// One verdict per radar, from the rule both maps and the dashboard share.
 	//
@@ -294,6 +361,7 @@
 			// $lib/radarTimeline. Using one radar's frame list left the others
 			// permanently approximated.
 			const merged = await buildSharedTimeline(activeRadars, 'Reflectivity');
+			stepsFor = '';
 			if (merged) {
 				steps = merged.steps as Step[];
 				stepIdx = merged.idx;
@@ -307,77 +375,46 @@
 			stepIdx = -1;
 			return;
 		}
+		const want = composite;
 		try {
-			const r = await fetch(`/api/upstream/product_steps?product_id=${composite}`);
+			const r = await fetch(apiUrl(compositeStepsPath(want)),
+				{ signal: AbortSignal.timeout(20_000) });
 			if (!r.ok) throw new Error(`HTTP ${r.status}`);
 			const j = await r.json();
+			if (want !== composite || radarsActive) return;
 			steps = (j.steps ?? []) as Step[];
 			stepIdx = j.current_idx ?? steps.length - 1;
 		} catch {
+			if (want !== composite || radarsActive) return;
 			steps = []; stepIdx = -1;
 		}
+		stepsFor = want;
 	}
 
-	function compositeImageUrl(idx: number): string {
-		return apiUrl(`/api/upstream/product_image.png?product_id=${composite}&step=${idx}&_=${Date.now()}`);
-	}
-
-	async function renderComposite() {
-		if (!mapAlive() || !styleReady || !maplibregl) return;
-		try {
-			// Radars win: their sweeps and the regional composite overlap the
-			// same ground, and stacking them is unreadable on a phone.
-			if (radarsActive || composite === 'none' || stepIdx < 0) {
-				if (map.getLayer('comp-layer')) map.removeLayer('comp-layer');
-				if (map.getSource('comp-src')) map.removeSource('comp-src');
-				return;
-			}
-			const url = compositeImageUrl(stepIdx);
-			const e = EXTENT_LARGE;
-			const coords: [number, number][] = [
-				[e.west, e.north], [e.east, e.north],
-				[e.east, e.south], [e.west, e.south]
-			];
-			const src = map.getSource('comp-src') as any;
-			if (src && typeof src.updateImage === 'function') {
-				src.updateImage({ url, coordinates: coords });
-			} else {
-				if (map.getLayer('comp-layer')) map.removeLayer('comp-layer');
-				if (map.getSource('comp-src')) map.removeSource('comp-src');
-				map.addSource('comp-src', { type: 'image', url, coordinates: coords });
-				// Insert below the radar halo so dots remain visible on top.
-				const beforeId = map.getLayer('radar-halo') ? 'radar-halo' : undefined;
-				map.addLayer({
-					id: 'comp-layer', type: 'raster', source: 'comp-src',
-					paint: { 'raster-opacity': 0.78 }
-				}, beforeId);
-			}
-		} catch (err) {
-			// Style raced to undefined between the alive check and the mutation —
-			// flip the flag so subsequent ticks bail out cleanly.
-			mapDead = true;
-			stopPlay();
-		}
-	}
+	/** How long each frame holds on a phone, in milliseconds. */
+	const DWELL_MS = 800;
 
 	function stopPlay() {
 		playing = false;
-		if (playTimer) { clearInterval(playTimer); playTimer = undefined; }
+		_playLoopId++;
 	}
-	function tick() {
-		if (steps.length === 0) return;
-		stepIdx = (stepIdx + 1) % steps.length;
-		syncFrame();
+	async function runPlayLoop(id: number): Promise<void> {
+		// service loop: exits when `playing` goes false or a newer loop starts
+		while (playing && id === _playLoopId && steps.length > 0) {
+			const started = performance.now();
+			stepIdx = (stepIdx + 1) % steps.length;
+			await syncFrame();
+			if (!playing || id !== _playLoopId) return;
+			const left = remainingDwell(started, performance.now(), DWELL_MS);
+			await new Promise<void>((resolve) => setTimeout(resolve, left));
+		}
 	}
 	function togglePlay() {
-		if (playing) { stopPlay(); return; }
+		if (playing) { stopPlay(); planFrames(); return; }
 		if (steps.length === 0) return;
 		playing = true;
-		playTimer = setInterval(tick, 800);
+		void runPlayLoop(++_playLoopId);
 	}
-	// syncFrame, not renderComposite: with radars selected the composite is
-	// suppressed and the radar overlays are what actually need re-pointing.
-	function syncFrame() { renderComposite(); refreshRadarOverlays(); }
 	function stepPrev() { stopPlay(); if (steps.length) { stepIdx = (stepIdx - 1 + steps.length) % steps.length; syncFrame(); } }
 	function stepNext() { stopPlay(); if (steps.length) { stepIdx = (stepIdx + 1) % steps.length; syncFrame(); } }
 
@@ -413,6 +450,8 @@
 			const mod = await import('maplibre-gl');
 			maplibregl = (mod as any).default ?? mod;
 			await import('maplibre-gl/dist/maplibre-gl.css');
+			// After the map library, which it joins the frame store to.
+			frames = await import('$lib/map/browserFrames');
 
 			// The theme is fixed here, and a later change shows on the next visit.
 			const mapTheme = theme.resolved;
@@ -449,6 +488,8 @@
 
 	onDestroy(() => {
 		stopPlay();
+		frames?.frameStore().plan(slotOf('plan'), []);
+		for (const id of _applied.keys()) frames?.frameStore().release(slotOf(id));
 		map?.remove();
 	});
 
@@ -459,8 +500,8 @@
 	});
 
 	const stepLabel = $derived(
-		stepIdx >= 0 && stepIdx < steps.length
-			? `${(steps[stepIdx].time ?? '').slice(0, 5)}  ${steps[stepIdx].date ?? ''}`.trim()
+		markedIdx >= 0 && markedIdx < steps.length
+			? `${(steps[markedIdx].time ?? '').slice(0, 5)}  ${steps[markedIdx].date ?? ''}`.trim()
 			: ''
 	);
 	const compLabel = $derived(COMPOSITES.find((c) => c.key === composite)?.short ?? '');
@@ -546,7 +587,7 @@
 					min="0"
 					max={steps.length - 1}
 					step="1"
-					value={stepIdx}
+					value={markedIdx}
 					oninput={(e) => { stopPlay(); stepIdx = Number((e.target as HTMLInputElement).value); syncFrame(); }}
 					class="w-24 accent-[var(--color-ok)]"
 					aria-label="scrub frames"

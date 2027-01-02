@@ -27,7 +27,7 @@ function fakeCanvas(pixels) {
         clearRect: () => { calls.clearRect++; },
         drawImage: () => {
           calls.drawImage++;
-          if (canvas.failDraw) throw new Error('tainted');
+          if (canvas.failDraw) throw new Error('the picture is closed');
         },
         getImageData: (x, y) => {
           calls.getImageData++;
@@ -40,38 +40,40 @@ function fakeCanvas(pixels) {
   return canvas;
 }
 
-const img = (w, h) => ({ naturalWidth: w, naturalHeight: h });
+const nothing = () => undefined;
+const img = (width, height, readExact) => ({ image: {}, width, height, readExact });
+const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
 
-export function runTests(mod) {
+export async function runTests(mod) {
   const { FrameSampler } = mod;
   const failures = [];
   const check = (label, cond, detail = '') => {
-    console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? `  — ${detail}` : ''}`);
+    console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? `  (${detail})` : ''}`);
     if (!cond) failures.push(label);
   };
   const pix = (x, y) => [x % 256, y % 256, (x + y) % 256, 255];
 
-  console.log('a drawn frame reads back:');
+  console.log('a held frame reads back:');
   {
     const c = fakeCanvas(pix);
-    const s = new FrameSampler(() => c);
+    const s = new FrameSampler(nothing, () => c);
     check('nothing reads before a frame arrives', s.at(0, 0) === null);
     check('and it reports no size', s.size === null);
-    check('a frame draws', s.draw(img(700, 600)) === true);
-    check('the canvas took its size', c.width === 700 && c.height === 600,
-      `${c.width}x${c.height}`);
+    check('a frame is taken', s.hold(img(700, 600)) === true);
     check('it reports that size',
       JSON.stringify(s.size) === '{"width":700,"height":600}');
     check('a pixel reads back',
       JSON.stringify(s.at(3, 4)) === '[3,4,7,255]',
       JSON.stringify(s.at(3, 4)));
+    check('the canvas took its size', c.width === 700 && c.height === 600,
+      `${c.width}x${c.height}`);
     check('the last pixel reads back', s.at(699, 599) !== null);
   }
 
   console.log('\noutside the frame reads nothing:');
   {
-    const s = new FrameSampler(() => fakeCanvas(pix));
-    s.draw(img(700, 600));
+    const s = new FrameSampler(nothing, () => fakeCanvas(pix));
+    s.hold(img(700, 600));
     check('one past the right edge', s.at(700, 0) === null);
     check('one past the bottom', s.at(0, 600) === null);
     check('a negative column', s.at(-1, 0) === null);
@@ -85,86 +87,89 @@ export function runTests(mod) {
     // The regression this file is for. A stale frame reads back cleanly and
     // reports a value from a different minute.
     const c = fakeCanvas(pix);
-    const s = new FrameSampler(() => c);
-    s.draw(img(700, 600));
+    const s = new FrameSampler(nothing, () => c);
+    s.hold(img(700, 600));
     check('the good frame reads', s.at(10, 10) !== null);
     c.failDraw = true;
-    check('the bad frame reports failure', s.draw(img(700, 600)) === false);
-    check('and nothing reads after it', s.at(10, 10) === null,
+    s.hold(img(700, 600));
+    check('nothing reads from the bad one', s.at(10, 10) === null,
       JSON.stringify(s.at(10, 10)));
     check('and no size is reported', s.size === null);
+    check('and there is no frame to draw', s.frame === null);
   }
 
   console.log('\na missing or empty frame clears the last one:');
   {
-    const s = new FrameSampler(() => fakeCanvas(pix));
-    s.draw(img(700, 600));
-    check('null clears it', s.draw(null) === false && s.at(10, 10) === null);
-    s.draw(img(700, 600));
-    check('a zero-width frame clears it',
-      s.draw(img(0, 600)) === false && s.at(10, 10) === null);
-    s.draw(img(700, 600));
-    check('a zero-height frame clears it',
-      s.draw(img(700, 0)) === false && s.at(10, 10) === null);
+    const s = new FrameSampler(nothing, () => fakeCanvas(pix));
+    for (const [what, bad] of [['null', null], ['a zero-width frame', img(0, 600)],
+      ['a zero-height frame', img(700, 0)], ['a frame of no known size', img(NaN, 600)]]) {
+      s.hold(img(700, 600));
+      check(`${what} clears it`, s.hold(bad) === false && s.at(10, 10) === null);
+    }
   }
 
   console.log('\na canvas that refuses to be read reports nothing:');
   {
     const c = fakeCanvas(pix);
-    const s = new FrameSampler(() => c);
-    s.draw(img(700, 600));
+    const s = new FrameSampler(nothing, () => c);
+    s.hold(img(700, 600));
     c.failRead = true;
     check('a tainted read is caught', s.at(10, 10) === null);
     const noCtx = fakeCanvas(pix);
     noCtx.failContext = true;
-    const s2 = new FrameSampler(() => noCtx);
-    check('no 2d context means no frame', s2.draw(img(700, 600)) === false);
-    check('and nothing reads', s2.at(0, 0) === null);
+    const s2 = new FrameSampler(nothing, () => noCtx);
+    s2.hold(img(700, 600));
+    check('no 2d context means nothing reads', s2.at(0, 0) === null);
   }
 
-  console.log('\nthe canvas is reused across frames:');
+  console.log('\na frame is drawn only when it is sampled, and once:');
   {
-    // Allocating one per frame churns memory through a playback run, which
-    // on a 17-step loop at 900 ms a frame is a new 1.7 MB bitmap every
-    // second.
+    // A loop plays with no cursor on the map most of the time, and drawing
+    // takes the thread that has to paint the next frame.
     let made = 0;
     const c = fakeCanvas(pix);
-    const s = new FrameSampler(() => { made++; return c; });
-    for (let i = 0; i < 20; i++) s.draw(img(700, 600));
-    check('one canvas for twenty frames', made === 1, String(made));
-    check('each frame was cleared before drawing',
-      c.calls.clearRect === 20, String(c.calls.clearRect));
-    check('and each was drawn', c.calls.drawImage === 20,
-      String(c.calls.drawImage));
+    const s = new FrameSampler(nothing, () => { made++; return c; });
+    for (let i = 0; i < 20; i++) s.hold(img(700, 600));
+    check('twenty frames nobody sampled cost nothing',
+      made === 0 && c.calls.drawImage === 0, `${made} ${c.calls.drawImage}`);
+    for (let i = 0; i < 20; i++) {
+      s.hold(img(700, 600));
+      s.at(1, 1);
+      s.at(2, 2);
+    }
+    check('one canvas serves every frame', made === 1, String(made));
+    check('a sampled frame is drawn once', c.calls.drawImage === 20, String(c.calls.drawImage));
+    check('...on a cleared canvas', c.calls.clearRect === 20, String(c.calls.clearRect));
   }
 
   console.log('\na frame of a new size resizes the canvas:');
   {
     const c = fakeCanvas(pix);
-    const s = new FrameSampler(() => c);
-    s.draw(img(700, 600));
-    s.draw(img(512, 512));
-    check('the canvas followed', c.width === 512 && c.height === 512,
-      `${c.width}x${c.height}`);
+    const s = new FrameSampler(nothing, () => c);
+    s.hold(img(700, 600));
+    s.at(0, 0);
+    s.hold(img(512, 512));
     check('the old far corner is now outside', s.at(699, 599) === null);
     check('the new corner reads', s.at(511, 511) !== null);
+    check('the canvas followed', c.width === 512 && c.height === 512,
+      `${c.width}x${c.height}`);
   }
 
   console.log('\nclear forgets the frame:');
   {
-    const s = new FrameSampler(() => fakeCanvas(pix));
-    s.draw(img(700, 600));
+    const s = new FrameSampler(nothing, () => fakeCanvas(pix));
+    s.hold(img(700, 600));
     s.clear();
     check('nothing reads', s.at(10, 10) === null);
     check('no size', s.size === null);
     check('a later frame works again',
-      s.draw(img(700, 600)) === true && s.at(10, 10) !== null);
+      s.hold(img(700, 600)) === true && s.at(10, 10) !== null);
   }
 
   // A 2D canvas rounds a partly transparent pixel on the way out, so the
-  // sampler reads the file's own bytes when it can. Stub readers stand in
-  // for WebGL; whether WebGL returns the bytes unchanged was measured in
-  // three browser engines (sampler.ts).
+  // sampler asks for the file's own bytes. Stub readers stand in for WebGL;
+  // whether WebGL returns the bytes unchanged was measured in three browser
+  // engines (sampler.ts).
   const bytesOf = (w, h, fill) => {
     const out = new Uint8Array(w * h * 4);
     for (let y = 0; y < h; y++) {
@@ -176,69 +181,79 @@ export function runTests(mod) {
   // stub hands back the same pixels rounded, as a real canvas would.
   const edge = (x, y) => [x % 200, y % 200, 7, 128];
   const rounded = (x, y) => [(x % 200) + 1, y % 200, 7, 128];
+  const exactly = () => Promise.resolve(bytesOf(40, 30, edge));
 
   console.log('\nan opaque pixel comes from the canvas, which keeps it exact:');
   {
     let reads = 0;
-    const s = new FrameSampler(() => fakeCanvas(pix), () => { reads++; return null; });
-    s.draw(img(40, 30));
-    check('drawing reads no bytes', reads === 0, String(reads));
+    const s = new FrameSampler(nothing, () => fakeCanvas(pix));
+    s.hold(img(40, 30, () => { reads++; return exactly(); }));
     check('an opaque sample is the canvas pixel',
       s.at(12, 7)?.join() === pix(12, 7).join(), String(s.at(12, 7)));
     check('...counted exact', s.exact === true);
     check('...without reading the bytes', reads === 0, String(reads));
   }
 
-  console.log('\na partly transparent pixel comes from the file\'s bytes:');
+  console.log('\na partly transparent pixel comes from the file\'s bytes once they are in:');
   {
     let reads = 0;
-    const s = new FrameSampler(() => fakeCanvas(rounded), (f) => {
-      reads++;
-      return bytesOf(f.naturalWidth, f.naturalHeight, edge);
-    });
-    s.draw(img(40, 30));
-    const got = s.at(12, 7);
-    check('an edge sample returns the file\'s bytes, not the rounded canvas',
-      got?.join() === '12,7,7,128', String(got));
+    let told = 0;
+    const s = new FrameSampler(() => { told++; }, () => fakeCanvas(rounded));
+    const frame = () => img(40, 30, () => { reads++; return exactly(); });
+    s.hold(frame());
+    check('until then the canvas answers',
+      s.at(12, 7)?.join() === rounded(12, 7).join(), String(s.at(12, 7)));
+    check('...and is not exact', s.exact === false);
+    await settle();
+    check('the reader is told to look again', told === 1, String(told));
+    check('now it is the file\'s own', s.at(12, 7)?.join() === '12,7,7,128', String(s.at(12, 7)));
     check('...and says so', s.exact === true);
     s.at(3, 4);
-    check('the bytes are read once per frame', reads === 1, String(reads));
-    s.draw(img(40, 30));
+    await settle();
+    check('the bytes are read once per frame', reads === 1 && told === 1, `${reads} ${told}`);
+    s.hold(frame());
     s.at(3, 4);
+    await settle();
     check('a new frame reads its own', reads === 2, String(reads));
   }
 
   console.log('\nwithout the bytes the canvas answers, and says it is not exact:');
   {
-    const failing = new FrameSampler(() => fakeCanvas(rounded), () => null);
-    failing.draw(img(40, 30));
-    check('a failed read falls back to the canvas',
-      failing.at(5, 6)?.join() === rounded(5, 6).join(), String(failing.at(5, 6)));
-    check('...and is not exact', failing.exact === false);
-    const short = new FrameSampler(() => fakeCanvas(rounded), () => new Uint8Array(12));
-    short.draw(img(40, 30));
-    check('bytes of the wrong size are refused',
-      short.at(5, 6)?.join() === rounded(5, 6).join() && short.exact === false,
-      String(short.at(5, 6)));
-    const empty = new FrameSampler(() => fakeCanvas(rounded), () => bytesOf(1, 1, edge));
+    const ways = {
+      'a read that gives nothing': () => Promise.resolve(null),
+      'a read that fails': () => Promise.reject(new Error('no WebGL')),
+      'bytes of the wrong size': () => Promise.resolve(new Uint8Array(12)),
+      'a frame with no way to read it': undefined
+    };
+    for (const [what, read] of Object.entries(ways)) {
+      let told = 0;
+      const s = new FrameSampler(() => { told++; }, () => fakeCanvas(rounded));
+      s.hold(img(40, 30, read));
+      s.at(5, 6);
+      await settle();
+      check(what, s.at(5, 6)?.join() === rounded(5, 6).join() && s.exact === false && told === 0,
+        `${s.at(5, 6)} ${told}`);
+    }
+    const empty = new FrameSampler(nothing, () => fakeCanvas(rounded));
     check('nothing sampled is not exact', empty.exact === false);
   }
 
-  console.log('\nno frame\'s bytes outlive it:');
+  console.log('\nbytes that come after their frame is gone are dropped:');
   {
-    let fail = false;
-    const s = new FrameSampler(() => fakeCanvas(rounded),
-      (f) => (fail ? null : bytesOf(f.naturalWidth, f.naturalHeight, edge)));
-    s.draw(img(40, 30));
+    let give = nothing;
+    let told = 0;
+    const s = new FrameSampler(() => { told++; }, () => fakeCanvas(rounded));
+    s.hold(img(40, 30, () => new Promise((resolve) => { give = resolve; })));
     s.at(1, 1);
-    fail = true;
-    s.draw(img(40, 30));
+    s.hold(img(40, 30, () => Promise.resolve(null)));
+    give(bytesOf(40, 30, edge));
+    await settle();
     check('the next frame does not read the last one\'s bytes',
-      s.at(12, 7)?.join() === rounded(12, 7).join() && s.exact === false,
+      s.at(12, 7)?.join() === rounded(12, 7).join() && s.exact === false && told === 0,
       String(s.at(12, 7)));
-    fail = false;
-    s.draw(img(40, 30));
+    s.hold(img(40, 30, exactly));
     s.at(1, 1);
+    await settle();
     s.clear();
     check('clear drops them', s.at(12, 7) === null && s.exact === false);
   }

@@ -191,14 +191,17 @@
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
-		nextInterestingStep, remainingDwell, stepTo, dwellFor,
-		normalizeSpeed, DEFAULT_SPEED
+		LoadPace, nextInterestingStep, readyAhead, remainingDwell, steadyDwell, stepTo, dwellFor,
+		normalizeSpeed, DEFAULT_SPEED, MIN_DWELL_MS
 	} from '$lib/map/playback';
 	import {
-		compositeImagePath, compositeStepsPath, extentCorners, scanImagePath,
-		tiltImagePath,
+		compositeImagePath, compositeKey, compositeStepsPath, extentCorners, scanBuster,
+		scanImagePath, tiltImagePath,
 		type ImageCorners
 	} from '$lib/map/frames';
+	import { frameStore, sampled, sourceUrl } from '$lib/map/browserFrames';
+	import { loadOrder, type FrameRef, type LoadedFrame } from '$lib/map/frameStore';
+	import { GATE_WAIT_MS } from '$lib/map/frameGate';
 	import {
 		LayerBuilds, buildClaims, prepareFrame,
 		type FrameApply, type LayerModule
@@ -249,76 +252,13 @@
 		return !!(map && !mapDead && (map as any).style);
 	}
 
-	// -------------------------------------------------------------------------
-	// === Load-bearing perf: image-decode semaphore. ===
-	//
-	// A Firefox trace caught >900s of CPU in `MOZ_Z_inflate_fast` +
-	// `PremultiplyChunk_SSE2` (gzip-decompress + premultiply) during
-	// heavy map interaction. Cause: scrubbing/playing/moment-switching
-	// kicks off N radar overlays in parallel — each PNG fetch+decode
-	// lands on the main thread and stacks up until the tab locks.
-	//
-	// This semaphore caps concurrent in-flight decodes at
-	// MAX_INFLIGHT_DECODES. Pre-decodes with Image().decode() (respects
-	// `decoding="async"`) BEFORE calling MapLibre's updateImage(url), so
-	// MapLibre's subsequent fetch is a cache hit and the actual layer
-	// swap is essentially free. Token-based supersession lets a newer
-	// scrub abandon an old preload mid-queue.
-	//
-	// If you change anything here, profile with 5+ radars active and
-	// play running before/after. Removing the throttle reintroduces
-	// scrub-related freezes within ~30 seconds of interaction.
-	const MAX_INFLIGHT_DECODES = 4;
-	let _decodesInFlight = 0;
-	const _decodeQueue: (() => void)[] = [];
-	function _pumpDecodes() {
-		while (_decodesInFlight < MAX_INFLIGHT_DECODES && _decodeQueue.length) {
-			const fn = _decodeQueue.shift()!;
-			_decodesInFlight++;
-			fn();
-		}
-	}
-	async function preloadImage(
-		url: string,
-		isCurrent: () => boolean
-	): Promise<HTMLImageElement | null> {
-		// Wait for a free slot.
-		await new Promise<void>((resolve) => {
-			_decodeQueue.push(resolve);
-			_pumpDecodes();
-		});
-		try {
-			if (!isCurrent()) return null;
-			const img = new Image();
-			// === Load-bearing: crossOrigin BEFORE src ===
-			//
-			// This preload and MapLibre's updateImage() request the SAME url.
-			// Without crossOrigin the preload is a no-CORS request and caches
-			// an OPAQUE entry; MapLibre then fetches with CORS, reads that
-			// entry back, and the browser refuses it — net::ERR_FAILED on
-			// every frame. That is exactly what broke the map on 2026-08-27,
-			// and it forced these responses to be no-store, which in turn
-			// meant both requests hit the network.
-			//
-			// Requesting with CORS here makes the cached entry reusable by
-			// MapLibre, so the pair collapses to one fetch and the responses
-			// can be cacheable again. Must be assigned before .src or the
-			// browser has already started a no-CORS load.
-			img.crossOrigin = 'anonymous';
-			img.decoding = 'async';
-			img.src = url;
-			await img.decode();
-			// The decoded frame goes back to the caller so the cursor
-			// readout can sample it. Loading it a second time for that
-			// would double the decode cost of every frame.
-			return isCurrent() ? img : null;
-		} catch {
-			return null;
-		} finally {
-			_decodesInFlight--;
-			_pumpDecodes();
-		}
-	}
+	/**
+	 * Which of the frame store's places one of this pane's layers shows in.
+	 *
+	 * @param layer The layer, such as `composite` or `radar:XEBY`.
+	 * @returns A name no other pane uses.
+	 */
+	const slotOf = (layer: string): string => `${pane}:${layer}`;
 
 	// Debounce helper for sync functions that get hammered by scrubber drags
 	// or rapid button presses.
@@ -970,7 +910,7 @@
 		}
 	}
 
-	const sampler = new FrameSampler();
+	const sampler = new FrameSampler(bumpRadarFrames);
 	let readoutFrame = $state<
 		{ extent: Extent; radar: string } | null>(null);
 	/**
@@ -985,7 +925,7 @@
 	 */
 	const radarSamplers = new Map<string,
 		{ sampler: FrameSampler; extent: Extent }>();
-	/** Bumped when a radar's held frame changes, so the readout reruns. */
+	/** Bumped when a held frame changes or reads back better, so the readout reruns. */
 	let radarFramesAt = $state(0);
 	/**
 	 * The moment the held frames were drawn for.
@@ -1020,7 +960,7 @@
 	// The composite's own held frame. Separate from the radar sampler
 	// rather than shared, because both can be on screen at once and the
 	// composite is the one the cursor is over nearly everywhere.
-	const compSampler = new FrameSampler();
+	const compSampler = new FrameSampler(bumpRadarFrames);
 	let compFrame = $state<
 		{ extent: Extent; product: string; unit: string | null } | null>(null);
 	// The tilt frame on screen, held apart from the radar samplers. Those
@@ -1028,7 +968,7 @@
 	// the tilt radar's own Chivo frame stays held while its tilt shows. A
 	// shared slot would read one through the other's ramp whenever a tilt
 	// frame failed to load.
-	const tiltSampler = new FrameSampler();
+	const tiltSampler = new FrameSampler(bumpRadarFrames);
 	let tiltFrame = $state<
 		{ extent: Extent; radar: string; moment: string } | null>(null);
 	let readoutValue = $state<string | null>(null);
@@ -1107,7 +1047,10 @@
 	function readableOverlays(): ReadableOverlay[] {
 		void radarFramesAt;
 		const out: ReadableOverlay[] = [];
-		if (compositeRamp && compFrame && layerOpacity.composite > 0) {
+		// The last product's frame stays up until the new one's has loaded,
+		// and the ramp is already the new one's.
+		if (compositeRamp && compFrame && compFrame.product === composite
+			&& layerOpacity.composite > 0) {
 			out.push({ layerId: 'comp-overlay-layer', ramp: compositeRamp, from: compSampler,
 				extent: compFrame.extent });
 		}
@@ -1297,7 +1240,12 @@
 	});
 
 	// time controls — owned by MapView, drive composite overlay frame
-	interface Step { i: number; ts: string | null; imageName: string; day: string; date: string; time: string }
+	interface Step {
+		i: number; ts: string | null; imageName: string;
+		day: string; date: string; time: string;
+		/** What identifies the step's picture, where the backend says. */
+		frame?: string | null;
+	}
 	let steps = $state<Step[]>([]);
 	let stepIdx = $state(-1);
 	/**
@@ -1312,6 +1260,23 @@
 	let playing = $state(false);
 	/** The frame time the imagery on screen is at, which can lag stepIdx. */
 	let paintedTs = $state<string | null>(null);
+	/** Whether the composite's picture for that time could not be loaded. */
+	let pictureMissing = $state(false);
+	/** Whether each step's frames are downloaded, for the strip. */
+	let readySteps = $state.raw<boolean[]>([]);
+	/** The step the map shows, or the one it is going to before it shows any. */
+	const shownIdx = $derived.by(() => {
+		const at = paintedTs === null ? -1 : steps.findIndex((s) => s.ts === paintedTs);
+		return at >= 0 ? at : stepIdx;
+	});
+	/**
+	 * The step the strip marks.
+	 *
+	 * During playback it is the one on screen, so the marker never runs
+	 * ahead of the picture. Otherwise it is the one the reader chose, so the
+	 * marker stays under the pointer that drags it.
+	 */
+	const stripIdx = $derived(playing ? shownIdx : stepIdx);
 	// Persisted, unlike `playing`. A speed is a preference; a running loop
 	// on arrival is not, which is why the saved prefs never restore one.
 	let playSpeed = $state(DEFAULT_SPEED);
@@ -1379,8 +1344,8 @@
 	);
 
 	const stepLabel = $derived(
-		stepIdx >= 0 && stepIdx < steps.length
-			? `${(steps[stepIdx].day || '').toUpperCase()} ${steps[stepIdx].date || ''}  ${steps[stepIdx].time || ''}`
+		stripIdx >= 0 && stripIdx < steps.length
+			? `${(steps[stripIdx].day || '').toUpperCase()} ${steps[stripIdx].date || ''}  ${steps[stripIdx].time || ''}`
 			: ''
 	);
 
@@ -1787,8 +1752,7 @@
 	// every cycle on playback. We therefore back the latest frame off by
 	// `NEXRAD_LAG_MS` before snapping, and the "live" position (stepIdx ==
 	// last) renders the latest published frame rather than the in-flight
-	// one. Frames are blob-cached in nexradBlobs so the loop is smooth
-	// after the first pass.
+	// one.
 	const NEXRAD_LAG_MS = 6 * 60_000;
 	function synthesizeNexradSteps(): Step[] {
 		const out: Step[] = [];
@@ -1856,12 +1820,13 @@
 	 *
 	 * Parked on a step means parked on that TIMESTAMP, not that index: new
 	 * frames arrive at the live end and shift the indices under it.
+	 *
+	 * A playing loop is refreshed too, and goes on from the frame it is at.
+	 * Left alone, a loop on a wall display would repeat the hour it was
+	 * started in for as long as it ran.
 	 */
 	async function refreshStepsInPlace(): Promise<void> {
-		// Playback and tilt both drive the scrubber themselves; a reload
-		// underneath either would fight whoever is holding it.
-		if (playing || tiltEngaged) return;
-		const wasLive = stepIdx >= steps.length - 1;
+		const wasLive = !playing && stepIdx >= steps.length - 1;
 		const heldTs = wasLive ? null : (steps[stepIdx]?.ts ?? null);
 		await loadComposite({ keepPosition: { wasLive, heldTs } });
 	}
@@ -1899,13 +1864,14 @@
 					setSteps(ordered.map((f, idx) => tiltStep(f.frame, f.ts, idx)), '');
 					stepIdx = steps.length - 1;
 				} catch {
-					if (token !== stepsToken) return;
+					// A refresh that fails leaves the list it was refreshing.
+					if (token !== stepsToken || keep) return;
 					_tiltGeo = null;
 					setSteps([], '');
 					stepIdx = -1;
 				}
 			}
-			syncAllToStep();
+			settleOnStep(keep);
 			return;
 		}
 		_tiltGeo = null;
@@ -1921,12 +1887,13 @@
 				// means something else.
 				const wantUnit = frameUnit;
 				const r = await fetch(apiUrl(compositeStepsPath(want, wantUnit)));
+				if (!r.ok) throw new Error(`HTTP ${r.status}`);
 				const j = await r.json();
 				if (token !== stepsToken) return;
 				setSteps(j.steps as Step[], want);
 				stepIdx = j.current_idx ?? steps.length - 1;
 			} catch {
-				if (token !== stepsToken) return;
+				if (token !== stepsToken || keep) return;
 				setSteps([], want);
 				stepIdx = -1;
 			}
@@ -1937,6 +1904,8 @@
 			if (found) {
 				setSteps(found.steps, '');
 				stepIdx = found.idx;
+			} else if (keep) {
+				return;
 			} else {
 				setSteps([], '');
 				stepIdx = -1;
@@ -1952,8 +1921,19 @@
 			setSteps([], '');
 			stepIdx = -1;
 		}
+		settleOnStep(keep);
+	}
+
+	/**
+	 * Show the frame a newly loaded step list calls for.
+	 *
+	 * @param keep Where the reader was, when the list only replaces an older
+	 *     one. A playing loop then goes on by itself, and a frame it is
+	 *     loading is still the right one, since frames go by time.
+	 */
+	function settleOnStep(keep: KeepPosition | undefined): void {
 		if (keep) restorePosition(keep);
-		syncAllToStep();
+		if (!keep || !playing) void syncAllToStep();
 	}
 
 	/**
@@ -2037,61 +2017,75 @@
 	 * reassembly inside each frame was.
 	 */
 
-	let _compositeToken = 0;
-	async function prepareComposite(): Promise<FrameApply | null> {
-		if (!map || !styleReady) return null;
+	/** Where the selected composite sits on the ground, or null when it has no place. */
+	function compositeExtent(): Extent | null {
 		// The profile's box replaces the per-product table wholesale: its
 		// product ids are not AQPI's, so a lookup would miss and silently draw
 		// nothing. `composite === 'none'` still means no overlay.
-		const e = composite === 'none'
-			? null
-			: (compExtent?.[composite] ?? (compExtent ? null : COMP_EXTENT[composite]));
-		if (!e || stepIdx < 0) {
-			const m = map;
-			return () => {
-				if (m.getLayer('comp-overlay-layer')) {
-					m.removeLayer('comp-overlay-layer');
-					bumpOverlayOrder();
-				}
-				if (m.getSource('comp-overlay')) m.removeSource('comp-overlay');
-			};
+		if (composite === 'none') return null;
+		return compExtent?.[composite] ?? (compExtent ? null : COMP_EXTENT[composite]);
+	}
+
+	/**
+	 * The composite's frame at one step.
+	 *
+	 * Null while the step list still describes the product selected before.
+	 * An index into that list would fetch some other time's frame.
+	 *
+	 * @param i The step.
+	 * @returns The frame, or null when there is none.
+	 */
+	function compositeRefAt(i: number): FrameRef | null {
+		const s = steps[i];
+		if (!s || stepsFor !== composite || !compositeExtent()) return null;
+		const frame = { product: composite, step: i, ts: s.ts, unit: frameUnit };
+		return { key: compositeKey(frame, s.frame), url: apiUrl(compositeImagePath(frame)) };
+	}
+
+	/** Take the composite off the map, with the reading it answered for. */
+	function dropComposite(): void {
+		compFrame = null;
+		compSampler.clear();
+		frameStore().release(slotOf('composite'));
+		if (!map) return;
+		if (map.getLayer('comp-overlay-layer')) {
+			map.removeLayer('comp-overlay-layer');
+			bumpOverlayOrder();
 		}
+		if (map.getSource('comp-overlay')) map.removeSource('comp-overlay');
+	}
+
+	let _compositeToken = 0;
+	/** The composite frame the map's source was given last. */
+	let _appliedComposite: string | null = null;
+	/**
+	 * Load the composite's frame for the current step.
+	 *
+	 * @returns Its swap, or null when there is nothing to change.
+	 * @throws When the frame cannot be loaded.
+	 */
+	async function prepareComposite(): Promise<FrameApply | null> {
+		if (!map || !styleReady) return null;
 		const myToken = ++_compositeToken;
 		const isCurrent = () => myToken === _compositeToken && !!map && styleReady;
-		// === Load-bearing: key the URL on CONTENT, not on Date.now() ===
-		//
-		// A per-render cache-buster meant every render was a unique URL, so
-		// nothing was ever reused: scrubbing back over a frame already viewed
-		// re-fetched ~1MB, re-decoded it, and (once responses became
-		// cacheable) wrote it to disk cache for nothing. Measured: revisiting
-		// five already-seen steps cost five more server hits and dropped the
-		// scrub to ~17fps with 1.2s main-thread blocks.
-		//
-		// The step's timestamp identifies the frame, so revisits are cache
-		// hits with no refetch and no re-decode. It is also SAFER than
-		// caching on step index alone: when the rolling window advances, a
-		// given index maps to a new ts, so the URL changes and we cannot
-		// serve a stale frame under a shifted index.
-		//
-		// _forceBuster (30s-quantized, bumped by pokeOverlays) still forces a
-		// genuine refresh of the live frame — same mechanism as xbandScanUrl.
-		const url = apiUrl(compositeImagePath({
-			product: composite, step: stepIdx,
-			ts: steps[stepIdx]?.ts, buster: _forceBuster, unit: frameUnit
-		}));
+		const e = compositeExtent();
+		if (!e || (stepIdx < 0 && stepsFor === composite)) return dropComposite;
+		const ref = compositeRefAt(stepIdx);
+		if (!ref) return null;
+		const held = { extent: e, product: composite, unit: frameUnit };
 		const coords = extentCorners(e);
-		// Preload first so the inflate+premultiply lands off the main path,
-		// then ask MapLibre to swap in the cached bytes.
-		const ok = await preloadImage(url, isCurrent);
-		if (!ok || !isCurrent()) return null;
-		// Hold the decoded frame for the readout, the way a radar frame is
-		// held. The image is already here, so this costs a draw rather
-		// than a second fetch and decode.
-		compFrame = compSampler.draw(ok)
-			? { extent: e, product: composite, unit: frameUnit }
-			: null;
+		const frame = await frameStore().request(slotOf('composite'), ref);
+		if (!isCurrent()) return null;
+		const url = sourceUrl(ref);
 		return () => {
 			if (!map) return;
+			frameStore().show(slotOf('composite'), ref.key);
+			// Held for the readout in the same tick as the swap, so the
+			// number under the cursor is never a step ahead of the picture.
+			compFrame = compSampler.hold(sampled(frame)) ? held : null;
+			bumpRadarFrames();
+			if (ref.key === _appliedComposite && map.getLayer('comp-overlay-layer')) return;
+			_appliedComposite = ref.key;
 			const src = map.getSource('comp-overlay') as maplibregl.ImageSource | undefined;
 			if (src && typeof src.updateImage === 'function') {
 				src.updateImage({ url, coordinates: coords });
@@ -2116,16 +2110,6 @@
 		};
 	}
 
-	/** Load and apply the composite on its own, for callers outside a frame. */
-	async function renderCompositeFrame(): Promise<void> {
-		(await prepareComposite())?.();
-	}
-
-	function refreshComposite() {
-		// kept for back-compat (called from theme swap + initial mount) —
-		// just reissues the current step.
-		void renderCompositeFrame();
-	}
 
 	// ---- time-control actions ---------------------------------------------
 	function stopPlay() {
@@ -2160,6 +2144,8 @@
 	 */
 
 	let _playLoopId = 0;
+	/** How fast this pane's frames are coming, while any are missing. */
+	const loadPace = new LoadPace();
 
 	/**
 	 * Advance the scrubber for as long as playback is on.
@@ -2172,17 +2158,24 @@
 	 * @param id This loop's generation, to stop a superseded loop.
 	 */
 	async function runPlayLoop(id: number): Promise<void> {
+		let failures = 0;
 		// service loop: exits when `playing` goes false or a newer loop starts
 		while (playing && id === _playLoopId) {
 			const started = performance.now();
 			if (steps.length === 0) return;
 			stepIdx = _nextInterestingStep(stepIdx);
-			await syncAllToStep();
+			const shown = await syncAllToStep();
 			if (!playing || id !== _playLoopId) return;
+			failures = shown ? 0 : failures + 1;
 			// Read the speed each pass, so changing it takes effect on the
 			// next frame rather than after the loop is stopped and started.
-			const left = remainingDwell(started, performance.now(),
-				dwellFor(playSpeed));
+			// One frame that will not load is passed over at once. More in a
+			// row means the server is down, and asking faster won't help it.
+			const left = failures === 1
+				? MIN_DWELL_MS
+				: remainingDwell(started, performance.now(), steadyDwell(dwellFor(playSpeed),
+					readyAhead(stepIdx, readySteps), readySteps.filter((r) => !r).length,
+					loadPace.msPerFrame));
 			if (left > 0) {
 				await new Promise<void>((resolve) => setTimeout(resolve, left));
 			}
@@ -2205,7 +2198,9 @@
 	 * deadline only catches a genuinely stuck load, since a warm frame lands
 	 * in well under a second and a cold one in a few.
 	 */
-	const FRAME_DEADLINE_MS = 8000;
+	const PLAY_DEADLINE_MS = 8000;
+	/** At rest there is no loop to hold up, and the downloads have their own limit. */
+	const REST_DEADLINE_MS = 30_000;
 
 	// The image overlays, as frame-barrier participants.
 	//
@@ -2257,47 +2252,60 @@
 	 * cadence, because the loads already ran concurrently, and it removes the
 	 * reassembly an operator was reading as jitter.
 	 *
-	 * A layer that fails or times out contributes no swap and leaves its own
-	 * imagery alone, so one bad frame cannot freeze the others.
+	 * A radar that fails contributes no swap and leaves its own imagery alone,
+	 * so one bad frame cannot freeze the others. A composite that fails is the
+	 * picture the time strip speaks for. Playback passes over that step, and at
+	 * rest the composite comes off the map, since the last step's picture under
+	 * this step's time would be a wrong map that looks right.
+	 *
+	 * @returns Whether the step is on screen.
 	 */
-	async function syncAllToStep(): Promise<void> {
+	async function syncAllToStep(): Promise<boolean> {
+		const token = ++_frameToken;
 		// In tilt mode the scrubber drives the radar-display frames only —
 		// composite/NEXRAD/per-radar run on a different (radarca) timebase,
 		// so we don't try to align them. refreshTilt renders the frame;
 		// when not engaged it tears the overlay down.
-		if (tiltEngaged) {
-			refreshTilt();
-			return;
-		}
-		if (!map) return;
+		if (tiltEngaged) return refreshTilt();
+		if (!map) return false;
 		const m = map;
-		const token = ++_frameToken;
+		const painting = steps[stepIdx]?.ts ?? null;
 		const alive = () => token === _frameToken && map === m && mapAlive() && styleReady;
 		// The three participants go through the registry's barrier, so a
 		// failed load is named rather than caught to null. The old shape
 		// caught composite and NEXRAD to null and the radars to an empty
 		// array, which made a frame that failed to fetch look exactly like a
 		// layer with nothing to swap.
-		const result = await prepareFrame(FRAME_MODULES, { map: m, alive }, FRAME_DEADLINE_MS);
-		if (!alive()) return;
+		const result = await prepareFrame(FRAME_MODULES, { map: m, alive },
+			playing ? PLAY_DEADLINE_MS : REST_DEADLINE_MS);
+		if (!alive()) return false;
 		frameErrors = result.errors;
-		// What is actually on screen, as opposed to what the scrubber
-		// says. The two came apart in compare mode and nothing reported
-		// it, so this is published in `data-view` for the harness.
-		const painting = steps[stepIdx]?.ts ?? null;
+		const missing = result.late || 'composite' in result.errors;
+		if (missing && playing) return false;
+		const applies = [
+			...result.applies,
+			...(missing ? [dropComposite] : []),
+			// What is actually on screen, as opposed to what the scrubber
+			// says. The two came apart in compare mode and nothing reported
+			// it, so this is published in `data-view` for the harness.
+			() => { paintedTs = painting; pictureMissing = missing; }
+		];
 		// Through the page's gate when there is another pane, so the two
 		// swap together. On its own this fires at once, since the gate
 		// expects one. See $lib/map/frameGate.
 		if (frameGate) {
-			frameGate.arrive(pane, [
-				...result.applies,
-				() => { paintedTs = painting; }
-			]);
+			const gate = frameGate;
+			await new Promise<void>((resolve) => {
+				gate.arrive(pane, [...applies, resolve]);
+				// A newer frame of this pane takes this one's place in the
+				// gate, and then it never fires.
+				setTimeout(resolve, 2 * GATE_WAIT_MS);
+			});
 		} else {
-			for (const apply of result.applies) apply();
-			paintedTs = painting;
+			for (const apply of applies) apply();
 		}
-		refreshTilt();
+		void refreshTilt();
+		return true;
 	}
 	function stepMove(move: 'first' | 'last' | 'prev' | 'next') {
 		stopPlay();
@@ -2312,31 +2320,39 @@
 	// into one sync 80 ms after the user comes to rest. stepIdx still
 	// updates on every input so the visual scrubber position tracks live.
 	const _syncScrubbed = debounce(syncAllToStep, 80);
-	function scrub(i: number) { stopPlay(); stepIdx = i; _syncScrubbed(); }
+	function scrub(i: number) {
+		stopPlay();
+		stepIdx = i;
+		// A frame that is here already follows the pointer.
+		if (readySteps[i]) void syncAllToStep();
+		else _syncScrubbed();
+	}
 
-	// Timestamp the scrubber is currently pointing at. null = "latest" / live.
-	// Drives NEXRAD's WMS-T and per-radar xband_scan time-alignment alike.
-	const nexradTimeIso = $derived.by(() => {
-		if (steps.length === 0 || stepIdx < 0) return null;
-		if (stepIdx === steps.length - 1) return null;        // latest = live
-		return steps[stepIdx]?.ts ?? null;
-	});
+	/**
+	 * The time the radars and NEXRAD are asked for at one step.
+	 *
+	 * @param i The step.
+	 * @returns Its time, or null for the newest step, which gets whatever is
+	 *     newest.
+	 */
+	function frameTimeAt(i: number): string | null {
+		return i < 0 || i >= steps.length - 1 ? null : steps[i].ts;
+	}
 
 	function refreshNexrad() {
 		if (!map || !styleReady) return;
 		if (map.getLayer('nexrad-layer')) map.removeLayer('nexrad-layer');
 		if (map.getSource('nexrad')) map.removeSource('nexrad');
-		if (!nexradEnabled) return;
-		const e = nexradExtent;
+		_appliedNexrad = null;
+		if (!nexradEnabled) {
+			frameStore().release(slotOf('nexrad'));
+			return;
+		}
+		const ref = nexradRefAt(stepIdx);
+		frameStore().show(slotOf('nexrad'), ref.key);
+		_appliedNexrad = ref.key;
 		map.addSource('nexrad', {
-			type: 'image',
-			url: nexradUrlFor(nexradTimeIso),
-			coordinates: [
-				[e.west, e.north],
-				[e.east, e.north],
-				[e.east, e.south],
-				[e.west, e.south]
-			]
+			type: 'image', url: sourceUrl(ref), coordinates: extentCorners(nexradExtent)
 		});
 		map.addLayer(
 			{
@@ -2349,135 +2365,106 @@
 		);
 	}
 
-	// Cache of recently-fetched WMS frames as blob URLs, keyed by the request
-	// URL. updateImage() pointed at a blob is ~instant (no network roundtrip
-	// during the swap), so the previous frame stays visible until the new
-	// one is fully decoded → no flicker.
-	const nexradBlobs = new Map<string, string>();
+	/** The NEXRAD frame the map's source was given last. */
+	let _appliedNexrad: string | null = null;
 	let nexradFetchToken = 0;
 
-	// Prefetch every URL the user might scrub to before play starts. With
-	// blobs already in memory, syncNexradTime hits the cache on every tick
-	// and the only work left at frame-time is the GL texture swap (~1 frame).
-	// Without prefetch the first pass through the loop is bottlenecked on
-	// per-frame HTTP latency which the user reads as flicker.
-	let _nexradPrefetchInFlight = false;
-	async function prefetchNexradFrames() {
-		if (_nexradPrefetchInFlight || !nexradEnabled) return;
-		_nexradPrefetchInFlight = true;
-		try {
-			const urls = new Set<string>();
-			for (const s of steps) {
-				const tsForStep = (steps.length > 0 && s === steps[steps.length - 1]) ? null : s.ts;
-				urls.add(nexradUrlFor(tsForStep));
-			}
-			// Cap concurrency to 3 — Iowa Mesonet has been known to throttle
-			// faster than that on a cold cache.
-			const todo = [...urls].filter((u) => !nexradBlobs.has(u));
-			const CONCURRENCY = 3;
-			let i = 0;
-			async function worker() {
-				while (i < todo.length) {
-					const u = todo[i++];
-					try {
-						const r = await fetch(u);
-						if (!r.ok) continue;
-						const blob = await r.blob();
-						if (!nexradBlobs.has(u)) {
-							nexradBlobs.set(u, URL.createObjectURL(blob));
-						}
-					} catch { /* skip; live syncNexradTime will retry */ }
-				}
-			}
-			await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-		} finally {
-			_nexradPrefetchInFlight = false;
-		}
+	/** The NEXRAD mosaic at one step. Its address gives the time, so it is its own key. */
+	function nexradRefAt(i: number): FrameRef {
+		const url = nexradUrlFor(frameTimeAt(i));
+		return { key: url, url };
 	}
 
-	// Kick prefetch whenever NEXRAD is enabled with a real step list. Also
-	// re-runs after loadComposite refreshes steps. Cheap to call repeatedly
-	// — the in-flight guard prevents duplicate work.
-	$effect(() => {
-		void nexradEnabled;
-		void steps.length;
-		if (nexradEnabled && steps.length > 0) {
-			untrack(() => { prefetchNexradFrames(); });
-		}
-	});
-
+	/**
+	 * Load the NEXRAD mosaic for the current step.
+	 *
+	 * @returns Its swap, or null when it is off or already on screen.
+	 * @throws When the frame cannot be loaded.
+	 */
 	async function prepareNexrad(): Promise<FrameApply | null> {
-		if (!map || !nexradEnabled) return null;
-		const src = map.getSource('nexrad') as maplibregl.ImageSource | undefined;
-		if (!src || typeof src.updateImage !== 'function') return null;
-		const e = nexradExtent;
-		const url = nexradUrlFor(nexradTimeIso);
+		if (!map || !nexradEnabled || !map.getSource('nexrad')) return null;
+		const ref = nexradRefAt(stepIdx);
 		const token = ++nexradFetchToken;
-		let blobUrl = nexradBlobs.get(url);
-		if (!blobUrl) {
-			try {
-				const r = await fetch(url);
-				if (token !== nexradFetchToken) return null;  // superseded
-				if (!r.ok) return null;
-				const blob = await r.blob();
-				blobUrl = URL.createObjectURL(blob);
-				nexradBlobs.set(url, blobUrl);
-				// keep cache small
-				if (nexradBlobs.size > 40) {
-					const firstKey = nexradBlobs.keys().next().value;
-					if (firstKey !== undefined) {
-						const u = nexradBlobs.get(firstKey);
-						if (u) URL.revokeObjectURL(u);
-						nexradBlobs.delete(firstKey);
-					}
-				}
-			} catch {
-				return null;
-			}
-		}
-		if (token !== nexradFetchToken || !blobUrl) return null;
-		const ready = blobUrl;
+		if (ref.key === _appliedNexrad) return null;
+		const coordinates = extentCorners(nexradExtent);
+		await frameStore().request(slotOf('nexrad'), ref);
+		if (token !== nexradFetchToken) return null;
 		return () => {
-			src.updateImage({
-				url: ready,
-				coordinates: [
-					[e.west, e.north],
-					[e.east, e.north],
-					[e.east, e.south],
-					[e.west, e.south]
-				]
-			});
+			const src = map?.getSource('nexrad') as maplibregl.ImageSource | undefined;
+			if (!src) return;
+			src.updateImage({ url: sourceUrl(ref), coordinates });
+			frameStore().show(slotOf('nexrad'), ref.key);
+			_appliedNexrad = ref.key;
 		};
-	}
-
-	/** Load and apply the NEXRAD frame on its own, outside a frame barrier. */
-	async function syncNexradTime(): Promise<void> {
-		(await prepareNexrad())?.();
 	}
 
 	const radarLayerId = (id: string) => `radar-${id}-layer`;
 	const radarSrcId = (id: string) => `radar-${id}-src`;
 
-	function xbandScanUrl(id: string): string {
-		// Build a URL whose key params (radar/moment/time) are the dedup key.
-		// We deliberately omit a `Date.now()` cache-buster so MapLibre and the
-		// browser cache the image — every paint-tick / toggle was previously
-		// triggering a fresh proxy fetch because the URL kept changing.
-		// `pokeOverlays` increments `_forceBuster` to a 30s-quantized value
-		// when it actually wants a refetch; including it as a param means
-		// multiple force-refreshes within the same 30s share a cache hit.
-		return apiUrl(scanImagePath({
-			radar: id, moment: currentMoment,
-			time: nexradTimeIso, buster: _forceBuster
-		}));
+	/**
+	 * One radar's scan at one step.
+	 *
+	 * The address carries the radar, the moment and the time, so it is its
+	 * own key. While a newer scan can still change the answer it carries the
+	 * page's cache-buster as well, which `pokeOverlays` moves on.
+	 */
+	function radarRefAt(id: string, i: number): FrameRef {
+		const time = frameTimeAt(i);
+		const ms = time === null ? null : parseStepTs(time);
+		const key = scanImagePath({
+			radar: id, moment: currentMoment, time,
+			buster: scanBuster(ms, Date.now(), _forceBuster)
+		});
+		return { key, url: apiUrl(key) };
 	}
+
+	/** Every frame the layers that are on will show at one step. */
+	function frameRefsAt(i: number): FrameRef[] {
+		if (tiltEngaged) {
+			const tilt = tiltRefAt(i);
+			return tilt ? [tilt] : [];
+		}
+		const comp = compositeRefAt(i);
+		return [
+			...(comp ? [comp] : []),
+			...(nexradEnabled ? [nexradRefAt(i)] : []),
+			...drawnRadars.map((id) => radarRefAt(id, i))
+		];
+	}
+
+	/** The frames of each step, as last planned. */
+	let plannedSteps: FrameRef[][] = [];
+
+	/** Tell the frame store what this pane will want, nearest step first. */
+	function planFrames(): void {
+		plannedSteps = steps.map((_, i) => frameRefsAt(i));
+		frameStore().plan(slotOf('plan'),
+			loadOrder(stepIdx, steps.length, playing).flatMap((i) => plannedSteps[i]));
+		markReady();
+	}
+
+	/** Note which steps can be shown without waiting for the network. */
+	function markReady(): void {
+		const store = frameStore();
+		const next = plannedSteps.map((refs) => refs.length > 0
+			&& refs.every((r) => store.has(r.key)));
+		loadPace.note(next.filter(Boolean).length, performance.now());
+		const now = untrack(() => readySteps);
+		if (next.length !== now.length || next.some((r, i) => r !== now[i])) readySteps = next;
+	}
+
+	$effect(() => {
+		void steps; void stepIdx; void playing; void composite; void stepsFor; void frameUnit;
+		void drawnRadars; void currentMoment; void nexradEnabled; void tiltEngaged; void tiltEl;
+		untrack(planFrames);
+	});
 
 	// Track which radar overlays we've added so refresh doesn't have to walk
 	// the entire MapLibre style. Previously this called `map.getStyle().layers`
 	// which deep-copies the basemap style on every invocation — very expensive
 	// when opacity-slider drags fire ~60 of these per second.
 	const _addedOverlays = new Set<string>();
-	// Last image URL applied per radar — see syncRadarOverlayTime.
+	// The key of the frame applied last per radar. See prepareRadars.
 	const _appliedRadarUrl = new Map<string, string>();
 
 	// The single X-band radar eligible for tilt mode right now, or null.
@@ -2517,6 +2504,7 @@
 			_addedOverlays.delete(id);
 			bumpOverlayOrder();
 			_appliedRadarUrl.delete(id);
+			frameStore().release(slotOf(`radar:${id}`));
 		}
 		// add overlays newly active
 		for (const id of active) {
@@ -2524,20 +2512,12 @@
 			const r = radars.find((x) => x.id === id);
 			if (!r) continue;
 			const e = frameExtent(r);
-			// Record the URL the source is created with, so the first
-			// syncRadarOverlayTime after an add doesn't immediately re-fetch
-			// the frame the source already loaded.
-			const addUrl = xbandScanUrl(id);
-			_appliedRadarUrl.set(id, addUrl);
+			// Record the frame the source is created with, so the first
+			// syncRadarOverlayTime after an add doesn't put it on again.
+			const ref = radarRefAt(id, stepIdx);
+			_appliedRadarUrl.set(id, ref.key);
 			map.addSource(radarSrcId(id), {
-				type: 'image',
-				url: addUrl,
-				coordinates: [
-					[e.west, e.north],
-					[e.east, e.north],
-					[e.east, e.south],
-					[e.west, e.south]
-				]
+				type: 'image', url: sourceUrl(ref), coordinates: extentCorners(e)
 			});
 			const layer: maplibregl.AddLayerObject = {
 				id: radarLayerId(id),
@@ -2560,13 +2540,9 @@
 			}
 			_addedOverlays.add(id);
 			bumpOverlayOrder();
-			// Feed the readout too. This path hands the URL to MapLibre and
-			// lets it fetch, so preloadImage never runs and prepareRadars
-			// then skips the frame as already applied. Without this the
-			// readout holds nothing until the user scrubs to another step.
-			// The fetch is the one MapLibre just made, with the same CORS
-			// mode, so it comes from the browser cache.
-			void fillReadoutFrame(id, addUrl, e);
+			// Feed the readout too. The source loads its frame by itself
+			// here, and prepareRadars then skips it as already applied.
+			void fillReadoutFrame(id, ref, e);
 		}
 		syncBaseSources();
 	}
@@ -2581,14 +2557,27 @@
 	let _tiltGeo: { lon: number; lat: number; range_km: number } | null = null;
 	/** What the tilt overlay is currently showing, for the beam surface. */
 	let _tiltShown = $state<{
-		url: string; extent: Extent; lng: number; lat: number;
+		key: string; extent: Extent; lng: number; lat: number;
 	} | null>(null);
-	// Frame number radar-display should serve for the current step. Tilt
-	// steps stash their frame index in `imageName` (frame 0 = newest).
-	function currentTiltFrame(): number {
-		if (stepIdx < 0 || stepIdx >= steps.length) return 0;
-		const f = parseInt(steps[stepIdx]?.imageName ?? '0', 10);
-		return Number.isFinite(f) ? f : 0;
+
+	/**
+	 * The tilt frame at one step.
+	 *
+	 * Tilt steps keep radar-display's own frame number in `imageName`, 0
+	 * being the newest.
+	 *
+	 * @param i The step.
+	 * @returns The frame, or null when tilt is off or there is no such step.
+	 */
+	function tiltRefAt(i: number): FrameRef | null {
+		const radar = tiltOverlayRadarId();
+		const moment = tiltSourceFor(currentMoment);
+		const s = steps[i];
+		if (!radar || !moment || !_tiltGeo || !s || stepsFor !== '') return null;
+		const frame = Number.parseInt(s.imageName, 10);
+		if (!Number.isFinite(frame)) return null;
+		const key = tiltImagePath({ radar, elevation: tiltEl, moment, frame, time: s.ts });
+		return { key, url: apiUrl(key) };
 	}
 	// Build a Step for a tilt frame, parsing the radar_plot timestamp for
 	// the scrubber labels. ts is radar-local ("Tue, 19 May 2026 20:16:03").
@@ -2604,8 +2593,13 @@
 			time: ok ? d!.toISOString().slice(11, 19) : ''
 		};
 	}
-	async function refreshTilt() {
-		if (!map || !styleReady) return;
+	/**
+	 * Show the tilt frame of the current step, or take the tilt off the map.
+	 *
+	 * @returns Whether the step's frame is on screen.
+	 */
+	async function refreshTilt(): Promise<boolean> {
+		if (!map || !styleReady) return false;
 		const id = tiltOverlayRadarId();
 		const tiltMoment = tiltSourceFor(currentMoment);
 		// Not engaged → tear down and bail.
@@ -2621,34 +2615,43 @@
 			// and a read here would make the effect depend on what it writes.
 			tiltSampler.clear();
 			tiltFrame = null;
-			return;
+			frameStore().release(slotOf('tilt'));
+			return false;
 		}
 		const myToken = ++_tiltToken;
 		const isCurrent = () => myToken === _tiltToken && !!map && styleReady;
+		const ref = tiltRefAt(stepIdx);
+		if (!ref) return false;
+		const painting = steps[stepIdx]?.ts ?? null;
 		const { lon, lat, range_km: km } = _tiltGeo;
 		// The scan's own center and range, as /api/upstream/tilt_steps
 		// reports them, so the box follows the elevation rather than the
 		// radar's nominal range.
 		const { dLat, dLon } = rangeSpanDeg(lat, km * 1000);
-		const url = apiUrl(tiltImagePath({
-			radar: id, elevation: tiltEl, moment: tiltMoment,
-			frame: currentTiltFrame()
-		}));
-		const coords = extentCorners({
-			west: lon - dLon, east: lon + dLon, south: lat - dLat, north: lat + dLat
-		});
-		const ok = await preloadImage(url, isCurrent);
-		if (!ok || !isCurrent()) return;
 		const shownExtent: Extent = { west: lon - dLon, east: lon + dLon,
 			south: lat - dLat, north: lat + dLat };
+		const coords = extentCorners(shownExtent);
+		let frame: LoadedFrame<ImageBitmap>;
+		try {
+			frame = await frameStore().request(slotOf('tilt'), ref);
+		} catch (e) {
+			if (isCurrent()) {
+				frameErrors = { tilt: e instanceof Error ? e.message : String(e) };
+				if (!playing) pictureMissing = true;
+			}
+			return false;
+		}
+		if (!isCurrent()) return false;
+		const url = sourceUrl(ref);
+		frameStore().show(slotOf('tilt'), ref.key);
+		paintedTs = painting;
+		pictureMissing = false;
 		// Held so the beam surface can draw this same frame at its own
 		// heights when the mesh is on. The angle is the radar's, not
 		// the folder index the URL carries.
-		_tiltShown = { url, extent: shownExtent, lng: lon, lat };
-		// And for the readout, which had no tilt frame to read before
-		// this and reported nothing over a tilt. The image is decoded
-		// already, so this costs a draw rather than a fetch.
-		tiltFrame = tiltSampler.draw(ok)
+		_tiltShown = { key: ref.key, extent: shownExtent, lng: lon, lat };
+		// And for the readout.
+		tiltFrame = tiltSampler.hold(sampled(frame))
 			? { extent: shownExtent, radar: id, moment: tiltMoment }
 			: null;
 		const src = map.getSource('tilt-overlay') as maplibregl.ImageSource | undefined;
@@ -2666,6 +2669,7 @@
 			});
 			bumpOverlayOrder();
 		}
+		return true;
 	}
 
 	// Opacity changes are a hot path (slider drag) — keep them off the heavy
@@ -2694,23 +2698,28 @@
 	/**
 	 * Load one radar's frame into the readout sampler.
 	 *
-	 * Only while that radar is the only one on, since the readout names one
-	 * scale. Silent on failure: a readout that cannot sample reports
-	 * nothing, which is the same answer it gives over empty sky.
+	 * Silent on failure: a readout that cannot sample reports nothing, which
+	 * is the same answer it gives over empty sky.
 	 *
 	 * @param id The radar.
-	 * @param url The frame the overlay was given.
+	 * @param ref The frame the overlay was given.
 	 * @param e The box it was placed in.
 	 */
 	async function fillReadoutFrame(
 		id: string,
-		url: string,
+		ref: FrameRef,
 		e: Extent
 	): Promise<void> {
-		if (!activeRadars.includes(id)) return;
-		const img = await preloadImage(url, () => activeRadars.includes(id));
-		if (!img) return;
-		holdRadarFrame(id, img, e);
+		const isCurrent = () => _appliedRadarUrl.get(id) === ref.key;
+		try {
+			const frame = await frameStore().request(slotOf(`radar:${id}`), ref);
+			if (!isCurrent()) return;
+			frameStore().show(slotOf(`radar:${id}`), ref.key);
+			holdRadarFrame(id, frame, e);
+		} catch {
+			// Not on screen after all, so the next step may try it again.
+			if (isCurrent()) _appliedRadarUrl.delete(id);
+		}
 	}
 
 	/**
@@ -2722,23 +2731,24 @@
 	 * the cursor reported a value the picture no longer had.
 	 *
 	 * @param id The radar.
-	 * @param img The frame, already decoded.
+	 * @param frame The frame, already decoded.
 	 * @param e The box it was placed in.
 	 */
-	function holdRadarFrame(id: string, img: HTMLImageElement, e: Extent): void {
+	function holdRadarFrame(id: string, frame: LoadedFrame<ImageBitmap>, e: Extent): void {
+		const img = sampled(frame);
 		// The per-radar frame, which answers wherever the cursor is.
 		let held = radarSamplers.get(id);
 		if (!held) {
-			held = { sampler: new FrameSampler(), extent: e };
+			held = { sampler: new FrameSampler(bumpRadarFrames), extent: e };
 			radarSamplers.set(id, held);
 		}
 		held.extent = e;
-		if (!held.sampler.draw(img)) radarSamplers.delete(id);
+		if (!held.sampler.hold(img)) radarSamplers.delete(id);
 		bumpRadarFrames();
 		// And the single-radar frame, which `data-readout-frame` and the
 		// export caption both report.
 		if (activeRadars.length === 1 && activeRadars[0] === id) {
-			readoutFrame = sampler.draw(img) ? { extent: e, radar: id } : null;
+			readoutFrame = sampler.hold(img) ? { extent: e, radar: id } : null;
 		}
 	}
 
@@ -3090,14 +3100,24 @@
 		void stepIdx; void steps;
 		publishTime();
 	});
+	/** Whether the strip says that the picture is still on its way. */
+	let loadingShown = $state(false);
+	/** A wait shorter than this needs no notice, and a flicker of one is worse. */
+	const LOADING_NOTICE_MS = 300;
+	$effect(() => {
+		loadingShown = false;
+		if (steps.length === 0 || paintedTs === (steps[stepIdx]?.ts ?? null)) return;
+		const timer = setTimeout(() => { loadingShown = true; }, LOADING_NOTICE_MS);
+		return () => { clearTimeout(timer); };
+	});
 	// The page draws the strip, below both panes, so neither pane loses
 	// height to it. Only the primary pane publishes one.
 	$effect(() => {
-		void stepIdx; void steps; void playing; void activity; void stepLabel;
-		void playSpeed;
 		timeStrip = isPrimary
 			? {
-				stepIdx, totalSteps: steps.length, stepLabel, playing,
+				stepIdx: stripIdx, totalSteps: steps.length, stepLabel, playing,
+				ready: readySteps,
+				note: loadingShown ? 'loading' : pictureMissing ? 'no picture' : null,
 				activity, times: steps.map((s) => s.ts ?? null),
 				speed: playSpeed,
 				onFirst: stepFirst, onPrev: stepPrev,
@@ -3170,19 +3190,23 @@
 			.map((id) => {
 				const r = radars.find((x) => x.id === id);
 				if (!r) return null;
-				return { id, url: xbandScanUrl(id), e: frameExtent(r) };
+				return { id, ref: radarRefAt(id, stepIdx), e: frameExtent(r) };
 			})
-			.filter((t): t is { id: string; url: string; e: { west: number; north: number; east: number; south: number } } => t !== null);
+			.filter((t) => t !== null);
 
 		const prepared = await Promise.all(targets.map(async (t) => {
-			// Skip frames already on screen. MapLibre re-fetches and re-decodes
-			// on every updateImage even when the URL is identical, and this
-			// runs on each step change plus the 120s poke. The URL carries the
-			// time and _forceBuster, so a genuine refresh still gets through.
-			if (_appliedRadarUrl.get(t.id) === t.url) return null;
-			const img = await preloadImage(t.url, isCurrent);
-			if (!img || !isCurrent()) return null;
-			return { ...t, img };
+			// Skip frames already on screen and held for the readout. This
+			// runs on each step change plus the 120s poke, and the key
+			// carries the time and the cache-buster, so a genuine refresh
+			// still gets through.
+			if (_appliedRadarUrl.get(t.id) === t.ref.key && radarSamplers.has(t.id)) return null;
+			try {
+				const frame = await frameStore().request(slotOf(`radar:${t.id}`), t.ref);
+				return isCurrent() ? { ...t, frame } : null;
+			} catch {
+				// A radar with no scan for this time keeps its last one.
+				return null;
+			}
 		}));
 
 		const applies: FrameApply[] = [];
@@ -3191,17 +3215,10 @@
 			const src = map.getSource(radarSrcId(t.id)) as maplibregl.ImageSource | undefined;
 			if (!src) continue;
 			applies.push(() => {
-				src.updateImage({
-					url: t.url,
-					coordinates: [
-						[t.e.west, t.e.north],
-						[t.e.east, t.e.north],
-						[t.e.east, t.e.south],
-						[t.e.west, t.e.south]
-					]
-				});
-				_appliedRadarUrl.set(t.id, t.url);
-				holdRadarFrame(t.id, t.img, t.e);
+				src.updateImage({ url: sourceUrl(t.ref), coordinates: extentCorners(t.e) });
+				frameStore().show(slotOf(`radar:${t.id}`), t.ref.key);
+				_appliedRadarUrl.set(t.id, t.ref.key);
+				holdRadarFrame(t.id, t.frame, t.e);
 			});
 		}
 		return applies;
@@ -3254,14 +3271,10 @@
 	// Untracked, because refreshNexrad tears the source down and rebuilds
 	// it, and it reads the opacity and the frame time on the way. Tracked,
 	// those reads re-ran this on every opacity input and every playback
-	// step. Opacity has applyOpacity and time has syncNexradTime.
+	// step. Opacity has applyOpacity and time has syncAllToStep.
 	$effect(() => {
 		void nexradEnabled;
 		untrack(refreshNexrad);
-	});
-	$effect(() => {
-		void nexradTimeIso;
-		syncNexradTime();
 	});
 	// Opacity slider — cheap setPaintProperty per layer, no source churn.
 	$effect(() => {
@@ -3363,20 +3376,11 @@
 	// ---- periodic scan refresh ---------------------------------------------
 	let scanRefresh: ReturnType<typeof setInterval>;
 
-	// Background `pokeOverlays` runs every ~2 minutes to pull fresh imagery.
-	// The previous implementation called `updateImage` directly for every
-	// active radar in parallel, with a `Date.now()` cache-buster on the URL
-	// — so each cycle fired N simultaneous unthrottled PNG decodes with
-	// guaranteed cache misses. On the Live page with 5+ active radars this
-	// was the dominant background-CPU cost and the most likely contributor
-	// to the idle-tab wedge.
-	//
-	// We now route through `syncRadarOverlayTime({ force: true })` which
-	// applies the decode-throttle semaphore (≤4 in flight), uses token
-	// supersession so a newer state change cancels in-flight preloads,
-	// and uses a coarse 30s-quantized cache-buster (`_force_buster()`) so
-	// multiple users / multiple poke cycles within the same window share
-	// browser-cache hits.
+	// Background `pokeOverlays` runs every 2 minutes to pull fresh imagery.
+	// Only frames whose picture can still change carry the cache-buster (see
+	// radarRefAt), so a cycle fetches the new frames and leaves the rest of
+	// the loop in memory. It is a 30 s step, so that several pages polling at
+	// once share the browser's cache.
 	let _forceBuster = 0;
 	function _bumpForceBuster() { _forceBuster = Math.floor(Date.now() / 30_000); }
 	async function pokeOverlays() {
@@ -3386,13 +3390,9 @@
 			// Extend the timeline before repainting it. Refreshing the imagery
 			// alone left the scrubber pinned to the frame list this page
 			// loaded with, so the newest frame it could reach only got older.
+			// The list ends in a repaint, so the frames follow from it.
 			await refreshStepsInPlace();
-			if (composite !== 'none' && map!.getSource('comp-overlay')) {
-				await renderCompositeFrame();
-			}
-			if (activeRadars.length > 0) {
-				await syncRadarOverlayTime();
-			}
+			planFrames();
 		} catch {
 			// WebGL context dropped between the alive check and the mutation —
 			// flip the flag so subsequent ticks bail cleanly.
@@ -3504,10 +3504,9 @@
 				'text-halo-width': 1.2
 			}
 		});
-		refreshComposite();
+		void syncAllToStep();
 		refreshNexrad();
 		refreshRadarOverlays();
-		refreshTilt();
 		// Everything, because this runs on a style that has just replaced
 		// the one the overlays were attached to. Their layers are gone
 		// regardless of what the cache last recorded.
@@ -3756,7 +3755,7 @@
 	interface SheetDraw {
 		id: string;
 		corners: Corners;
-		image: TexImageSource | string;
+		image: TexImageSource;
 		version: string;
 		opacity: number;
 		beam?: Beam | null;
@@ -3791,14 +3790,15 @@
 		// rather than lying at one height. The radar's own ground
 		// elevation comes from the same mesh the terrain is drawn from,
 		// so the beam starts where the dish does.
-		if (tiltEngaged && _tiltShown && tiltAngleDeg !== null) {
+		const tiltImage = tiltEngaged ? tiltSampler.frame : null;
+		if (tiltEngaged && _tiltShown && tiltImage && tiltAngleDeg !== null) {
 			const siteM = map?.queryTerrainElevation(
 				{ lng: _tiltShown.lng, lat: _tiltShown.lat }) ?? 0;
 			out.push({
 				id: 'sheet-tilt',
 				corners: ring(_tiltShown.extent),
-				image: _tiltShown.url,
-				version: _tiltShown.url,
+				image: tiltImage,
+				version: _tiltShown.key,
 				opacity: overlayOpacity,
 				beam: {
 					lng: _tiltShown.lng,
@@ -3814,13 +3814,15 @@
 		const order = [...activeRadars].sort((a, b) => Number(isNexrad(b)) - Number(isNexrad(a)));
 		for (const id of order) {
 			const r = radars.find((x) => x.id === id);
-			const url = _appliedRadarUrl.get(id);
-			if (!r || !url) continue;
+			// The frame the readout holds, for the reason given at the composite.
+			const image = radarSamplers.get(id)?.sampler.frame;
+			const key = _appliedRadarUrl.get(id);
+			if (!r || !image || !key) continue;
 			out.push({
 				id: `sheet-radar-${id}`,
 				corners: ring(frameExtent(r)),
-				image: url,
-				version: url,
+				image,
+				version: key,
 				opacity: overlayOpacity
 			});
 		}
@@ -3874,7 +3876,7 @@
 		void terrainOn; void composite; void paintedTs; void activeRadars;
 		void layerOpacity; void sheetAltitudeM; void styleReady; void compFrame;
 		void _tiltShown; void tiltEngaged; void tiltAngleDeg;
-		void radarStatus; void radars;
+		void radarStatus; void radars; void radarFramesAt;
 		refreshSheets();
 		refreshRings();
 	});
@@ -4375,17 +4377,42 @@
 				_playLoopId++;
 			} else {
 				if (!scanRefresh) scanRefresh = setInterval(pokeOverlays, 120_000);
+				// The timer was stopped, so what is on screen may be hours old.
+				void pokeOverlays();
 				if (playing) void runPlayLoop(++_playLoopId);
 			}
 		};
 		document.addEventListener('visibilitychange', visHandler);
 
+		// Frames arrive in bursts, so the strip is told a few times a second.
+		let pending: ReturnType<typeof setTimeout> | undefined;
+		const unsubscribe = frameStore().onChange(() => {
+			pending ??= setTimeout(() => {
+				pending = undefined;
+				markReady();
+			}, 200);
+		});
+		stopListening = () => {
+			unsubscribe();
+			clearTimeout(pending);
+		};
+
 		if (diag.probe) publishProbe();
 	});
 
 	let visHandler: (() => void) | undefined;
+	let stopListening: (() => void) | undefined;
 	onDestroy(() => {
 		stopPlay();
+		stopListening?.();
+		// Svelte runs this on the server too, where there is no store.
+		if (typeof window !== 'undefined') {
+			frameStore().plan(slotOf('plan'), []);
+			for (const layer of ['composite', 'nexrad', 'tilt',
+				...[..._addedOverlays].map((id) => `radar:${id}`)]) {
+				frameStore().release(slotOf(layer));
+			}
+		}
 		if (scanRefresh) clearInterval(scanRefresh);
 		mapDiv?.removeEventListener('pointermove', onPointerMove);
 		mapDiv?.removeEventListener('pointerleave', onPointerGone);

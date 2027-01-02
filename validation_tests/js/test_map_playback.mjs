@@ -13,7 +13,7 @@ export function runTests(mod) {
     nextInterestingStep, remainingDwell, stepTo,
     normalizeSpeed, dwellFor, stepSpeed, speedLabel,
     ACTIVITY_FLOOR, MAX_SKIP_PER_TICK, FRAME_DWELL_MS, SPEEDS,
-    DEFAULT_SPEED, MIN_DWELL_MS
+    DEFAULT_SPEED, MIN_DWELL_MS, MAX_DWELL_MS, LoadPace, readyAhead, steadyDwell
   } = mod;
   const failures = [];
   const check = (label, cond, detail = '') => {
@@ -128,17 +128,67 @@ export function runTests(mod) {
   {
     check('a fast frame waits out the rest',
       remainingDwell(1000, 1200, 900) === 700, String(remainingDwell(1000, 1200, 900)));
-    check('a frame that took the whole dwell waits none',
-      remainingDwell(1000, 1900, 900) === 0);
-    // The real interval is whichever is longer, the dwell or the load.
-    check('a slow frame never waits a negative time',
-      remainingDwell(1000, 5000, 900) === 0, String(remainingDwell(1000, 5000, 900)));
+    // With no floor, a frame that came late was replaced before the screen
+    // had drawn it, and the loop seemed to skip.
+    check('a frame that took the whole dwell still shows for the least time',
+      remainingDwell(1000, 1900, 900) === MIN_DWELL_MS);
+    check('so does one that took far longer',
+      remainingDwell(1000, 5000, 900) === MIN_DWELL_MS, String(remainingDwell(1000, 5000, 900)));
     check('an instant frame waits the full dwell',
       remainingDwell(1000, 1000, 900) === 900);
     check('the default dwell is 900 ms', FRAME_DWELL_MS === 900,
       String(FRAME_DWELL_MS));
     check('...and is used when none is given',
       remainingDwell(0, 0) === FRAME_DWELL_MS);
+  }
+
+  console.log('\na loop that is still downloading slows down instead of stopping:');
+  {
+    check('a loaded loop plays at its speed', steadyDwell(225, 30, 0, 500) === 225);
+    check('so does one whose pace is not known', steadyDwell(225, 2, 20, null) === 225);
+    check('frames that come faster than they play change nothing',
+      steadyDwell(900, 4, 26, 300) === 900);
+    // 4 ready and 26 to come at 500 ms each: 13 s of download over 30 frames.
+    const d = steadyDwell(225, 4, 26, 500);
+    check('the download is spread over every frame', Math.abs(d - 13000 / 30) < 1e-9, String(d));
+    check('nothing ready plays at the network\'s pace', steadyDwell(225, 0, 30, 500) === 500);
+    check('a stuck network has a limit', steadyDwell(225, 0, 30, 1e9) === MAX_DWELL_MS);
+    for (const bad of [NaN, 0, -5]) {
+      check(`a pace of ${bad} is ignored`, steadyDwell(225, 0, 30, bad) === 225);
+    }
+    // Played out: the frame due never arrives after its turn.
+    let clock = 0;
+    let late = 0;
+    for (let shown = 4; shown < 30; shown++) {
+      const done = (k) => (k - 3) * 500;
+      const have = Math.min(30, 4 + Math.floor(clock / 500));
+      clock += steadyDwell(225, Math.max(0, have - shown), 30 - have, 500);
+      if (done(shown) > clock + 500) late++;
+    }
+    check('no frame is more than one download late', late === 0, String(late));
+  }
+
+  console.log('\nthe pace is measured over the last few seconds:');
+  {
+    const p = new LoadPace();
+    check('nothing is known at first', p.msPerFrame === null);
+    p.note(3, 0);
+    p.note(4, 400);
+    check('one frame is not a pace', p.msPerFrame === null);
+    p.note(5, 1000);
+    check('two are', p.msPerFrame === 500, String(p.msPerFrame));
+    for (let t = 2000; t <= 20000; t += 1000) p.note(5 + t / 1000, t);
+    check('old samples are dropped', p.msPerFrame === 1000, String(p.msPerFrame));
+    p.note(0, 21000);
+    check('another loop starts it over', p.msPerFrame === null);
+  }
+
+  console.log('\nthe lead counts what can play without a wait:');
+  {
+    check('up to the first gap', readyAhead(1, [true, true, true, false, true]) === 1);
+    check('round the end of the loop', readyAhead(3, [true, true, false, true, true]) === 3);
+    check('a full loop counts all but the frame shown', readyAhead(2, [true, true, true]) === 2);
+    check('an empty list has none', readyAhead(0, []) === 0);
   }
 
   console.log('\nthe step buttons wrap:');

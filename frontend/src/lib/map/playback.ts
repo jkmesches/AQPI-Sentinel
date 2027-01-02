@@ -154,21 +154,92 @@ export function nextInterestingStep(
  * How long to wait before the next frame.
  *
  * Measured from when the frame's work started, so a slow fetch eats its own
- * dwell rather than adding to it. Playback then runs at a steady cadence
- * until the work exceeds the dwell, at which point it runs as fast as it
- * can without queueing.
+ * dwell rather than adding to it. A frame that came late still holds for
+ * `MIN_DWELL_MS`. With no floor the next one, already loaded, replaced it
+ * before the screen had drawn it, and the loop seemed to skip.
  *
  * @param startedAt When this frame's work began, from a monotonic clock.
  * @param now The same clock, read after the work.
  * @param dwellMs The intended time per frame.
- * @returns Milliseconds to wait, never negative.
+ * @returns Milliseconds to wait, never below `MIN_DWELL_MS`.
  */
 export function remainingDwell(
 	startedAt: number,
 	now: number,
 	dwellMs: number = FRAME_DWELL_MS
 ): number {
-	return Math.max(0, dwellMs - (now - startedAt));
+	return Math.max(MIN_DWELL_MS, dwellMs - (now - startedAt));
+}
+
+/** The longest dwell a slow network may ask for, in milliseconds. */
+export const MAX_DWELL_MS = 5000;
+
+/**
+ * The dwell that gets through a loop that is still downloading without a stop.
+ *
+ * At the chosen speed a fast loop uses up the frames it has, waits, plays the
+ * few that came meanwhile and waits again. Spreading the same wait over every
+ * frame plays as a slower loop instead. The slowest frame that matters is the
+ * last missing one: `lead + missing` frames are shown by the time it is due,
+ * and the network needs `missing` times its own pace to bring it.
+ *
+ * @param dwellMs The dwell of the chosen speed.
+ * @param lead How many frames in a row are ready to play.
+ * @param missing How many frames of the loop are still to come.
+ * @param msPerFrame How fast they are coming, or null when not known yet.
+ * @returns The dwell in milliseconds, never shorter than `dwellMs`.
+ */
+export function steadyDwell(
+	dwellMs: number, lead: number, missing: number, msPerFrame: number | null
+): number {
+	if (missing <= 0 || msPerFrame === null || !(msPerFrame > 0)) return dwellMs;
+	const needed = (missing * msPerFrame) / (Math.max(0, lead) + missing);
+	return Math.max(dwellMs, Math.min(MAX_DWELL_MS, needed));
+}
+
+/** How far back a load pace looks, in milliseconds. */
+const PACE_WINDOW_MS = 6000;
+
+/** Measures how fast a loop's frames are arriving. */
+export class LoadPace {
+	private samples: { at: number; ready: number }[] = [];
+
+	/**
+	 * Note how many frames are ready.
+	 *
+	 * @param ready The count. One lower than the last means that another loop
+	 *     is loading now, which starts the measurement over.
+	 * @param now A monotonic clock, in milliseconds.
+	 */
+	note(ready: number, now: number): void {
+		const last = this.samples.at(-1);
+		if (last && ready < last.ready) this.samples = [];
+		this.samples.push({ at: now, ready });
+		while (this.samples.length > 2 && now - this.samples[0].at > PACE_WINDOW_MS) {
+			this.samples.shift();
+		}
+	}
+
+	/** Milliseconds per frame, or null before two frames have come. */
+	get msPerFrame(): number | null {
+		const first = this.samples[0];
+		const last = this.samples.at(-1);
+		if (!first || !last || last.ready - first.ready < 2) return null;
+		return (last.at - first.at) / (last.ready - first.ready);
+	}
+}
+
+/**
+ * How many frames in a row are ready after one.
+ *
+ * @param from The frame shown now.
+ * @param ready Whether each frame is ready.
+ * @returns The count, wrapping at the end of the loop and leaving `from` out.
+ */
+export function readyAhead(from: number, ready: readonly boolean[]): number {
+	let n = 0;
+	while (n < ready.length - 1 && ready[(from + 1 + n) % ready.length]) n++;
+	return n;
 }
 
 /**

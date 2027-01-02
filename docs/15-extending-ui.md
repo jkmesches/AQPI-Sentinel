@@ -282,12 +282,15 @@ Plus a user-visible "Reload map" affordance.
 call `setData()` on a source. Track style-ready ourselves with a
 one-shot `styleReady` flag that flips true on `map.on('load', ...)`.
 
-### Image cache for radar overlays
+### The map's frames
 
-The shared `_IMAGE_CACHE` LRU in
-`backend/api/routes/upstream.py` keeps recent PNG fetches warm.
-Frontend pre-fetches via `prefetchNexradFrames()` — flicker-free
-scrubbing on the map's playback strip depends on this.
+The pictures that change with the time strip (composites, radars, tilts, and NEXRAD) go through the page's one frame store. `$lib/map/frameStore` holds the order and the limits, and `$lib/map/browserFrames` joins it to the browser and to MapLibre. Don't give an image source a picture's own URL, since MapLibre then downloads and decodes it again at the moment it is due.
+
+1. Describe the frame as a `FrameRef`. Its `key` must change when its picture does. `frames.ts` builds them.
+2. Add it to `frameRefsAt()` in `MapView.svelte`, so the store loads it ahead for each step.
+3. Ask for it with `frameStore().request(slot, ref)` in a `prepare` function, and return a swap that calls `updateImage({ url: sourceUrl(ref) })` and `frameStore().show(slot, ref.key)`. `syncAllToStep()` runs the swaps of all layers together.
+
+The strip marks the frame on the map while the loop plays, and the one the reader chose otherwise. On the backend, `_step_index()` in `backend/api/routes/upstream.py` finds a frame by its time, and `_frame_run()` tells the runs of a forecast apart when they reuse file names.
 
 ---
 

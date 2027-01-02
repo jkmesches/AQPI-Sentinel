@@ -19,6 +19,10 @@ export interface TimeStrip {
 	playing: boolean;
 	/** Painted-pixel fraction per step, for the activity bars. */
 	activity: readonly number[];
+	/** Whether each step can be shown without waiting for the network. */
+	ready: readonly boolean[];
+	/** What to say about the picture for this step, or null when it is on screen. */
+	note: string | null;
 	/** Each step's timestamp, so the axis can place it by time. */
 	times: readonly (string | null)[];
 	/** Playback rate, one of playback.SPEEDS. */

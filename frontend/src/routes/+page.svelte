@@ -490,6 +490,8 @@
 					playing={timeStrip.playing}
 					activity={timeStrip.activity}
 					times={timeStrip.times}
+					ready={timeStrip.ready}
+					note={timeStrip.note}
 					speed={timeStrip.speed}
 					onFirst={timeStrip.onFirst}
 					onPrev={timeStrip.onPrev}
