@@ -28,25 +28,30 @@ unknown`.
 
 ## [Unreleased]
 
+## [0.24.0] - 2027-01-01
+
 ### Added
 
 - **Stream gauges are colored by how full their rivers are.** The dot compares the newest reading with the flow USGS measured there on the same day in other years, from brown for much below normal to blue for much above normal. The two outer classes also have a heavy ring. The popup gives the class and the percentile in words, such as "92nd percentile for January 1". The colors refresh while the page is open. Gray gauges have no class, such as canals, reservoirs, and tidal gauges. Freeport on the Sacramento River is tidal and has a color, based on its mean flow over the last 24 hours. The colors need the mounted archive.
 - **A gauge's chart shows the forecast of 18 hours ago.** It is a dashed line under the observed flow, so you can see how close that forecast came.
 - **A gauge's name appears when the pointer is over its dot.**
+- **The map's search box finds lakes, ponds, reservoirs, lagoons, and bays.** It knows 2,503 of them in Northern California. A result shows its watershed and, where it is known, its area, and choosing one moves the map to the water.
 
 ### Changed
 
-- **Map playback is smooth.** The page now downloads the whole loop ahead, nearest frame first, and all layers change together. The bar marks the frame that is on the map. It used to run ahead by about 0.65 s at normal speed on a slow line, and with several radars on, frames could appear out of order. While a loop is still downloading it plays at the speed the frames arrive instead of stopping and starting. The strip shades the frames that are downloaded and says when a picture is loading or missing. The phone's map works the same way, and loads the whole loop only while it plays.
+- **Map playback is smooth.** The page now downloads the whole loop ahead, nearest frame first, and all layers change together. The bar marks the frame that is on the map. It used to run ahead by about 0.65 s at normal speed on a slow line, and with several radars on, frames could appear out of order. While a loop is still downloading it plays at the speed the frames arrive instead of stopping and starting. The strip shades the frames that are downloaded and says when a picture is loading or missing. The phone's map works the same way, and loads the whole loop only while it plays. So does a desktop map without the mounted archive.
 - **Composites reach the map sooner.** Where the archive is mounted, the backend reads each new frame before anyone asks for it and keeps a lossless WebP copy, which is about a third smaller. Measuring the activity bars no longer holds up other requests.
 - **A loop left playing picks up new frames.** It used to repeat the hour it was started in. Coming back to the tab also refreshes the map at once.
 - **The pages say less.** Long explanations on the admin pages, the notification settings, and the timeline are gone or cut to a line. The details are in the docs.
+- Dams in the search results always have "Dam" in their names, so a lake and its dam no longer read the same.
 
 ### Fixed
 
 - **The groups and devices pages fit a phone.** Their list now sits above the form. Form fields on the admin and notification pages have names that a screen reader can read.
 - **The nowcast and the CoSMoS maps show the newest run.** A new run writes its frames under the same names as the last, and Sentinel kept the first copy it saw. Near the present, the map could show a forecast from an older run.
 - **A frame always matches its time.** The backend went by the frame's position in the list, which moves as new frames arrive, so a page with an older list could show a picture a few minutes off its label.
-- **A composite frame that can't be loaded leaves the map empty.** The last frame used to stay up under the new time.
+- **A composite frame that can't be loaded leaves the map empty.** The last frame used to stay up under the new time. The map asks for the frame again every 10 s, and the strip says "no picture" meanwhile.
+- **A hung mount no longer holds up the map's requests.** Frames that are in memory are served from the last list of steps, and the reads of the archive can't use up the threads that other work needs. A frame caught half written is read again after 5 s instead of two minutes.
 - **Pinned probes show in an exported map image.** Their rings and readings were left out. A reading too close to the right edge goes to the left of its ring.
 - An hour's tooltip on a gauge's chart lists all its values, and an hour without a forecast value no longer flattens the chart.
 

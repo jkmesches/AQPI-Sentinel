@@ -406,7 +406,7 @@ Two pieces worth knowing:
   With the current roster: XSCW pins top-left, XSCR pins bottom-right.
   Same algorithm runs on `MobileStatusMap` so mobile and desktop
   share orientation.
-- **Frame store.** `$lib/map/frameStore` downloads the whole loop ahead, nearest frame first, and keeps the nearest pictures decoded. All layers of a step swap together once they are loaded. While a loop is still downloading, playback slows to the speed the frames arrive at. The newest NEXRAD-only step is 6 min behind the clock, since a mosaic that isn't published yet comes back empty.
+- **Frame store.** `$lib/map/frameStore` downloads the whole loop ahead, nearest frame first, and keeps the nearest pictures decoded. Where nothing is mounted (`has_mount` in `/api/version`), it loads only the nearest 3 steps until the loop plays, since radarca is slow. A picture that is missing at rest is asked for again every 10 s. All layers of a step swap together once they are loaded. While a loop is still downloading, playback slows to the speed the frames arrive at. The newest NEXRAD-only step is 6 min behind the clock, since a mosaic that isn't published yet comes back empty.
 - **Frame warming.** `backend/frame_warm.py` reads each new composite frame off the mount once, encodes it as lossless WebP, and measures it for the activity bars. It runs only where the published tree is mounted.
 
 `MobileStatusMap.svelte` also carries a composite chip strip + play/

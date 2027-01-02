@@ -25,6 +25,24 @@ interface Entry {
 
 const ENTRIES: readonly Entry[] = [
 	{
+		version: '0.24.0',
+		date: '2027-01-01',
+		notes: [
+			'Playing the map is smooth. All layers change together, and the bar marks the frame that is on the map.',
+			'The next frames load ahead of time, and a loop left playing picks up new frames.',
+			'The nowcast shows its newest run. Near the present, the map could show an older one.',
+			'Pinned probes show in an exported map image.',
+			'The pages have less text, and the groups and devices pages fit a phone.'
+		],
+		aqpi: [
+			'Stream gauges are colored by how full their rivers are for the day of the year, from brown for low to blue for high.',
+			'A gauge\'s chart has a dashed line with the forecast of 18 hours ago, so you can see how close it came.',
+			'A gauge\'s name appears when the pointer is over its dot.',
+			'The search box finds lakes, ponds, reservoirs, and bays by name.',
+			'The CoSMoS maps show their newest run.'
+		]
+	},
+	{
 		version: '0.23.0',
 		date: '2027-01-01',
 		notes: [
