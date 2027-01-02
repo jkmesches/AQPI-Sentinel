@@ -15,6 +15,12 @@
 		});
 	});
 
+	// Poppins, CSU's web face, bundled rather than loaded from Google Fonts, so a
+	// page makes no third-party request and renders offline. It's imported here
+	// because a build leaves out the files of a font that app.css imports.
+	import '@fontsource/poppins/latin-400.css';
+	import '@fontsource/poppins/latin-500.css';
+	import '@fontsource/poppins/latin-600.css';
 	import '../app.css';
 	import { onMount, onDestroy } from 'svelte';
 	import { page } from '$app/state';

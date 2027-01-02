@@ -1,9 +1,4 @@
 @import 'tailwindcss';
-/* Poppins, CSU's web face, bundled rather than loaded from Google Fonts, so
-   a page makes no third-party request and renders offline. */
-@import '@fontsource/poppins/latin-400.css';
-@import '@fontsource/poppins/latin-500.css';
-@import '@fontsource/poppins/latin-600.css';
 
 /* =========================================================================
  * SENTINEL: CSU-themed operations-center tokens
