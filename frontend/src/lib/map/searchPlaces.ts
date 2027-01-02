@@ -16,12 +16,37 @@ import { boundsCenter, coordinateBounds, type Bounds, type SearchEntry } from '.
 /** The named rivers, one point each. Much smaller than the lines. */
 export const RIVER_NAMES_URL = '/data/river-names-norcal.json';
 
+/** The named lakes, ponds, reservoirs, lagoons, and bays, one point each. */
+export const LAKES_URL = '/data/lakes-norcal.json';
+
+/** What the lake list may call an entry. */
+const LAKE_KINDS: readonly string[] = ['lake', 'pond', 'reservoir', 'lagoon', 'bay'];
+
+/** The zooms for a place without an outline. A bay is larger than a pond. */
+const BAY_ZOOM = 11;
+const LAKE_ZOOM = 13;
+
 type Props = Record<string, unknown>;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-const acresText = (acres: unknown): string => (typeof acres === 'number'
-	? `${Math.round(acres).toLocaleString('en-US')} acres` : '');
+/** An area in words, with a decimal below 10 acres, where many ponds are. */
+function acresText(acres: unknown): string {
+	if (typeof acres !== 'number') return '';
+	if (acres < 0.1) return 'under 0.1 acres';
+	const shown = acres < 10 ? Math.round(acres * 10) / 10 : Math.round(acres);
+	return `${shown.toLocaleString('en-US')} ${shown === 1 ? 'acre' : 'acres'}`;
+}
+
+/**
+ * A dam's name as the search box lists it.
+ *
+ * The inventory leaves "Dam" off most names, and some are then the lake's. Donner
+ * Lake is in the lake list too, so the box would show it twice.
+ */
+function damName(name: string): string {
+	return /\b(dam|dike|weir)s?\b/i.test(name) ? name : `${name} Dam`;
+}
 
 /** A point feature's position, or null for another shape. */
 function pointOf(feature: GeoJSON.Feature): { lng: number; lat: number } | null {
@@ -44,7 +69,8 @@ export function damPlaces(dams: GeoJSON.FeatureCollection): SearchEntry[] {
 		if (!at || !name) return [];
 		const also = text(p.also);
 		return [{
-			id: `dam-${i}`, name, kind: 'dam', ...at, aliases: also ? [also] : [],
+			id: `dam-${i}`, name: damName(name), kind: 'dam', ...at,
+			aliases: also.split(',').filter((other) => other.trim()),
 			detail: also || text(p.river) || undefined, zoom: 12, overlay: 'reservoirs', props: p
 		}];
 	});
@@ -70,6 +96,34 @@ export function riverPlaces(rivers: GeoJSON.FeatureCollection): SearchEntry[] {
 			detail: [into && `into ${into}`, basin && `${basin} watershed`]
 				.filter(Boolean).join(', ') || undefined,
 			bounds: Array.isArray(p.bounds) ? p.bounds as Bounds : undefined
+		}];
+	});
+}
+
+/**
+ * List the lakes and the like, larger ones first among those with one name.
+ *
+ * No overlay goes with them, since the basemap draws the water.
+ *
+ * @param lakes The lake list, each with its kind and its watershed, and with its
+ *     bounds and its area where those are known.
+ * @returns One entry per lake.
+ */
+export function lakePlaces(lakes: GeoJSON.FeatureCollection): SearchEntry[] {
+	return lakes.features.flatMap((f, i) => {
+		const at = pointOf(f);
+		const p: Props = f.properties ?? {};
+		const name = text(p.name);
+		const kind = text(p.kind);
+		if (!at || !name || !LAKE_KINDS.includes(kind)) return [];
+		const basin = text(p.basin);
+		const formerly = text(p.formerly);
+		return [{
+			id: `lake-${i}`, name, kind, ...at, aliases: formerly ? [formerly] : [],
+			detail: [formerly && `formerly ${formerly}`, basin && `${basin} watershed`,
+				acresText(p.acres)].filter(Boolean).join(', ') || undefined,
+			bounds: Array.isArray(p.bounds) ? p.bounds as Bounds : undefined,
+			zoom: kind === 'bay' ? BAY_ZOOM : LAKE_ZOOM
 		}];
 	});
 }
@@ -157,7 +211,7 @@ export function listOf(items: readonly string[]): string {
 }
 
 /**
- * Lay out the popup of a place that has only a name, such as a river.
+ * Lay out the popup of a place that has only a name, such as a river or a lake.
  *
  * @param entry The place.
  * @returns Markup for a MapLibre popup.
@@ -196,6 +250,7 @@ export async function loadPlaces(
 		(body: unknown) => read(body as GeoJSON.FeatureCollection);
 	const sources: [string, string, string, (body: unknown) => SearchEntry[]][] = [
 		['rivers', 'rivers', RIVER_NAMES_URL, collection(riverPlaces)],
+		['rivers', 'lakes', LAKES_URL, collection(lakePlaces)],
 		['reservoirs', 'dams', DAMS_URL, collection(damPlaces)],
 		['stream_gauges', 'gauges', GAUGES_URL,
 			(body) => gaugePlaces((body as { sites: GaugeSite[] }).sites)],

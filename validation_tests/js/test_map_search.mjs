@@ -106,6 +106,27 @@ export function runTests(mod) {
       `${scoreEntry(lake, 'berry')} / ${scoreEntry(lake, 'ticello')}`);
     check('the internal id is not searched', found('river-2') === '' && found('dam-1') === '',
       `${found('river-2')} / ${found('dam-1')}`);
+    // The dam's name is shorter, so the length rule alone would put it first.
+    const water = { id: 'lake-1', name: 'Folsom Lake', kind: 'lake', lng: -121, lat: 38 };
+    const wall = { id: 'dam-2', name: 'Folsom', aliases: ['Folsom Lake'], kind: 'dam',
+      lng: -121, lat: 38 };
+    const order = (q) => searchEntries([wall, water], q).map((h) => h.entry.id).join();
+    check('a name is before an alias that matches as well',
+      order('folsom lake') === 'lake-1,dam-2', order('folsom lake'));
+    check('...with the words in any order', order('lake fol') === 'lake-1,dam-2',
+      order('lake fol'));
+    check('...or only a part of them', order('olsom la') === 'lake-1,dam-2', order('olsom la'));
+    check('...and not when both names match', order('folsom') === 'dam-2,lake-1',
+      order('folsom'));
+    check('a whole alias is still before the start of a name',
+      searchEntries([{ ...water, name: 'Folsom Lake Overlook' }, wall], 'folsom lake')[0]
+        .entry === wall);
+    const asked = { lake: 'pond', pond: 'lake', reservoir: 'lake', lagoon: 'pond' };
+    for (const [kind, word] of Object.entries(asked)) {
+      const named = { id: 'x', name: 'Mirror', kind, lng: -121, lat: 38 };
+      check(`a ${kind} is found as a ${word}`,
+        searchEntries([named], `${word} mirror`).length === 1);
+    }
   }
 
   console.log('\nthe order does not move between keystrokes:');

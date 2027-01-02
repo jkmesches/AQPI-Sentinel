@@ -8,10 +8,11 @@
  * console has already loaded or can load from its own backend.
  *
  * What that covers is the questions actually asked of this console: where
- * a radar, a river, a dam, a stream gauge, a watershed, or a burn scar is. It
- * does not cover street addresses, and the box says so rather than returning
- * nothing and letting the reader guess whether the place or the search is at
- * fault. The lists other than the radars come from `searchPlaces.ts`.
+ * a radar, a river, a lake, a dam, a stream gauge, a watershed, or a burn scar
+ * is. It does not cover street addresses, and the box says so rather than
+ * returning nothing and letting the reader guess whether the place or the
+ * search is at fault. The lists other than the radars come from
+ * `searchPlaces.ts`.
  *
  * Matching is deliberately plain. A fuzzy matcher that scores "XSCR"
  * against "Santa Cruz" above the radar named XSCR is worse than no
@@ -54,6 +55,8 @@ export interface SearchHit {
 	entry: SearchEntry;
 	/** Higher is better. See `scoreEntry`. */
 	score: number;
+	/** Whether the name itself has what was asked, and not only an alias. */
+	named: boolean;
 }
 
 /** An exact match on the whole name or an alias. */
@@ -79,6 +82,10 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
 	dam: 'reservoir lake',
 	gauge: 'stream gage usgs comid',
 	river: 'creek stream',
+	lake: 'pond reservoir lagoon',
+	pond: 'lake reservoir lagoon',
+	reservoir: 'lake pond',
+	lagoon: 'lake pond',
 	'burn scar': 'fire',
 	watershed: 'basin huc'
 };
@@ -149,12 +156,20 @@ export function scoreEntry(entry: SearchEntry, query: string): number {
 	return names.some((n) => n.includes(query)) ? SCORE_SUBSTRING : 0;
 }
 
+/** Whether an entry's own name has the query, or all its words in any order. */
+function nameHas(entry: SearchEntry, query: string): boolean {
+	const name = ` ${foldedOf(entry).names[0]}`;
+	return name.includes(query) || query.split(' ').every((word) => name.includes(` ${word}`));
+}
+
 /**
  * The best matches for a query.
  *
- * Ties break on the shorter name and then alphabetically, so the order is
- * the same every time the same query is typed. An unstable list reorders
- * under the reader's finger between keystrokes.
+ * Ties break on a match in the name itself, so "folsom lake" lists the lake
+ * before the dam that has it as another name. Then they break on the shorter
+ * name and then alphabetically, so the order is the same every time the same
+ * query is typed. An unstable list reorders under the reader's finger between
+ * keystrokes.
  *
  * @param entries Everything searchable.
  * @param raw What was typed.
@@ -171,10 +186,11 @@ export function searchEntries(
 	const hits: SearchHit[] = [];
 	for (const entry of entries) {
 		const score = scoreEntry(entry, query);
-		if (score > 0) hits.push({ entry, score });
+		if (score > 0) hits.push({ entry, score, named: nameHas(entry, query) });
 	}
 	hits.sort((a, b) => {
 		if (b.score !== a.score) return b.score - a.score;
+		if (a.named !== b.named) return a.named ? -1 : 1;
 		if (a.entry.name.length !== b.entry.name.length) {
 			return a.entry.name.length - b.entry.name.length;
 		}

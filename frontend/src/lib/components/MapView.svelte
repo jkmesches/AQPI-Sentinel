@@ -821,8 +821,8 @@
 
 	/** What the box finds here, for the message when nothing matches. */
 	const searchKinds = $derived(['radars', ...([
-		['rivers', 'rivers'], ['reservoirs', 'dams'], ['stream_gauges', 'gauges'],
-		['watersheds', 'watersheds'], ['burn_scars', 'burn scars']
+		['rivers', 'rivers'], ['rivers', 'lakes'], ['reservoirs', 'dams'],
+		['stream_gauges', 'gauges'], ['watersheds', 'watersheds'], ['burn_scars', 'burn scars']
 	] as [Overlay, string][]).filter(([o]) => hasOverlay(o)).map(([, kind]) => kind)]);
 
 	/**
@@ -4965,7 +4965,7 @@
 				bind:this={searchInput}
 				data-place-search
 				type="search"
-				placeholder={hasOverlay('rivers') ? 'find a river, dam, gauge, or radar'
+				placeholder={hasOverlay('rivers') ? 'find a river, lake, dam, gauge, or radar'
 					: 'find a radar or burn scar'}
 				aria-label="Find a place on the map"
 				class="w-full rounded-sm border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] text-[var(--color-bright)] placeholder:text-[var(--color-faint)] focus:border-[var(--color-info)] focus:outline-none"

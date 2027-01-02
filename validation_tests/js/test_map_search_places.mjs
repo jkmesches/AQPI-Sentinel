@@ -13,6 +13,7 @@ const SITES = [
   { comid: '948020', lat: 37.5, lon: -122.3, status: 'R' }
 ];
 const ALL = ['watersheds', 'rivers', 'reservoirs', 'stream_gauges', 'burn_scars'];
+const LAKE_KINDS = ['lake', 'pond', 'reservoir', 'lagoon', 'bay'];
 
 export async function runTests({ places, dams, search, scars, data }) {
   const failures = [];
@@ -40,7 +41,8 @@ export async function runTests({ places, dams, search, scars, data }) {
   {
     const first = (q) => search.searchEntries(index, q)[0]?.entry;
     const expect = [
-      ['russian river', 'river', 'Russian River'], ['lake berryessa', 'dam', 'Monticello Dam'],
+      ['russian river', 'river', 'Russian River'], ['lake berryessa', 'lake', 'Lake Berryessa'],
+      ['monticello dam', 'dam', 'Monticello Dam'],
       ['shasta dam', 'dam', 'Shasta'], ['trinity dam', 'dam', 'Trinity'],
       ['oroville', 'dam', 'Oroville'], ['11467000', 'gauge', 'Hacienda'],
       ['8272725', 'gauge', 'Hacienda'], ['hacienda bridge', 'gauge', 'Hacienda'],
@@ -57,8 +59,10 @@ export async function runTests({ places, dams, search, scars, data }) {
       `${index.length} of ${all.places.length}`);
     const overlayOf = { river: 'rivers', dam: 'reservoirs', gauge: 'streamGauges',
       watershed: 'watersheds', 'burn scar': 'burnScars' };
-    check('each entry names the overlay that draws it',
-      index.every((e) => e.overlay === overlayOf[e.kind]));
+    // The basemap draws the lakes, so choosing one turns nothing on.
+    check('each entry names the overlay that draws it, and a lake none',
+      index.every((e) => e.overlay === overlayOf[e.kind]
+        && (e.overlay === undefined) === LAKE_KINDS.includes(e.kind)));
     // Without these a picked result opens an empty popup.
     check('a dam, a gauge, and a burn scar carry what their popup shows',
       first('shasta dam').props?.storage_af > 0 && first('11467000').props?.comid === '8272725'
@@ -77,6 +81,92 @@ export async function runTests({ places, dams, search, scars, data }) {
     check('the American River is there', first('american river')?.name === 'American River');
   }
 
+  console.log('\nlakes, ponds, and the like are found:');
+  {
+    const hits = (q) => search.searchEntries(index, q, 500).map((h) => h.entry);
+    const expect = [
+      ['tahoe', 'lake', 'Lake Tahoe'], ['clear lake', 'lake', 'Clear Lake'],
+      ['lake merced', 'lake', 'Lake Merced'], ['merritt', 'lake', 'Lake Merritt'],
+      ['berryessa lake', 'lake', 'Lake Berryessa'], ['oroville lake', 'lake', 'Lake Oroville'],
+      ['springs crystal low', 'reservoir', 'Lower Crystal Springs Reservoir'],
+      ['haypress pond', 'pond', 'Haypress Pond'], ['pond hayp', 'pond', 'Haypress Pond'],
+      ['lexington', 'reservoir', 'Lexington Reservoir'],
+      ['bolinas lagoon', 'lagoon', 'Bolinas Lagoon'], ['tomales bay', 'bay', 'Tomales Bay'],
+      ['blue heron', 'lake', 'Blue Heron Lake'], ['stow lake', 'lake', 'Blue Heron Lake'],
+      ['stow', 'lake', 'Blue Heron Lake'], ['trinity lake', 'lake', 'Trinity Lake']
+    ];
+    for (const [query, kind, name] of expect) {
+      const [hit] = hits(query);
+      check(`"${query}" finds ${name}`, hit?.kind === kind && hit.name === name,
+        `${hit?.kind}: ${hit?.name}`);
+    }
+    const [clear] = hits('clear lake');
+    check('the largest of one name is first, with its area and watershed',
+      clear.detail === 'Upper Cache watershed, 39,700 acres', clear.detail);
+    check('an outline gives an area to fit', clear.bounds?.length === 4);
+    const [bolinas] = hits('bolinas lagoon');
+    check('without one there is a zoom', !bolinas.bounds && bolinas.zoom === 13);
+    check('a bay is seen from farther out', hits('tomales bay')[0].zoom === 11);
+    const [stow] = hits('stow lake');
+    check('a former name is explained', stow.detail.startsWith('formerly Stow Lake, '),
+      stow.detail);
+    const mud = hits('mud lake').filter((e) => e.name === 'Mud Lake');
+    check('the Mud Lakes can be told apart', mud.length > 20
+      && new Set(mud.map((e) => e.detail)).size === mud.length, `${mud.length}`);
+    const popup = places.placePopupHtml(clear);
+    check('the popup has the name and the line below it',
+      popup.includes('Clear Lake') && popup.includes('39,700 acres'), popup);
+  }
+
+  console.log('\na lake and its dam are two different rows:');
+  {
+    const rows = (q) => search.searchEntries(index, q).slice(0, 2)
+      .map((h) => `${h.entry.kind}: ${h.entry.name}`).join(', ');
+    check('the lake is before the dam that has its name as another',
+      rows('folsom lake') === 'lake: Folsom Lake, dam: Folsom Dam', rows('folsom lake'));
+    // The inventory has "Clair Engle Lake, Trinity Lake" in one field.
+    check('...also if it has several, in any order',
+      rows('lake trinity').startsWith('lake: Trinity Lake,')
+      && rows('trinity lake') === 'lake: Trinity Lake, dam: Trinity Dam',
+      `${rows('lake trinity')} / ${rows('trinity lake')}`);
+    check('a dam with the lake\'s name alone is called a dam',
+      rows('donner lake') === 'lake: Donner Lake, dam: Donner Lake Dam', rows('donner lake'));
+    const point = { type: 'Point', coordinates: [-122, 38] };
+    const names = (...list) => places.damPlaces({ type: 'FeatureCollection',
+      features: list.map((name) => ({ type: 'Feature', geometry: point, properties: { name } })) })
+      .map((e) => e.name).join();
+    const plain = ['Folsom Dam', 'Shaver Lake Dam', 'Gasburg Creek Dike', 'Empire Weir No. 2'];
+    check('one that says what it is keeps its name', names(...plain) === plain.join(),
+      names(...plain));
+    check('...and the others get Dam', names('Briones', 'Salt Springs')
+      === 'Briones Dam,Salt Springs Dam', names('Briones', 'Salt Springs'));
+    check('...and the popup keeps the inventory\'s', places.damPlaces({ type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: point, properties: { name: 'Red Lake' } }] })[0]
+      .props.name === 'Red Lake');
+    const waters = new Set(index.filter((e) => LAKE_KINDS.includes(e.kind)).map((e) => e.name));
+    const twins = index.filter((e) => e.kind === 'dam' && waters.has(e.name));
+    check('no dam reads like a lake', waters.size > 1000 && twins.length === 0,
+      twins.map((e) => e.name).join());
+  }
+
+  console.log('\na lake list with odd entries:');
+  {
+    const lake = (properties, geometry = { type: 'Point', coordinates: [-122, 38] }) => (
+      { type: 'Feature', geometry, properties });
+    const read = (...features) => places.lakePlaces({ type: 'FeatureCollection', features });
+    const sized = (acres) => read(lake({ name: 'A', kind: 'pond', acres }))[0].detail;
+    check('ponds keep a decimal', sized(5.54) === '5.5 acres' && sized(1) === '1 acre'
+      && sized(0.02) === 'under 0.1 acres' && sized(0.1) === '0.1 acres'
+      && sized(9.9) === '9.9 acres' && sized(10.4) === '10 acres',
+      [5.54, 1, 0.02, 0.1, 9.9, 10.4].map(sized).join());
+    check('an entry without a name, a place, or a known kind is left out', read(
+      lake({ kind: 'lake' }), lake({ name: 'B', kind: 'lake' }, null),
+      lake({ name: 'C', kind: 'radar' }), lake({ name: 'D' }), lake(null)).length === 0);
+    const [bare] = read(lake({ name: 'E', kind: 'lake', basin: '' }));
+    check('without a watershed or an area there is no second line', bare.detail === undefined);
+    check('...and the popup says what it is', places.placePopupHtml(bare).includes('>lake<'));
+  }
+
   console.log('\na fire the slider can\'t reach is not offered:');
   {
     const now = Date.UTC(2027, 0, 1);
@@ -86,12 +176,14 @@ export async function runTests({ places, dams, search, scars, data }) {
       properties: { FIRE_NAME: name, YEAR_: 2024, ALARM_DATE: now - yearsAgo * scars.YEAR_MS,
         ...extra } });
     const found = places.firePlaces({ type: 'FeatureCollection', features: [
-      fire('NEW', 0.01, { GIS_ACRES: 6822.29 }), fire('EDGE', 4.99), fire('OLD', 5.01),
+      fire('NEW', 0.01, { GIS_ACRES: 6822.29 }), fire('EDGE', 4.99, { GIS_ACRES: 5.24 }),
+      fire('OLD', 5.01),
       fire('UNDATED', 1, { ALARM_DATE: null })] }, now);
     const names = found.map((e) => e.name).join();
     check('only the ones within five years', names === 'New Fire,Edge Fire', names);
     check('the size tells two fires of one year apart', found[0].detail === '2024, 6,822 acres',
       found[0].detail);
+    check('a small one keeps a decimal', found[1].detail === '2024, 5.2 acres', found[1].detail);
   }
 
   console.log('\nthe box fetches once, and then only what failed:');
@@ -102,7 +194,7 @@ export async function runTests({ places, dams, search, scars, data }) {
     const load = (broken) => quiet(() => lists.load(ALL, 'aqpi', serve(broken), clock));
     asked.length = 0;
     await Promise.all([load(['/data/dams-norcal.json']), load([]), load([])]);
-    check('keystrokes during the load fetch nothing', asked.length === 5, String(asked.length));
+    check('keystrokes during the load fetch nothing', asked.length === 6, String(asked.length));
     check('the failed list is named', lists.missing.join() === 'dams', lists.missing.join());
     const before = lists.places.length;
     asked.length = 0;
@@ -126,6 +218,11 @@ export async function runTests({ places, dams, search, scars, data }) {
       asked.join());
     check('...and found', xqpi.places.length > 0
       && xqpi.places.every((p) => p.kind === 'burn scar'));
+    asked.length = 0;
+    await places.loadPlaces(['rivers'], 'aqpi', serve());
+    check('the lakes come with the rivers',
+      asked.sort().join() === '/data/lakes-norcal.json,/data/river-names-norcal.json',
+      asked.join());
   }
 
   console.log('\na list that fails costs only itself:');
