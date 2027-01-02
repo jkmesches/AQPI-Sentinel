@@ -5,7 +5,7 @@
  * is for a river reach, so a gauge on a canal beside the river, or one that
  * measures a part of its flow, doesn't show it.
  */
-import { gaugeSeries, type GaugeFetch } from '../gaugeSeries';
+import { gaugeSeries, previousForecast, type GaugeFetch } from '../gaugeSeries';
 import { gaugeChartSvg, gaugeSummaryHtml, svgEsc } from './gaugeChart';
 
 /** One gauge, as the marker's properties carry it. */
@@ -101,16 +101,19 @@ function missingHtml(
  *     undefined for a gauge without them.
  * @param now Milliseconds since the epoch. Injectable.
  * @param tidal Whether the tide reaches the gauge.
+ * @param older The reply with the forecast of some hours ago, if there is one.
  * @returns Markup for the popup's chart slot.
  */
 export function gaugeFlowHtml(
 	fcst: GaugeFetch | null | undefined,
 	obs: GaugeFetch | null | undefined,
 	now: number = Date.now(),
-	tidal = false
+	tidal = false,
+	older: GaugeFetch | null = null
 ): string {
 	const readings = gaugeSeries(obs ?? null);
-	const chart = gaugeChartSvg(readings, gaugeSeries(fcst ?? null), now);
+	const chart = gaugeChartSvg(
+		readings, gaugeSeries(fcst ?? null), now, previousForecast(older, now));
 	// A canal at rest can read a hair below zero, which isn't a flow upstream.
 	const upstream = tidal && readings.some((p) => p.v < 0)
 		? '<div class="gauge-muted">below 0, the flow runs upstream</div>' : '';

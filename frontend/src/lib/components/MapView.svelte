@@ -187,7 +187,8 @@
 		burnScarAge, burnScarFilter, burnScarWindow, newestBurnScar,
 		BURN_SCAR_SOURCE, BURN_SCAR_FILL, BURN_SCAR_LINE
 	} from '$lib/map/burnScars';
-	import { gaugeFlowHtml, gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
+	import { gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
+	import { showGaugeFlow } from '$lib/map/gaugeFlow';
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
@@ -220,7 +221,6 @@
 	import { loadPrefs, savePrefs, clearPrefs, DEFAULT_PREFS,
 	         BURN_SCAR_YEARS_MIN, BURN_SCAR_YEARS_MAX, TERRAIN_PITCH } from '$lib/mapPrefs';
 	import { parseStepTs } from '$lib/gaugeSeries';
-	import type { GaugePoint, GaugeFetch } from '$lib/gaugeSeries';
 
 	interface RadarMeta {
 		id: string;
@@ -3517,55 +3517,11 @@
 	// Stream gauges: USGS sites from /api/upstream/stream_gauges. A click
 	// opens the reach's flow. An R site has a larger dot, and its popup
 	// shows observations with the forecast. Other river sites have a forecast alone.
-	function utcHourString(d: Date): string {
-		const yyyy = d.getUTCFullYear();
-		const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-		const dd = String(d.getUTCDate()).padStart(2, '0');
-		const hh = String(d.getUTCHours()).padStart(2, '0');
-		return `${yyyy}${mm}${dd}_${hh}`;
-	}
-
-	/**
-	 * Observed flow for the 25 hours ending now.
-	 *
-	 * The hour matters. `get_observed_stream_data` takes a bare date too, and
-	 * answers it with the day ending at that date's 00Z, which late in the UTC
-	 * day stops up to 24 hours short of the forecast and leaves a hole between
-	 * the two series. Given the hour it runs to that hour instead, so the two
-	 * overlap the way the upstream's own chart shows them.
-	 *
-	 * Falls back one hour when the current one is not published yet, which the
-	 * upstream reports as a `status: unavailable` body rather than an error.
-	 *
-	 * @param gauge The gauge. The archive has observations by USGS number, and
-	 *     radarca by COMID.
-	 * @param now The current time.
-	 * @returns The reply, or null when neither hour could be fetched.
-	 */
-	async function fetchObserved(gauge: GaugeProps, now: Date): Promise<GaugeFetch | null> {
-		const first = await fetchGaugeData(gauge, 'observed', utcHourString(now));
-		if (first?.headers && first.headers.length > 1) return first;
-		const prev = new Date(now.getTime() - 3_600_000);
-		return fetchGaugeData(gauge, 'observed', utcHourString(prev));
-	}
-	async function fetchGaugeData(
-		gauge: GaugeProps, kind: 'forecast' | 'observed', ts: string
-	): Promise<GaugeFetch | null> {
-		const query = new URLSearchParams(
-			{ comid: gauge.comid, site: gauge.siteNo ?? '', kind, ts });
-		try {
-			const r = await fetch(`/api/upstream/stream_data?${query}`,
-				{ signal: AbortSignal.timeout(30_000) });
-			if (!r.ok) return null;
-			return (await r.json()) as GaugeFetch;
-		} catch {
-			return null;
-		}
-	}
-	// The hydrograph and the popup's number formatting live in
-	// $lib/map/gaugeChart. It builds markup rather than mounting a
+	//
+	// The fetches are in $lib/map/gaugeFlow, and the hydrograph is in
+	// $lib/map/gaugeChart. They build markup rather than mounting a
 	// component, because the popup belongs to MapLibre and may be torn
-	// down at any moment, and the geometry is testable on its own.
+	// down at any moment.
 
 	let placePopup: maplibregl.Popup | null = null;
 
@@ -3601,16 +3557,9 @@
 	): Promise<void> {
 		const observed = props.status === LIVE_STATUS;
 		const popup = openPopup(at, gaugePopupHtml(props, observed));
-		const forecast = hasForecast(props);
-		if (!popup || (!forecast && !observed)) return;
-		const now = new Date();
-		const [fcst, obs] = await Promise.all([
-			forecast ? fetchGaugeData(props, 'forecast', utcHourString(now)) : undefined,
-			observed ? fetchObserved(props, now) : undefined
-		]);
-		const slot = popup.getElement()?.querySelector('[data-slot="chart"]');
-		const flow = gaugeFlowHtml(fcst, obs, Date.now(), props.tidal === true);
-		if (slot) slot.innerHTML = flow; // code-check: ok TS008 gaugePopup.ts escapes the text
+		if (!popup || (!hasForecast(props) && !observed)) return;
+		await showGaugeFlow(props, observed,
+			() => popup.getElement()?.querySelector('[data-slot="chart"]'));
 	}
 
 	// Terrain: elevation tiles from AWS Open Data, which the one switch

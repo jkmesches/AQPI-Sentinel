@@ -14,7 +14,7 @@
 const HOUR = 3_600_000;
 
 export function runTests(mod) {
-  const { parseStepTs, gaugeSeries } = mod;
+  const { parseStepTs, gaugeSeries, previousForecast } = mod;
   const failures = [];
   const check = (label, cond, detail = '') => {
     console.log(`  ${cond ? 'ok  ' : 'FAIL'}  ${label}${detail ? `  — ${detail}` : ''}`);
@@ -124,6 +124,35 @@ export function runTests(mod) {
     };
     check('a measured zero is kept', gaugeSeries(j).length === 2,
       JSON.stringify(gaugeSeries(j)));
+  }
+
+  console.log('\nan older forecast has an age, counted from the run it came from:');
+  {
+    const reply = (init_hour) => ({ init_hour,
+      headers: ['COMID', '2026-12-31-1500', '2026-12-31-1600'], values: ['1', '5', '6'] });
+    const at = (h, min) => Date.UTC(2027, 0, 1, h, min);
+    const age = (now) => previousForecast(reply('20261231_14'), now)?.ageH;
+    check('18 hours and 20 minutes is 18 h', age(at(8, 20)) === 18, String(age(at(8, 20))));
+    check('...and so is 18 hours and 59 minutes', age(at(8, 59)) === 18);
+    check('a run found further back is older', age(at(13, 0)) === 23);
+    const points = previousForecast(reply('20261231_14'), at(8, 20))?.points;
+    check('its points are read as the others are',
+      points?.length === 2 && points[0].t === Date.UTC(2026, 11, 31, 15) && points[0].v === 5);
+    for (const run of [undefined, '', '20261231', '2026-12-31-1400', '00000101_00',
+      '20270101_08']) {
+      check(`a run written as ${run} is the hour before the first value`,
+        previousForecast(reply(run), at(8, 20))?.ageH === 18);
+    }
+    check('a run of this hour or later is not an older one',
+      previousForecast(reply('20261231_14'), Date.UTC(2026, 11, 31, 14, 20)) === null
+      && previousForecast(reply('20261231_14'), Date.UTC(2026, 11, 30)) === null);
+    const blank = { ...reply('20261231_14'), values: ['1', '-999999', -999999] };
+    check('-999999 is no value', gaugeSeries(blank).length === 0
+      && previousForecast(blank, at(8, 20)) === null);
+    const one = { init_hour: '20261231_14', headers: ['COMID', '2026-12-31-1500'],
+      values: ['1', '5'] };
+    check('a single value is no line', previousForecast(one, at(8, 20)) === null);
+    check('a failed fetch gives none', previousForecast(null, at(8, 20)) === null);
   }
 
   console.log(failures.length

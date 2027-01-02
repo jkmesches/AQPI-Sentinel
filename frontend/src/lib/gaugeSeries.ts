@@ -34,6 +34,9 @@ export function parseStepTs(ts: string): number {
 	return Date.parse(TS_HAS_ZONE.test(ts) ? ts : `${ts}Z`);
 }
 
+/** What USGS and the forecast files write for an hour without a value. */
+const NO_VALUE = -999999;
+
 /** One point of a gauge series: an instant and the flow reported for it. */
 export interface GaugePoint {
 	t: number;
@@ -46,6 +49,15 @@ export interface GaugeFetch {
 	values?: (string | number)[];
 	/** Why there is no series, or `ok`. Only some replies have one. */
 	status?: string;
+	/** The hour a forecast was made from, as YYYYMMDD_HH in UTC. */
+	init_hour?: string;
+}
+
+/** An older forecast, for comparison with what came. */
+export interface PreviousForecast {
+	points: GaugePoint[];
+	/** Whole hours since the run it is from. */
+	ageH: number;
 }
 
 /**
@@ -67,8 +79,32 @@ export function gaugeSeries(j: GaugeFetch | null): GaugePoint[] {
 		const v = Number(j.values[i]);
 		// Number('') is 0, and an empty cell is a missing reading rather than
 		// a measured zero. On a flow chart the two are opposite claims.
-		if (!Number.isFinite(v) || String(j.values[i]).trim() === '') continue;
+		if (!Number.isFinite(v) || v === NO_VALUE || String(j.values[i]).trim() === '') continue;
 		out.push({ t: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]), v });
 	}
 	return out.sort((a, b) => a.t - b.t);
+}
+
+/** `YYYYMMDD_HH`, the way a forecast reply names its run. */
+const RUN_HOUR = /^(\d{4})(\d{2})(\d{2})_(\d{2})$/;
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Read an older forecast and its age.
+ *
+ * @param j The reply, or null when the fetch failed. One that names no run, or
+ *     one that can't be right, is from the hour before its first value.
+ * @param now Milliseconds since the epoch.
+ * @returns The forecast, or null for a reply without a line, or from the future.
+ */
+export function previousForecast(j: GaugeFetch | null, now: number): PreviousForecast | null {
+	const points = gaugeSeries(j);
+	if (points.length < 2) return null;
+	const first = points[0].t;
+	const m = RUN_HOUR.exec(j?.init_hour ?? '');
+	const named = m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]) : NaN;
+	const run = named < first && first - named <= 24 * HOUR_MS ? named : first - HOUR_MS;
+	const ageH = Math.floor((now - run) / HOUR_MS);
+	return ageH > 0 ? { points, ageH } : null;
 }

@@ -346,20 +346,32 @@ svg.spark path.stroke { opacity: 0.95; }
 	fill: none; stroke: var(--gauge-forecast); stroke-width: 2;
 	stroke-dasharray: 4 3; stroke-linejoin: round; stroke-linecap: round;
 }
+/* The forecast of some hours ago, in the text's color: dark on the light theme
+   and light on the dark one. */
+.gauge-chart .gc-prev {
+	fill: none; stroke: var(--color-default); stroke-width: 1.5;
+	stroke-dasharray: 5 3; stroke-linejoin: round;
+}
 .gauge-chart .gc-hit { fill: transparent; }
 /* The stretch the upstream serves nothing for, marked so it reads as absent
    data rather than as a chart that failed to draw. */
 .gauge-chart .gc-gap { fill: var(--color-surface-hi); }
 .gauge-chart .gc-gaplabel { fill: var(--color-faint); font: 12px var(--font-mono); }
 .gauge-legend {
-	margin-top: 4px; display: flex; gap: 10px;
+	margin-top: 4px; display: flex; flex-wrap: wrap; gap: 0 10px;
 	color: var(--color-muted); font-size: 12px;
 }
 .gauge-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .gauge-legend i { display: inline-block; width: 12px; height: 0; border-top-width: 2px; }
 .gauge-legend .gl-obs { border-top: 2px solid var(--gauge-observed); }
 .gauge-legend .gl-unit { margin-left: auto; }
-.gauge-legend .gl-fcst { border-top: 2px dashed var(--gauge-forecast); }
+/* Drawn as dashes, because a browser makes a dashed border this short solid. */
+.gauge-legend .gl-fcst, .gauge-legend .gl-prev {
+	--dash: var(--gauge-forecast);
+	height: 2px; border: 0;
+	background: repeating-linear-gradient(90deg, var(--dash) 0 5px, transparent 5px 7px);
+}
+.gauge-legend .gl-prev { --dash: var(--color-default); }
 
 /* Radar pin hover tooltip — compact name + scan elevations + range. */
 .radar-hover-popup .maplibregl-popup-content { padding: 6px 9px !important; }

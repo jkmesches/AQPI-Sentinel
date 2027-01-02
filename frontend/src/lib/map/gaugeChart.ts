@@ -9,7 +9,7 @@
  * Geometry only. The colors are CSS in `app.css`, where both themes are
  * defined against their own surface, so this module never names one.
  */
-import type { GaugeFetch, GaugePoint } from '$lib/gaugeSeries';
+import type { GaugeFetch, GaugePoint, PreviousForecast } from '$lib/gaugeSeries';
 
 /** Fits a 320px popup with its padding, so one unit draws about one pixel. */
 export const GC_W = 288;
@@ -139,6 +139,35 @@ function yTicks(top: number, bottom: number, y: (v: number) => number): string {
 		+ ` text-anchor="end">${svgEsc(gaugeNum(v))}</text>`).join('');
 }
 
+/** One line of the chart. */
+interface NamedSeries {
+	name: string;
+	points: GaugePoint[];
+}
+
+/**
+ * Lay an invisible strip over each hour, whose tooltip gives all its values.
+ *
+ * The tooltips are native, so they need no script inside a popup that MapLibre
+ * owns and may tear down at any moment.
+ *
+ * @param series The lines of the chart.
+ * @param x Where an instant sits.
+ * @returns The strips as SVG.
+ */
+function hitStrips(series: readonly NamedSeries[], x: (t: number) => number): string {
+	const values = new Map<number, string[]>();
+	for (const { name, points } of series) {
+		for (const p of points) {
+			values.set(p.t, [...(values.get(p.t) ?? []), `${name} ${gaugeNum(p.v)}`]);
+		}
+	}
+	return [...values].map(([t, named]) =>
+		`<rect class="gc-hit" x="${(x(t) - 4).toFixed(1)}" y="${GC_PAD_T}"`
+		+ ` width="8" height="${GC_H - GC_PAD_T - GC_PAD_B}">`
+		+ `<title>${svgEsc(hhmm(t))} ${svgEsc(named.join(', '))}</title></rect>`).join('');
+}
+
 /**
  * Draw observed and forecast flow as one hydrograph.
  *
@@ -147,7 +176,9 @@ function yTicks(top: number, bottom: number, y: (v: number) => number): string {
  * water runs upstream at times, as it does with the tide. Forecast is dashed as well as
  * differently colored, so the two are told apart without relying on hue. A
  * dotted rule marks now, which is the only thing separating the measured
- * part of the line from the predicted part.
+ * part of the line from the predicted part. An older forecast runs under the
+ * observed line in the text's color, and its distance from that line is how
+ * far off it was.
  *
  * Both files hold cubic meters per second. The National Water Model states
  * its unit, and the observations equal USGS's cubic feet times 0.0283168
@@ -156,14 +187,20 @@ function yTicks(top: number, bottom: number, y: (v: number) => number): string {
  * @param obs Observed points, oldest first.
  * @param fcst Forecast points, oldest first.
  * @param now Milliseconds since the epoch, for the rule. Injectable.
+ * @param previous An older forecast. Without an observed line in its hours there
+ *     is nothing to hold it against, and it is left out.
  * @returns SVG markup, or an empty string when there is nothing to draw.
  */
 export function gaugeChartSvg(
 	obs: GaugePoint[],
 	fcst: GaugePoint[],
-	now: number = Date.now()
+	now: number = Date.now(),
+	previous: PreviousForecast | null = null
 ): string {
-	const all = [...obs, ...fcst];
+	const measured = (p: GaugePoint) => p.t >= obs[0].t && p.t <= obs[obs.length - 1].t;
+	const older = obs.length > 1 && previous?.points.some(measured) ? previous : null;
+	const olderName = older ? `forecast ${older.ageH} h ago` : '';
+	const all = [...obs, ...fcst, ...(older?.points ?? [])];
 	if (all.length < 2) return '';
 	const t0 = Math.min(...all.map((p) => p.t));
 	const t1 = Math.max(...all.map((p) => p.t));
@@ -200,21 +237,15 @@ export function gaugeChartSvg(
 			+ 'no data</text>'
 		: '';
 
-	// Native tooltips over invisible targets: a hover layer that needs no
-	// script inside a popup MapLibre owns and may tear down at any moment.
-	const hit = (p: GaugePoint, kind: string) =>
-		`<rect class="gc-hit" x="${(x(p.t) - 4).toFixed(1)}" y="${GC_PAD_T}"`
-		+ ` width="8" height="${GC_H - GC_PAD_T - GC_PAD_B}">`
-		+ `<title>${svgEsc(hhmm(p.t))} ${kind} ${svgEsc(gaugeNum(p.v))}</title></rect>`;
-	const hits = [
-		...obs.map((p) => hit(p, 'observed')),
-		...fcst.map((p) => hit(p, 'forecast'))
-	].join('');
-
-	const series = [...(obs.length ? ['observed'] : []), ...(fcst.length ? ['forecast'] : [])];
+	const series = [
+		{ name: 'observed', points: obs }, { name: 'forecast', points: fcst },
+		{ name: olderName, points: older?.points ?? [] }
+	].filter((s) => s.points.length > 0);
+	const hits = hitStrips(series, x);
+	const names = new Intl.ListFormat('en').format(series.map((s) => s.name));
 	return `
 			<svg class="gauge-chart" viewBox="0 0 ${GC_W} ${GC_H}" role="img"
-			     aria-label="${series.join(' and ')} flow, ${svgEsc(hhmm(t0))} to ${svgEsc(hhmm(t1))}">
+			     aria-label="${names} flow, ${svgEsc(hhmm(t0))} to ${svgEsc(hhmm(t1))}">
 				<line class="gc-axis" x1="${GC_PAD_L}" y1="${y(0).toFixed(1)}"
 				      x2="${GC_W - GC_PAD_R}" y2="${y(0).toFixed(1)}"></line>
 				${yTicks(top, bottom, y)}
@@ -223,6 +254,7 @@ export function gaugeChartSvg(
 				      text-anchor="end">${svgEsc(hhmm(t1))}</text>
 				${gapBand}
 				${nowRule}
+				${older ? `<path class="gc-prev" d="${path(older.points)}"></path>` : ''}
 				${obs.length > 1 ? `<path class="gc-obs" d="${path(obs)}"></path>` : ''}
 				${fcst.length > 1 ? `<path class="gc-fcst" d="${path(fcst)}"></path>` : ''}
 				${hits}
@@ -230,6 +262,7 @@ export function gaugeChartSvg(
 			<div class="gauge-legend">
 				${obs.length ? '<span><i class="gl-obs"></i>observed</span>' : ''}
 				${fcst.length ? '<span><i class="gl-fcst"></i>forecast</span>' : ''}
+				${older ? `<span><i class="gl-prev"></i>${olderName}</span>` : ''}
 				<span class="gl-unit">m³/s</span>
 			</div>
 			${gapNote(obs, fcst)}`;

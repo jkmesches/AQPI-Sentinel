@@ -200,9 +200,46 @@ export function runTests(mod) {
       T0 + H);
     check('the observed trace is drawn', svg.includes('class="gc-obs"'));
     check('a one-point forecast draws no line', !svg.includes('class="gc-fcst"'));
-    check('...and is still hoverable',
-      (svg.match(/class="gc-hit"/g) ?? []).length === 6,
+    check('...and is still hoverable, with the observed value of its hour',
+      svg.includes('<title>19 0200Z observed 2.00, forecast 3.00</title>'));
+    check('an hour has one target', (svg.match(/class="gc-hit"/g) ?? []).length === 5,
       String((svg.match(/class="gc-hit"/g) ?? []).length));
+  }
+
+  console.log('\nan older forecast runs under the observed line:');
+  {
+    const obs = pts(25, T0, H, (i) => 10 + i);
+    const fcst = pts(18, T0 + 23 * H, H, () => 30);
+    const previous = { points: pts(18, T0 + 7 * H, H, () => 90), ageH: 18 };
+    const now = T0 + 24 * H + H / 3;
+    const svg = gaugeChartSvg(obs, fcst, now, previous);
+    const line = pathPoints(svg, 'gc-prev');
+    check('it has a line of its own', line.length === 18, String(line.length));
+    check('...drawn before the observed one, which stays on top',
+      svg.indexOf('gc-prev') < svg.indexOf('gc-obs'));
+    const measured = pathPoints(svg, 'gc-obs');
+    check('...over the hours it was for', Math.abs(line[0][0] - measured[7][0]) < 0.1
+      && Math.abs(line[17][0] - measured[24][0]) < 0.1);
+    check('the axis makes room for it', line.every(([, y]) => y >= GC_PAD_T)
+      && svg.includes(`>${gaugeNum(90 * 1.08)}</text>`));
+    check('the legend gives its age', svg.includes('</i>forecast 18 h ago</span>'));
+    const told = svg.match(/<title>19 2300Z ([^<]*)/)?.[1];
+    check('a target names all the values of its hour',
+      told === 'observed 33.00, forecast 30.00, forecast 18 h ago 90.00', told);
+    check('a screen reader hears of it',
+      svg.includes('aria-label="observed, forecast, and forecast 18 h ago flow, '));
+    const without = gaugeChartSvg(obs, fcst, now);
+    check('without one the chart is as it was', !/gc-prev|gl-prev|ago/.test(without)
+      && without === gaugeChartSvg(obs, fcst, now, null));
+    for (const few of [[], obs.slice(0, 1)]) {
+      check(`with ${few.length} observed points there is nothing to hold it against`,
+        gaugeChartSvg(few, fcst, now, previous) === gaugeChartSvg(few, fcst, now));
+    }
+    const early = { points: pts(18, T0 - 40 * H, H, () => 90), ageH: 64 };
+    check('one that ended before the observed line began is left out',
+      gaugeChartSvg(obs, fcst, now, early) === without);
+    check('it stands in for a forecast that is missing',
+      pathPoints(gaugeChartSvg(obs, [], now, previous), 'gc-prev').length === 18);
   }
 
   console.log('\nvalues are escaped and formatted:');
