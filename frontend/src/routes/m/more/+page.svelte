@@ -131,7 +131,7 @@
 			<div class="text-[12px] text-[var(--color-muted)]">
 				This browser doesn't support Web Push.
 				{#if iosDev && !installed}
-					<br /><span class="text-[var(--color-faint)]">iOS only delivers push to PWAs that have been Added to Home Screen — install the app first (see Install below).</span>
+					<br /><span class="text-[var(--color-faint)]">On an iPhone, install the app first.</span>
 				{/if}
 			</div>
 		{:else if !auth.user}
@@ -139,8 +139,7 @@
 				<a href="/login?next={encodeURIComponent('/m/more')}" class="underline">Sign in</a> to receive alarm notifications.
 			</div>
 		{:else if pushSubscribed}
-			<div class="text-[13px] text-[var(--color-ok)]">✓ Notifications enabled on this device.</div>
-			<div class="mt-1 text-[12px] text-[var(--color-muted)]">You'll get a push when any alarm fires.</div>
+			<div class="text-[13px] text-[var(--color-ok)]">✓ On for this device</div>
 			<a
 				href="/m/push-settings"
 				class="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/5 text-[12px] uppercase tracking-wider text-[var(--color-accent)]"
@@ -155,14 +154,12 @@
 			>{pushBusy ? 'disabling…' : 'disable notifications'}</button>
 		{:else}
 			<div class="text-[12px] text-[var(--color-default)] leading-relaxed">
-				Get a push notification on this device when any alarm fires.
+				Off for this device
 				{#if iosDev && !installed}
-					<br /><span class="text-[var(--color-warn)]">iOS requires the app to be installed to home screen first.</span>
-				{:else if androidDev && !installed}
-					<br /><span class="text-[var(--color-faint)]">Works in Chrome without installing — installation just adds a launcher icon.</span>
+					<br /><span class="text-[var(--color-warn)]">On an iPhone, install the app first.</span>
 				{/if}
 				{#if permission === 'denied'}
-					<br /><span class="text-[var(--color-fail)]">Notification permission was denied — re-enable it in your browser/OS settings, then try again.</span>
+					<br /><span class="text-[var(--color-fail)]">Allow notifications for this site in the browser's settings.</span>
 				{/if}
 			</div>
 			<button
@@ -203,21 +200,18 @@
 			{#if iosDev}
 				<!-- iOS Safari has no programmatic install API; the user
 				     must use the system share sheet manually. -->
-				Add Sentinel to your home screen for full-screen launch and
-				push notifications:<br />
-				<span class="text-[var(--color-muted)]">tap</span>
+				<span class="text-[var(--color-muted)]">Tap</span>
 				<span class="text-[var(--color-bright)]">Share</span>
 				<span class="text-[var(--color-muted)]">→</span>
 				<span class="text-[var(--color-bright)]">Add to Home Screen</span>.
 			{:else if promptReady}
 				<!-- Android Chrome / Edge / Samsung Internet — beforeinstallprompt
 				     was captured. Render a real one-tap install button. -->
-				Install Sentinel to your home screen for full-screen launch.
 				<button
 					type="button"
 					onclick={installNow}
 					disabled={installBusy}
-					class="mt-3 min-h-[44px] w-full rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[12px] uppercase tracking-wider text-[var(--color-accent)] disabled:opacity-50"
+					class="min-h-[44px] w-full rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[12px] uppercase tracking-wider text-[var(--color-accent)] disabled:opacity-50"
 					style="-webkit-tap-highlight-color: transparent;"
 				>{installBusy ? 'installing…' : 'install app'}</button>
 			{:else if androidDev}
@@ -233,8 +227,7 @@
 			{:else}
 				Open your browser's menu and choose
 				<span class="text-[var(--color-bright)]">Install</span> or
-				<span class="text-[var(--color-bright)]">Add to Home Screen</span>
-				for full-screen launch.
+				<span class="text-[var(--color-bright)]">Add to Home Screen</span>.
 			{/if}
 		</div>
 	</section>
@@ -249,7 +242,7 @@
 		style="-webkit-tap-highlight-color: transparent;"
 	>switch to desktop view</button>
 	<div class="mt-2 px-1 text-[12px] text-[var(--color-faint)]">
-		Stays in desktop view until cleared. Open <span class="num">?mobile=1</span> on any page to come back.
+		To come back, open any page with <span class="num">?mobile=1</span>.
 	</div>
 </section>
 
@@ -257,6 +250,5 @@
 	<div class="mb-2 text-[12px] uppercase tracking-[0.18em] text-[var(--color-muted)]">about</div>
 	<div class="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3 text-[12px] text-[var(--color-muted)]">
 		<div class="num" data-site-line>{dataSource ? `${siteName} · ${dataSource}` : siteName}</div>
-		<div class="num mt-1 text-[var(--color-faint)]">v0.1.0 · mobile</div>
 	</div>
 </section>

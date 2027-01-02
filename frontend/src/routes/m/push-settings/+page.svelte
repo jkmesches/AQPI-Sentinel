@@ -53,11 +53,7 @@
 </script>
 
 <header class="mb-3">
-	<h1 class="text-[18px] font-semibold tracking-wide text-[var(--color-bright)]">Push routing</h1>
-	<div class="mt-1 text-[12px] text-[var(--color-muted)] leading-snug">
-		Configure how each of your devices receives notifications. Filter by severity, match specific products, snooze with a delay, or set on-duty hours.
-	</div>
-</header>
+	<h1 class="text-[18px] font-semibold tracking-wide text-[var(--color-bright)]">Push routing</h1></header>
 
 {#if error}
 	<div class="mb-3 rounded-md border border-[var(--color-fail)]/40 bg-[var(--color-fail)]/10 px-3 py-2 text-[12px] text-[var(--color-fail)]">{error}</div>
@@ -87,7 +83,7 @@
 						<div class="num text-[14px] font-medium text-[var(--color-bright)]">{deviceLabel(s)}</div>
 						<div class="mt-0.5 text-[12px] text-[var(--color-muted)] num truncate">{summary(s)}</div>
 						{#if s.user_agent}
-							<div class="mt-0.5 text-[12px] text-[var(--color-faint)] num truncate">{s.user_agent}</div>
+							<div class="mt-0.5 text-[12px] text-[var(--color-muted)] num truncate">{s.user_agent}</div>
 						{/if}
 					</div>
 					<svg viewBox="0 0 24 24" width="14" height="14" class="mt-2 shrink-0 text-[var(--color-faint)]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

@@ -183,9 +183,7 @@
 			{/each}
 		</div>
 		<div class="mt-1 text-[12px] text-[var(--color-faint)] leading-relaxed">
-			<span class="text-[var(--color-bright)]">All</span> = warn-status + fail/error.
-			<span class="text-[var(--color-bright)]">Broken only</span> = fail/error only (skips "degraded" warnings).
-			<span class="text-[var(--color-bright)]">Long outages only</span> = fail/error that stays open past 30 min (auto-promoted to critical).
+			Broken only leaves out warnings. Long outages last over 30 min.
 		</div>
 	</section>
 
@@ -251,8 +249,7 @@
 		</details>
 
 		<div class="mt-1 text-[12px] text-[var(--color-faint)] leading-relaxed">
-			Selected chips above match notifications whose check ID, target, or title contains them. Empty selection = match everything.<br />
-			<span class="text-[var(--color-bright)]">Always included regardless of selection:</span> L0 connectivity + canary alarms (origin / website / TLS / stream canary).
+			With nothing selected, all alarms are sent. Connectivity alarms are always sent.
 		</div>
 	</section>
 
@@ -260,16 +257,12 @@
 	<section>
 		<div class="mb-1 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Delay before notify</div>
 		<div class="flex items-center gap-3">
-			<input type="number" min="0" max="60" step="1" bind:value={delayMin}
+			<input type="number" min="0" max="60" step="1" aria-label="delay in minutes" bind:value={delayMin}
 				class="w-20 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-2 text-[16px] num text-[var(--color-bright)] text-right" />
 			<span class="text-[12px] text-[var(--color-default)]">minutes</span>
 		</div>
 		<div class="mt-1 text-[12px] text-[var(--color-faint)] leading-relaxed">
-			Notifications wait this long before delivering. If the alarm
-			<span class="text-[var(--color-bright)]">self-resolves</span>
-			or is <span class="text-[var(--color-bright)]">acknowledged</span>
-			during the wait, the notification is dropped. Useful for
-			"page me only if it hasn't fixed itself in N minutes."
+			An alarm that clears or is acknowledged by then isn't sent.
 		</div>
 	</section>
 
@@ -300,20 +293,18 @@
 					</button>
 				{/each}
 			</div>
-			<div class="mt-2 flex items-center gap-2">
-				<input type="time" bind:value={twStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<input type="time" aria-label="on duty from" bind:value={twStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 				<span class="text-[var(--color-muted)]">→</span>
-				<input type="time" bind:value={twEnd}   class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+				<input type="time" aria-label="on duty until" bind:value={twEnd}  class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 				<button type="button" class="text-[12px] uppercase tracking-wider text-[var(--color-faint)] active:text-[var(--color-bright)]" onclick={() => { twStart = ''; twEnd = ''; }}>clear</button>
 			</div>
 			{#if kind === 'biweekly'}
 				<div class="mt-2 flex items-center gap-2">
 					<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Anchor</span>
-					<input type="date" bind:value={anchorDate} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+					<input type="date" aria-label="a date in an on-week" bind:value={anchorDate} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 				</div>
 			{/if}
-		{:else}
-			<div class="mt-1 text-[12px] text-[var(--color-faint)]">Always on duty. Notifications are not gated by time-of-day.</div>
 		{/if}
 	</section>
 

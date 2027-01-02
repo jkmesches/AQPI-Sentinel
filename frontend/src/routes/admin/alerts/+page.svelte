@@ -579,11 +579,7 @@
 </script>
 
 <div class="p-6 max-w-5xl">
-	<div class="label tracking-[0.18em] text-[var(--color-bright)] mb-1">ALERT ROUTING</div>
-	<div class="text-[12px] text-[var(--color-muted)] mb-4 leading-relaxed">
-		Decide who gets notified when an alarm fires, with what urgency, and through which channel.
-		Saved to DB; the running alarm engine hot-reloads on save (no restart needed).
-	</div>
+	<h1 class="label tracking-[0.18em] text-[var(--color-bright)] mb-4">ALERT ROUTING</h1>
 
 	<!-- SMTP is configured on a DIFFERENT page. Without this, an email
 	     recipient can be added, listed and wired into a plan while delivery is
@@ -591,11 +587,8 @@
 	{#if smtpMissing}
 		<div class="mb-4 rounded-sm border border-[var(--color-fail)]/50 bg-[var(--color-fail)]/10 px-3 py-2 text-[12px] leading-relaxed">
 			<span class="text-[var(--color-fail)] font-semibold">Email will not be delivered.</span>
-			{emailRecipients.length} recipient{emailRecipients.length === 1 ? ' has' : 's have'}
-			an email address, but no SMTP server is configured, so those notifications
-			go nowhere. Configure it on
-			<a href="/admin/email" class="underline decoration-dotted hover:text-[var(--color-bright)]">Email / SMTP</a>,
-			then use <em>test</em> next to a recipient to confirm delivery.
+			Set up a mail server on
+			<a href="/admin/email" class="underline decoration-dotted hover:text-[var(--color-bright)]">Email / SMTP</a>.
 		</div>
 	{/if}
 
@@ -607,10 +600,7 @@
 		<div class="mb-5 rounded-sm border border-[var(--color-ok)]/40 bg-[var(--color-ok)]/5 px-3 py-3">
 			<div class="label text-[var(--color-bright)] mb-1">START HERE</div>
 			<div class="text-[12px] text-[var(--color-muted)] mb-2 leading-relaxed">
-				Nobody is currently emailed when something breaks. Enter an address and
-				Sentinel will create the recipient and add it to every escalation plan's
-				first step — the part that is easy to miss, because a recipient on its own
-				notifies nobody.
+				Nobody is emailed when something breaks.
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
 				<input
@@ -629,16 +619,15 @@
 			</div>
 			{#if !smtpReady && smtpChecked}
 				<div class="mt-2 text-[12px] text-[var(--color-warn)]">
-					You will also need SMTP configured on
-					<a href="/admin/email" class="underline decoration-dotted">Email / SMTP</a>
-					before anything is delivered.
+					Set up a mail server on
+					<a href="/admin/email" class="underline decoration-dotted">Email / SMTP</a> too.
 				</div>
 			{/if}
 		</div>
 	{/if}
 
 	{#if !loading}
-		<div class="sticky top-0 z-10 -mx-6 px-6 py-2 mb-6 bg-[var(--color-surface)] border-b border-[var(--color-border)] flex items-center gap-3">
+		<div class="sticky top-0 z-10 -mx-6 px-6 py-2 mb-6 bg-[var(--color-surface)] border-b border-[var(--color-border)] flex flex-wrap items-center gap-3">
 			<button
 				class="border border-[var(--color-border-strong)] px-3 py-1.5 text-[12px] uppercase tracking-wider text-[var(--color-bright)] hover:bg-[var(--color-elevated)] disabled:opacity-50"
 				onclick={save} disabled={saving}
@@ -668,23 +657,21 @@
 
 	<!-- ============== RECIPIENTS ============== -->
 	<section class="mb-10">
-		<div class="label text-[var(--color-bright)] mb-1">RECIPIENTS</div>
-		<div class="text-[12px] text-[var(--color-muted)] mb-3 leading-relaxed">
-			Who gets notified. Each recipient is a name plus one or more delivery channels
-			(email addresses, a webhook URL, or the backend console log).
-		</div>
+		<div class="label text-[var(--color-bright)] mb-3">RECIPIENTS</div>
 
 		{#if receivers.length === 0}
 			<div class="text-[12px] text-[var(--color-faint)] italic mb-3">No recipients yet.</div>
 		{:else}
-			<table class="w-full text-[12px] mb-3">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="mb-3 max-w-full overflow-x-auto" tabindex="0" role="region" aria-label="Recipients">
+			<table class="w-full text-[12px]">
 				<thead class="text-[var(--color-muted)]">
 					<tr class="border-b border-[var(--color-border)]">
 						<th class="px-2 py-1 text-left">name</th>
 						<th class="px-2 py-1 text-left">channels</th>
 						<th class="px-2 py-1 text-left">groups</th>
 						<th class="px-2 py-1 text-left">template</th>
-						<th class="px-2 py-1"></th>
+						<td></td>
 					</tr>
 				</thead>
 				<tbody>
@@ -729,6 +716,7 @@
 					{/each}
 				</tbody>
 			</table>
+			</div>
 		{/if}
 
 		<button onclick={addReceiver} class="border border-[var(--color-border-strong)] px-3 py-1.5 text-[12px] uppercase tracking-wider text-[var(--color-default)] hover:bg-[var(--color-elevated)] hover:text-[var(--color-bright)]">+ add recipient</button>
@@ -780,7 +768,7 @@
 						<div class="flex-1">
 							{#if groupOptions.length === 0}
 								<div class="text-[12px] text-[var(--color-faint)] italic">
-									No groups defined yet. Create some at <a href="/admin/groups" class="underline">/admin/groups</a> — group members are paged automatically based on the group's notification schedule.
+									No <a href="/admin/groups" class="underline">groups</a> yet.
 								</div>
 							{:else}
 								<div class="flex flex-wrap gap-1">
@@ -794,9 +782,6 @@
 											{g.name}
 										</button>
 									{/each}
-								</div>
-								<div class="mt-1 text-[12px] text-[var(--color-faint)]">
-									Selected groups are expanded to their active members at dispatch time, respecting each group's notification schedule. If every selected group is off-duty the recipient is skipped entirely.
 								</div>
 							{/if}
 						</div>
@@ -812,7 +797,7 @@
 						<span class="w-24 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Console</span>
 						<label class="flex items-center gap-2 text-[12px] text-[var(--color-default)]">
 							<input type="checkbox" bind:checked={r.console} />
-							Also write to backend log (useful for debugging)
+							Write to the backend log
 						</label>
 					</label>
 
@@ -831,11 +816,7 @@
 
 	<!-- ============== ESCALATION PLANS ============== -->
 	<section class="mb-10">
-		<div class="label text-[var(--color-bright)] mb-1">ESCALATION PLANS</div>
-		<div class="text-[12px] text-[var(--color-muted)] mb-3 leading-relaxed">
-			A sequence of steps. Each step waits N (e.g. <span class="num">0m</span>, <span class="num">15m</span>, <span class="num">1h</span>),
-			then notifies the selected recipients. Used by routing rules below.
-		</div>
+		<div class="label text-[var(--color-bright)] mb-3">ESCALATION PLANS</div>
 
 		{#if policies.length === 0}
 			<div class="text-[12px] text-[var(--color-faint)] italic mb-3">No plans yet.</div>
@@ -843,10 +824,10 @@
 
 		{#each policies as p, i (i)}
 			<div class="border border-[var(--color-border)] bg-[var(--color-canvas)] p-4 mb-3">
-				<div class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 text-[12px] items-center mb-3">
+				<div class="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-4 sm:grid-cols-[7rem_minmax(0,1fr)] gap-y-3 text-[12px] items-center mb-3">
 					<label for="policy-name-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">name</label>
 					<input id="policy-name-{i}" bind:value={p.name} placeholder="standard"
-						class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-72" />
+						class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-72 max-w-full" />
 				</div>
 
 				<div class="space-y-2">
@@ -855,7 +836,7 @@
 							<div class="flex items-center gap-3 flex-wrap">
 								<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">step {j + 1}:</span>
 								<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">wait</span>
-								<input bind:value={s.delay} placeholder="0m"
+								<input bind:value={s.delay} placeholder="0m" title="for example 0m, 15m, or 1h" aria-label="wait before step {j + 1}"
 									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-20" />
 								<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">then notify</span>
 								{#if receivers.length === 0 && groupOptions.length === 0}
@@ -864,8 +845,8 @@
 									{#if receivers.length > 0}
 										<div class="flex flex-wrap gap-1">
 											{#each receivers as rec}
-												<label class="flex items-center gap-1 text-[12px] text-[var(--color-default)] border border-[var(--color-border)] px-2 py-0.5 cursor-pointer hover:bg-[var(--color-elevated)]">
-													<input type="checkbox" checked={s.receivers.includes(rec.name)} onchange={() => toggleStepReceiver(i, j, rec.name)} />
+												<label class="flex min-h-7 items-center gap-1 text-[12px] text-[var(--color-default)] border border-[var(--color-border)] px-2 py-0.5 cursor-pointer hover:bg-[var(--color-elevated)]">
+													<input type="checkbox" class="m-1.5" checked={s.receivers.includes(rec.name)} onchange={() => toggleStepReceiver(i, j, rec.name)} />
 													<span class="num">{rec.name || '(unnamed)'}</span>
 												</label>
 											{/each}
@@ -893,7 +874,6 @@
 											{g.name}
 										</button>
 									{/each}
-									<span class="text-[12px] text-[var(--color-faint)] ml-2">If a person is in BOTH a checked recipient and a checked group, they only get one notification.</span>
 								</div>
 							{/if}
 						</div>
@@ -914,37 +894,27 @@
 	<section class="mb-10">
 		<div class="label text-[var(--color-bright)] mb-1">ROUTING RULES</div>
 		<div class="text-[12px] text-[var(--color-muted)] mb-3 leading-relaxed">
-			First match wins. Each rule maps alarms (filtered by stage / check / target / status,
-			plus optional extra conditions) to an escalation plan. Leave a field blank to match
-			anything.
+			The first rule that matches is used.
 		</div>
 
 		<!-- Status vs severity cheat-sheet. The two columns align with
 		     three operational priorities: action / attention / informational.
 		     Reshaped in v0.1.2 so severity_floor cleanly distinguishes
 		     "degraded" from "broken." -->
-		<div class="border border-[var(--color-border)] bg-[var(--color-elevated)]/30 p-3 mb-4 text-[12px] leading-relaxed">
-			<div class="text-[var(--color-bright)] uppercase tracking-wider text-[12px] mb-1">Status vs severity</div>
-			<div class="text-[var(--color-muted)] mb-2">
-				The <span class="text-[var(--color-bright)] num">status</span> dropdown matches the raw check signal (5 values).
-				The <span class="text-[var(--color-bright)] num">severity floor</span> matches the rolled-up alarm level (3 values).
-			</div>
-			<table class="num text-[12px]">
+		<details class="border border-[var(--color-border)] bg-[var(--color-elevated)]/30 p-3 mb-4 text-[12px] leading-relaxed">
+			<summary class="min-h-6 cursor-pointertext-[var(--color-bright)] uppercase tracking-wider text-[12px]">Status and severity</summary>
+			<table class="num mt-2 text-[12px]">
 				<thead>
 					<tr class="text-[var(--color-faint)]"><th class="text-left pr-4 pb-0.5">check status</th><th class="text-left pr-4 pb-0.5">opens at severity</th><th class="text-left pb-0.5">priority</th></tr>
 				</thead>
 				<tbody class="text-[var(--color-default)]">
-					<tr><td class="pr-4">warn</td><td class="pr-4">info</td><td><span class="text-[var(--color-warn)]">requires attention</span> · degraded but not broken</td></tr>
-					<tr><td class="pr-4">fail</td><td class="pr-4">warn → <span class="text-[var(--color-bright)]">critical</span></td><td><span class="text-[var(--color-fail)]">requires action</span> · broken, auto-promotes after 30 min</td></tr>
-					<tr><td class="pr-4">error</td><td class="pr-4">warn → <span class="text-[var(--color-bright)]">critical</span></td><td><span class="text-[var(--color-fail)]">requires action</span> · check crashed (transport / parse) — usually upstream is unreachable</td></tr>
+					<tr><td class="pr-4">warn</td><td class="pr-4">info</td><td><span class="text-[var(--color-warn)]">degraded</span></td></tr>
+					<tr><td class="pr-4">fail</td><td class="pr-4">warn → <span class="text-[var(--color-bright)]">critical</span></td><td><span class="text-[var(--color-fail)]">broken</span>, critical after 30 min</td></tr>
+					<tr><td class="pr-4">error</td><td class="pr-4">warn → <span class="text-[var(--color-bright)]">critical</span></td><td><span class="text-[var(--color-fail)]">check couldn't run</span>, critical after 30 min</td></tr>
 					<tr><td class="pr-4 text-[var(--color-faint)]">pass / skip</td><td class="pr-4 text-[var(--color-faint)]">—</td><td class="text-[var(--color-faint)]">no alarm opens</td></tr>
 				</tbody>
 			</table>
-			<div class="text-[var(--color-muted)] mt-2">
-				Pick a <span class="num">severity floor</span> that matches the tier you want to be paged on:
-				<span class="num">info</span> = everything, <span class="num">warn</span> = broken only (fail / error), <span class="num">critical</span> = long-running outages (broken &gt; 30 min).
-			</div>
-		</div>
+		</details>
 
 		{#if routes.length === 0}
 			<div class="text-[12px] text-[var(--color-faint)] italic mb-3">No rules yet.</div>
@@ -955,11 +925,11 @@
 				<!-- MATCH -->
 				<div class="mb-3">
 					<div class="text-[12px] uppercase tracking-wider text-[var(--color-faint)] mb-2">Match alarms where</div>
-					<div class="grid grid-cols-2 gap-3 text-[12px]">
+					<div class="grid grid-cols-[minmax(0,1fr)] gap-3 text-[12px] sm:grid-cols-[repeat(2,minmax(0,1fr))]">
 						<label class="flex items-center gap-2">
 							<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] w-14">stage</span>
 							<select value={r.match.stage ?? ''} onchange={(e) => setMatch(i, 'stage', (e.target as HTMLSelectElement).value)}
-								class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num flex-1">
+								class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num min-w-0 flex-1">
 								<option value="">(any)</option>
 								{#each STAGES as s}<option value={s}>{stageLabel(s)} ({stageTechCode(s)})</option>{/each}
 							</select>
@@ -967,7 +937,7 @@
 						<label class="flex items-center gap-2">
 							<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] w-14">status</span>
 							<select value={r.match.status_at_open ?? ''} onchange={(e) => setMatch(i, 'status_at_open', (e.target as HTMLSelectElement).value)}
-								class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num flex-1">
+								class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num min-w-0 flex-1">
 								<option value="">(any)</option>
 								{#each STATUSES as s}<option value={s}>{s}</option>{/each}
 							</select>
@@ -976,7 +946,7 @@
 							<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] w-14">check</span>
 							{#if checkIds.length > 0}
 								<select value={r.match.check_id ?? ''} onchange={(e) => setMatch(i, 'check_id', (e.target as HTMLSelectElement).value)}
-									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num flex-1">
+									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num min-w-0 flex-1">
 									<option value="">(any)</option>
 									{#each checkIds as cid}
 										<option value={cid}>{cid}</option>
@@ -991,7 +961,7 @@
 							<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] w-14">target</span>
 							{#if targets.length > 0}
 								<select value={r.match.target ?? ''} onchange={(e) => setMatch(i, 'target', (e.target as HTMLSelectElement).value)}
-									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num flex-1">
+									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num min-w-0 flex-1">
 									<option value="">(any)</option>
 									{#each targets as t}
 										<option value={t}>{t}</option>
@@ -1028,6 +998,7 @@
 								     for the rare case the user wants to match a
 								     field outside the named options. -->
 								<select
+									aria-label="field to match"
 									value={pickedKey}
 									onchange={(e) => (pendingMatcherKey[i] = (e.target as HTMLSelectElement).value)}
 									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-40"
@@ -1048,6 +1019,7 @@
 								<span class="text-[var(--color-faint)]">=</span>
 								{#if valueOpts.length > 0}
 									<select
+										aria-label="value to match"
 										value={pendingMatcherVal[i] ?? ''}
 										onchange={(e) => (pendingMatcherVal[i] = (e.target as HTMLSelectElement).value)}
 										class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-40"
@@ -1086,12 +1058,11 @@
 						{r.showWhen ? '▾' : '▸'} extra conditions {hasAnyCondition(r.when) ? '(set)' : '(optional)'}
 					</button>
 					{#if r.showWhen}
-						<div class="mt-2 pl-4 border-l border-[var(--color-border)] grid grid-cols-[10rem_1fr] gap-x-4 gap-y-2 text-[12px] items-center">
+						<div class="mt-2 pl-4 border-l border-[var(--color-border)] grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-2 sm:grid-cols-[10rem_minmax(0,1fr)] text-[12px] items-center">
 							<label for="route-tod-in-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">time of day in</label>
 							<div class="flex items-center gap-2">
 								<input id="route-tod-in-{i}" bind:value={r.when.time_of_day_in} placeholder="09:00-17:00"
 									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-40" />
-								<span class="text-[12px] text-[var(--color-faint)]">interpreted in the timezone below</span>
 							</div>
 
 							<label for="route-tod-not-in-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">time of day not in</label>
@@ -1101,14 +1072,14 @@
 							<label for="route-tz-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">timezone</label>
 							<div class="flex items-center gap-2">
 								<input id="route-tz-{i}" bind:value={r.when.timezone} placeholder="UTC"
+									title="an IANA name, such as America/Los_Angeles"
 									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-40" />
-								<span class="text-[12px] text-[var(--color-faint)]">IANA name (e.g. <span class="num">UTC</span>, <span class="num">America/Los_Angeles</span>). Default = UTC.</span>
 							</div>
 
 							<span class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">weekdays only</span>
 							<label class="flex items-center gap-2 text-[12px] text-[var(--color-default)]">
 								<input type="checkbox" bind:checked={r.when.weekday_only} />
-								Mon–Fri only (skip weekends)
+								Mon–Fri
 							</label>
 
 							<label for="route-duration-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">min duration (min)</label>
@@ -1120,7 +1091,7 @@
 								class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-24" />
 
 							<label for="route-metric-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">metric above</label>
-							<div class="flex items-center gap-2">
+							<div class="flex flex-wrap items-center gap-2">
 								<input id="route-metric-{i}" bind:value={r.when.metric_above_name} placeholder="metric name"
 									class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-40" />
 								<span class="text-[var(--color-faint)]">&gt;</span>
@@ -1135,10 +1106,10 @@
 				<!-- THEN -->
 				<div class="border-t border-[var(--color-border)] pt-3">
 					<div class="text-[12px] uppercase tracking-wider text-[var(--color-faint)] mb-2">Then</div>
-					<div class="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-3 text-[12px] items-center">
+					<div class="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-3 sm:grid-cols-[10rem_minmax(0,1fr)] text-[12px] items-center">
 						<label for="route-plan-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">send via plan</label>
 						<select id="route-plan-{i}" bind:value={r.policy}
-							class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-72">
+							class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1 text-[12px] num w-72 max-w-full">
 							<option value="">— pick a plan —</option>
 							{#each policies as p}<option value={p.name}>{p.name || '(unnamed)'}</option>{/each}
 						</select>
@@ -1162,7 +1133,7 @@
 						<span id="route-group-by-{i}" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px] self-start pt-1">group by</span>
 						<div class="flex flex-wrap gap-2" role="group" aria-labelledby="route-group-by-{i}">
 							{#each GROUP_BY_KEYS as k}
-								<label class="flex items-center gap-1 text-[12px] text-[var(--color-default)] border border-[var(--color-border)] px-2 py-0.5 cursor-pointer hover:bg-[var(--color-elevated)]">
+								<label class="flex min-h-7 items-center gap-1 text-[12px] text-[var(--color-default)] border border-[var(--color-border)] px-2 py-0.5 cursor-pointer hover:bg-[var(--color-elevated)]">
 									<input type="checkbox" checked={r.group_by.includes(k)} onchange={() => toggleGroupBy(i, k)} />
 									<span class="num">{k}</span>
 								</label>
@@ -1176,7 +1147,7 @@
 					<button onclick={() => sendTest(i)} disabled={r.testBusy || !r.policy}
 						class="border border-[var(--color-border-strong)] px-3 py-1.5 text-[12px] uppercase tracking-wider text-[var(--color-default)] hover:bg-[var(--color-elevated)] hover:text-[var(--color-bright)] disabled:opacity-50"
 					>{r.testBusy ? 'sending…' : 'send test alert'}</button>
-					<span class="text-[12px] text-[var(--color-faint)]">(uses currently-saved config)</span>
+					<span class="text-[12px] text-[var(--color-faint)]">uses the saved rules</span>
 					<button onclick={() => delRoute(i)} class="ml-auto text-[12px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-fail)]">delete rule</button>
 				</div>
 

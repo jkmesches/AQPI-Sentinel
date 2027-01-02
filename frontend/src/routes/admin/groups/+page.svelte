@@ -266,12 +266,7 @@
 
 <div class="flex h-full flex-col">
 	<header class="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-3">
-		<div class="flex items-baseline gap-3">
-			<span class="label tracking-[0.18em] text-[var(--color-bright)]">GROUPS</span>
-			<span class="text-[12px] text-[var(--color-faint)]">
-				Bundle users + a notification schedule. Used by alert routing to gate dispatch by time-of-day, weekday, or biweekly cadence.
-			</span>
-		</div>
+		<h1 class="label tracking-[0.18em] text-[var(--color-bright)]">GROUPS</h1>
 		<button
 			class="border border-[var(--color-ok)] bg-[var(--color-ok)]/15 px-3 py-1 text-[12px] uppercase tracking-wider text-[var(--color-bright)] hover:bg-[var(--color-ok)]/25"
 			onclick={newGroup}
@@ -283,9 +278,9 @@
 	{#if loading}
 		<div class="px-5 py-6 text-[12px] text-[var(--color-muted)]">loading…</div>
 	{:else}
-		<div class="flex flex-1 overflow-hidden">
-			<!-- Sidebar list -->
-			<aside class="w-56 shrink-0 overflow-y-auto border-r border-[var(--color-border)] bg-[var(--color-canvas)]/40">
+		<div class="flex flex-1 flex-col md:flex-row md:overflow-hidden">
+			<!-- The list, above the editor on a phone -->
+			<aside aria-label="Groups" class="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-canvas)]/40 md:w-56 md:overflow-y-auto md:border-b-0 md:border-r">
 				<ul>
 					{#each groups as g}
 						<li>
@@ -308,17 +303,17 @@
 			</aside>
 
 			<!-- Editor -->
-			<main class="flex-1 overflow-y-auto px-6 py-5 text-[12px]">
+			<div class="min-w-0 flex-1 px-6 py-5 text-[12px] md:overflow-y-auto">
 				<div class="max-w-2xl space-y-5">
 					<!-- Identity -->
 					<section class="space-y-2">
 						<div class="flex items-center gap-3">
-							<label class="flex flex-1 items-center gap-2">
+							<label class="flex min-w-0 flex-1 items-center gap-2">
 								<span class="w-24 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Name</span>
 								<input
 									type="text"
 									bind:value={draft.name}
-									class="flex-1 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num text-[var(--color-bright)]"
+									class="min-w-0 flex-1 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num text-[var(--color-bright)]"
 								/>
 							</label>
 						</div>
@@ -327,7 +322,7 @@
 							<input
 								type="text"
 								bind:value={draft.description}
-								class="flex-1 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] text-[var(--color-default)]"
+								class="min-w-0 flex-1 border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] text-[var(--color-default)]"
 							/>
 						</label>
 						<label class="flex items-center gap-2">
@@ -389,7 +384,7 @@
 								<button class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-bright)]" onclick={addTimeWindow}>+ add</button>
 							</div>
 							{#if draft.time_windows.length === 0}
-								<div class="text-[12px] text-[var(--color-faint)] italic">No time windows = active the whole day on matching weekdays.</div>
+								<div class="text-[12px] text-[var(--color-faint)] italic">All day</div>
 							{:else}
 								<ul class="space-y-1">
 									{#each draft.time_windows as w, i}
@@ -406,15 +401,12 @@
 
 						{#if draft.kind === 'biweekly'}
 							<section>
-								<div class="mb-1 text-[12px] uppercase tracking-[0.14em] text-[var(--color-muted)]">Anchor date (defines on-weeks)</div>
+								<div class="mb-1 text-[12px] uppercase tracking-[0.14em] text-[var(--color-muted)]">A date in an on-week</div>
 								<input
 									type="date"
 									bind:value={draft.anchor_date}
 									class="border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num text-[var(--color-bright)]"
 								/>
-								<div class="mt-1 text-[12px] text-[var(--color-faint)]">
-									On-weeks: the week containing the anchor date, and every other week after. Adjust to align with an existing rotation.
-								</div>
 							</section>
 						{/if}
 					{/if}
@@ -426,7 +418,7 @@
 							<button class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-bright)]" onclick={addDowntime}>+ add</button>
 						</div>
 						{#if draft.downtime.length === 0}
-							<div class="text-[12px] text-[var(--color-faint)] italic">Suppress notifications during specific date ranges (vacations, maintenance).</div>
+							<div class="text-[12px] text-[var(--color-faint)] italic">None</div>
 						{:else}
 							<ul class="space-y-1">
 								{#each draft.downtime as d, i}
@@ -448,9 +440,7 @@
 							<button class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-bright)]" onclick={addRecurringDowntime}>+ add</button>
 						</div>
 						{#if draft.recurring_downtime.length === 0}
-							<div class="text-[12px] text-[var(--color-faint)] italic">
-								Quiet hours that repeat each week. E.g. nightly 22:00 → 06:00, weekends only, or weekday lunch.
-							</div>
+							<div class="text-[12px] text-[var(--color-faint)] italic">None</div>
 						{:else}
 							<ul class="space-y-2">
 								{#each draft.recurring_downtime as r, i}
@@ -520,7 +510,7 @@
 							<button class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-bright)]" onclick={preview}>refresh preview →</button>
 						</div>
 						{#if previewWindows.length === 0}
-							<div class="text-[12px] text-[var(--color-faint)] italic">Click "refresh preview" to see the next 5 on-windows.</div>
+							<div class="text-[12px] text-[var(--color-faint)] italic">Not loaded</div>
 						{:else}
 							<div class="text-[12px] num text-[var(--color-muted)]">
 								Active now? <span class={previewActiveNow ? 'text-[var(--color-ok)]' : 'text-[var(--color-fail)]'}>{previewActiveNow ? 'yes' : 'no'}</span>
@@ -552,7 +542,7 @@
 						</div>
 					</section>
 				</div>
-			</main>
+			</div>
 		</div>
 	{/if}
 </div>

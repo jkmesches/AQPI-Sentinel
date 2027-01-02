@@ -90,10 +90,7 @@
 </script>
 
 <div class="p-6 max-w-2xl">
-	<div class="label tracking-[0.18em] text-[var(--color-bright)] mb-1">EMAIL / SMTP</div>
-	<div class="text-[12px] text-[var(--color-muted)] mb-6">
-		Outbound mail config. Used by the alarm engine to send notifications when alerts fire.
-	</div>
+	<h1 class="label tracking-[0.18em] text-[var(--color-bright)] mb-6">EMAIL / SMTP</h1>
 
 	{#if banner}
 		<div
@@ -108,7 +105,7 @@
 	{#if loading}
 		<div class="text-[12px] text-[var(--color-muted)]">loading…</div>
 	{:else}
-		<div class="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-3 text-[12px] items-center">
+		<div class="grid grid-cols-[7rem_minmax(0,1fr)] sm:grid-cols-[10rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-[12px] items-center">
 			<label for="smtp-host" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">SMTP host</label>
 			<input id="smtp-host" bind:value={v.host} class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num" placeholder="smtp.gmail.com" />
 
@@ -129,7 +126,7 @@
 
 			<span id="smtp-encryption" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">encryption</span>
 			<div
-				class="flex items-center gap-4 text-[12px] text-[var(--color-default)]"
+				class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-[var(--color-default)]"
 				role="radiogroup"
 				aria-labelledby="smtp-encryption"
 			>
@@ -164,13 +161,14 @@
 		<div class="mt-8 border-t border-[var(--color-border)] pt-6">
 			<div class="label text-[var(--color-bright)] mb-1">SEND TEST EMAIL</div>
 			<div class="text-[12px] text-[var(--color-muted)] mb-3">
-				Uses the saved config (not the form values). Save first if you've changed something.
+				Uses the saved settings.
 			</div>
-			<div class="flex items-center gap-3">
+			<div class="flex flex-wrap items-center gap-3">
 				<input
+					aria-label="address for the test email"
 					bind:value={testTo}
 					placeholder="recipient@example.com"
-					class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num w-72"
+					class="border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num w-72 max-w-full"
 				/>
 				<button
 					class="border border-[var(--color-border-strong)] px-3 py-1.5 text-[12px] uppercase tracking-wider text-[var(--color-default)] hover:bg-[var(--color-elevated)] hover:text-[var(--color-bright)] disabled:opacity-50"

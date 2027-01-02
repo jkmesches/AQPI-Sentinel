@@ -253,9 +253,7 @@
 			class="border-b border-[var(--color-border)] bg-[var(--color-warn-bg,transparent)] px-4 py-1.5 text-[12px] text-[var(--color-warn)]"
 		>
 			Showing the newest {rows.length.toLocaleString()} of
-			{totalMatching.toLocaleString()} matching runs — the older
-			{(totalMatching - rows.length).toLocaleString()} are not on this page.
-			Narrow the window, or filter by status, to see them.
+			{totalMatching.toLocaleString()} runs. Narrow the window to see the rest.
 		</div>
 	{/if}
 

@@ -216,11 +216,7 @@
 				{/each}
 			</div>
 			<div class="mt-1 text-[12px] text-[var(--color-faint)] leading-relaxed">
-				<span class="text-[var(--color-bright)]">Broken only</span> skips warnings about
-				degraded-but-not-broken state (e.g. transient image-quality glitches,
-				upstream pipeline hiccups, near-expiry TLS).
-				<span class="text-[var(--color-bright)]">Long outages</span> waits 30 minutes
-				before paging — anything that fixes itself quickly stays quiet.
+				Broken only leaves out warnings. Long outages last over 30 min.
 			</div>
 		</section>
 
@@ -228,7 +224,7 @@
 		<section>
 			<div class="mb-1 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Notify me about</div>
 			<div class="text-[12px] text-[var(--color-faint)] mb-2 leading-snug">
-				Pick any combination. Empty = receive every notification. Patterns match the alarm's check ID, target, or title.
+				With nothing selected, all alarms are sent.
 			</div>
 
 			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-1">Radars</div>
@@ -293,9 +289,7 @@
 				<span class="text-[13px] text-[var(--color-default)]">minutes</span>
 			</div>
 			<div class="mt-1 text-[12px] text-[var(--color-faint)] leading-relaxed">
-				Notifications wait this long before delivering. If the
-				alarm self-resolves or is acknowledged during the wait,
-				the notification is dropped.
+				An alarm that clears or is acknowledged by then isn't sent.
 			</div>
 		</section>
 
@@ -326,15 +320,15 @@
 				</div>
 				<div class="mt-3 flex items-center gap-2 flex-wrap">
 					<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Time window</span>
-					<input type="time" bind:value={twStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+					<input type="time" aria-label="on duty from" bind:value={twStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 					<span class="text-[var(--color-muted)]">→</span>
-					<input type="time" bind:value={twEnd} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
-					<button type="button" class="text-[12px] uppercase tracking-wider text-[var(--color-faint)] active:text-[var(--color-bright)]" onclick={() => { twStart = ''; twEnd = ''; }}>clear</button>
+					<input type="time" aria-label="on duty until" bind:value={twEnd} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+					<button type="button" class="min-h-9 px-2 text-[12px] uppercase tracking-wider text-[var(--color-faint)] active:text-[var(--color-bright)]" onclick={() => { twStart = ''; twEnd = ''; }}>clear</button>
 				</div>
 				{#if kind === 'biweekly'}
 					<div class="mt-3 flex items-center gap-2 flex-wrap">
 						<span class="text-[12px] uppercase tracking-wider text-[var(--color-muted)]">Anchor date</span>
-						<input type="date" bind:value={anchorDate} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+						<input type="date" aria-label="a date in an on-week" bind:value={anchorDate} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 					</div>
 				{/if}
 			{:else}
@@ -350,9 +344,9 @@
 			</label>
 			{#if rdtEnabled}
 				<div class="mt-2 flex items-center gap-2 flex-wrap">
-					<input type="time" bind:value={rdtStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+					<input type="time" aria-label="quiet from" bind:value={rdtStart} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 					<span class="text-[var(--color-muted)]">→</span>
-					<input type="time" bind:value={rdtEnd} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
+					<input type="time" aria-label="quiet until" bind:value={rdtEnd} class="rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1.5 text-[16px] num text-[var(--color-bright)]" />
 					<span class="text-[12px] text-[var(--color-faint)] num">
 						{#if rdtStart && rdtEnd}
 							{rdtStart > rdtEnd ? 'overnight' : 'same day'}
@@ -367,9 +361,6 @@
 							{w.label}
 						</button>
 					{/each}
-				</div>
-				<div class="mt-1 text-[12px] text-[var(--color-faint)]">
-					Notifications are suppressed during this window on the selected days.
 				</div>
 			{:else}
 				<div class="text-[12px] text-[var(--color-faint)]">No recurring quiet hours.</div>

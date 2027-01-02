@@ -73,7 +73,7 @@
 			<div>
 				Built by
 				<a
-					class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+					class="inline-flex min-h-11 items-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
 					href="https://github.com/jkmesches"
 					target="_blank"
 					rel="noopener"
@@ -94,14 +94,14 @@
 				>FAQ</a>
 				<span>·</span>
 				<a
-					class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+					class="inline-flex min-h-11 items-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
 					href="https://jkmesches.github.io/AQPI-Sentinel/"
 					target="_blank"
 					rel="noopener"
 				>documentation</a>
 				<span>·</span>
 				<a
-					class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+					class="inline-flex min-h-11 min-w-11 items-center justify-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
 					href="/api/docs"
 					target="_blank"
 					rel="noopener"
@@ -109,7 +109,7 @@
 				{#if hasRadarca}
 					<span>·</span>
 					<a
-						class="text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
+						class="inline-flex min-h-11 items-center text-[var(--color-muted)] active:text-[var(--color-bright)] underline-offset-2 hover:underline"
 						href="https://radarca.engr.colostate.edu"
 						target="_blank"
 						rel="noopener"

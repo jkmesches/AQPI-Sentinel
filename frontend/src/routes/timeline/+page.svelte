@@ -934,9 +934,6 @@
 				{t.label}
 			</button>
 		{/each}
-		<span class="ml-3 mb-1.5 hidden min-w-0 truncate text-[12px] text-[var(--color-faint)] md:inline">
-			{tabCfg.desc}
-		</span>
 	</nav>
 
 	<header class="flex flex-wrap items-center gap-4 border-b border-[var(--color-border)] px-4 py-2 text-[12px]">
@@ -1207,14 +1204,13 @@
 						load older ({cfg.label} × {cfg.pageLimit})
 					</button>
 				{:else if buckets.length >= MAX_BUCKETS}
-					<span class="text-[var(--color-faint)]">cap reached ({MAX_BUCKETS} rows) — pick a coarser grain</span>
+					<span class="text-[var(--color-faint)]">{MAX_BUCKETS} rows is the most shown, so pick a coarser grain</span>
 				{:else if oldestAvailable}
 					<!-- Say what actually happened. Rows beyond this point were
 					     offloaded to cold storage by the retention sweep, not
 					     never recorded — "end of data" implied the latter. -->
 					<span class="text-[var(--color-faint)]">
-						beginning of retained history ({oldestAvailable.slice(0, 10)}) — anything older was
-						offloaded to cold storage and can be restored (see MAINTENANCE.md)
+						older than {oldestAvailable.slice(0, 10)} is in cold storage
 					</span>
 				{:else}
 					<span>end of data</span>
@@ -1403,7 +1399,7 @@
 							{/if}
 
 							{#if v.urls.length}
-								<div class="mt-3 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">upstream calls (click to open)</div>
+								<div class="mt-3 text-[12px] uppercase tracking-wider text-[var(--color-muted)]">upstream calls</div>
 								<ul class="mt-1 space-y-1 text-[12px] num">
 									{#each v.urls as u}
 										<li class="flex items-start gap-2">

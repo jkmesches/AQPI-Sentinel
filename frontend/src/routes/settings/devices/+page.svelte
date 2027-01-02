@@ -43,18 +43,17 @@
 	}
 </script>
 
-<div class="flex h-full">
-	<!-- Device list -->
-	<aside class="w-64 shrink-0 overflow-y-auto border-r border-[var(--color-border)] bg-[var(--color-canvas)]/40">
+<div class="flex h-full flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+	<!-- The devices, above the editor on a phone -->
+	<aside aria-label="Your devices" class="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-canvas)]/40 md:w-64 md:overflow-y-auto md:border-b-0 md:border-r">
 		<header class="px-4 py-3 border-b border-[var(--color-border)]">
-			<div class="text-[12px] uppercase tracking-[0.18em] text-[var(--color-muted)]">Push routing</div>
-			<div class="text-[12px] text-[var(--color-default)] mt-0.5">Your subscribed devices</div>
+			<div class="text-[12px] uppercase tracking-[0.18em] text-[var(--color-muted)]">My devices</div>
 		</header>
 		{#if loading}
 			<div class="px-4 py-3 text-[12px] text-[var(--color-muted)]">loading…</div>
 		{:else if subscriptions.length === 0}
 			<div class="px-4 py-3 text-[12px] text-[var(--color-faint)] italic">
-				No subscribed devices. Open Sentinel on a phone and enable push from the More tab — iOS requires installing to home screen first; Android Chrome works without installing.
+				None yet. Turn on notifications under More on your phone.
 			</div>
 		{:else}
 			<ul>
@@ -66,7 +65,7 @@
 						>
 							<div class="min-w-0 flex-1">
 								<div class="num font-medium text-[var(--color-bright)]">{deviceLabel(s)}</div>
-								<div class="text-[12px] text-[var(--color-faint)] truncate">{s.user_agent ?? ''}</div>
+								<div class="text-[12px] text-[var(--color-muted)] truncate">{s.user_agent ?? ''}</div>
 							</div>
 						</button>
 					</li>
@@ -76,7 +75,7 @@
 	</aside>
 
 	<!-- Editor -->
-	<main class="flex-1 overflow-y-auto px-6 py-5">
+	<div class="min-w-0 flex-1 px-6 py-5 md:overflow-y-auto">
 		{#if error}
 			<div class="mb-3 border border-[var(--color-fail)]/40 bg-[var(--color-fail)]/10 px-3 py-2 text-[12px] text-[var(--color-fail)]">{error}</div>
 		{/if}
@@ -91,5 +90,5 @@
 		{:else if !loading}
 			<div class="text-[12px] text-[var(--color-muted)] italic">No device selected.</div>
 		{/if}
-	</main>
+	</div>
 </div>

@@ -204,10 +204,7 @@
 </script>
 
 <div class="p-6 max-w-5xl">
-	<div class="label tracking-[0.18em] text-[var(--color-bright)] mb-1">USERS</div>
-	<div class="text-[12px] text-[var(--color-muted)] mb-6">
-		Manage who can sign in and ack alarms / change settings.
-	</div>
+	<h1 class="label tracking-[0.18em] text-[var(--color-bright)] mb-6">USERS</h1>
 
 	{#if error}
 		<div class="mb-4 border border-[var(--color-fail)]/40 bg-[var(--color-fail)]/10 px-3 py-2 text-[12px] text-[var(--color-fail)]">{error}</div>
@@ -222,13 +219,12 @@
 				: 'border-[var(--color-warn)]/40 bg-[var(--color-warn)]/10'} px-3 py-2 text-[12px]">
 			{#if r.emailStatus === 'sent'}
 				<div class="text-[var(--color-ok)] mb-1 uppercase tracking-wider text-[12px]">invite email sent to {r.email}</div>
-				<div class="text-[12px] text-[var(--color-muted)]">Link below is a backup in case they don't receive the email. Expires in 72h.</div>
+				<div class="text-[12px] text-[var(--color-muted)]">The same link, which expires in 72 h:</div>
 			{:else if r.emailStatus === 'failed'}
-				<div class="text-[var(--color-fail)] mb-1 uppercase tracking-wider text-[12px]">email send failed — copy the link instead</div>
+				<div class="text-[var(--color-fail)] mb-1 uppercase tracking-wider text-[12px]">email failed, so send this link</div>
 				<div class="text-[12px] text-[var(--color-muted)] mb-1">{r.emailError ?? 'unknown error'}</div>
 			{:else if r.emailStatus === 'no_smtp'}
-				<div class="text-[var(--color-warn)] mb-1 uppercase tracking-wider text-[12px]">SMTP not configured — share this link manually</div>
-				<div class="text-[12px] text-[var(--color-muted)] mb-1">Set it up at <a href="/admin/email" class="underline">Email / SMTP</a> so future invites can be emailed automatically.</div>
+				<div class="text-[var(--color-warn)] mb-1 uppercase tracking-wider text-[12px]"><a href="/admin/email" class="underline">email</a> is not set up, so send this link</div>
 			{:else}
 				<div class="text-[var(--color-bright)] mb-1 uppercase tracking-wider text-[12px]">share this link with {r.email}</div>
 			{/if}
@@ -239,7 +235,9 @@
 	{#if loading}
 		<div class="text-[12px] text-[var(--color-muted)]">loading…</div>
 	{:else}
-		<table class="w-full text-[12px] mb-6">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="mb-6 overflow-x-auto" tabindex="0" role="region" aria-label="Users">
+		<table class="w-full text-[12px]">
 			<thead class="text-[var(--color-muted)]">
 				<tr class="border-b border-[var(--color-border)]">
 					<th class="px-2 py-1 text-left">email</th>
@@ -248,7 +246,7 @@
 					<th class="px-2 py-1 text-left">groups</th>
 					<th class="px-2 py-1 text-left">last login</th>
 					<th class="px-2 py-1 text-left">status</th>
-					<th class="px-2 py-1"></th>
+					<td></td>
 				</tr>
 			</thead>
 			<tbody>
@@ -261,6 +259,7 @@
 						</td>
 						<td class="px-2 py-1">
 							<select
+								aria-label="role of {u.email}"
 								class="bg-[var(--color-canvas)] border border-[var(--color-border-control)] text-[12px] px-1 py-0.5 num"
 								value={u.role}
 								onchange={(e) => setRole(u, (e.currentTarget as HTMLSelectElement).value as 'admin' | 'user')}
@@ -321,11 +320,12 @@
 				{/each}
 			</tbody>
 		</table>
+		</div>
 	{/if}
 
 	<form class="border border-[var(--color-border)] bg-[var(--color-canvas)] p-4" onsubmit={invite}>
 		<div class="label text-[var(--color-bright)] mb-3">INVITE USER</div>
-		<div class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 text-[12px] items-center">
+		<div class="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-[12px] items-center">
 			<label for="invite-email" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">email</label>
 			<input id="invite-email" bind:value={newEmail} type="email" required class="border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2 py-1 text-[12px] num" />
 
@@ -340,7 +340,7 @@
 
 			<span id="invite-groups" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">groups</span>
 			{#if allGroups.length === 0}
-				<span class="text-[12px] text-[var(--color-faint)] italic">No groups defined yet. Create some at <a href="/admin/groups" class="underline">/admin/groups</a> to assign new users to them.</span>
+				<span class="text-[12px] text-[var(--color-faint)] italic">No <a href="/admin/groups" class="underline">groups</a> yet.</span>
 			{:else}
 				<div class="flex flex-wrap gap-1" role="group" aria-labelledby="invite-groups">
 					{#each allGroups as g}
@@ -361,7 +361,7 @@
 			<span class="text-[var(--color-muted)] uppercase tracking-wider text-[12px]">send email</span>
 			<label class="flex items-center gap-2 text-[12px] text-[var(--color-default)]">
 				<input type="checkbox" bind:checked={newSendEmail} />
-				Email the reset link to the user (requires <a href="/admin/email" class="underline">SMTP</a>)
+				Email the link (needs <a href="/admin/email" class="underline">SMTP</a>)
 			</label>
 		</div>
 		<div class="mt-4">

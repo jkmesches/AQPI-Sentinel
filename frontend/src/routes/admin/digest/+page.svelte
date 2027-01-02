@@ -334,13 +334,9 @@
 </script>
 
 <div class="p-4 max-w-3xl">
-	<h1 class="text-[13px] uppercase tracking-[0.18em] text-[var(--color-bright)] mb-1">
+	<h1 class="text-[13px] uppercase tracking-[0.18em] text-[var(--color-bright)] mb-4">
 		Daily report
 	</h1>
-	<div class="text-[12px] text-[var(--color-muted)] mb-4">
-		One email each morning covering the previous 24 hours, with a row for every
-		radar and product and a link to the checks behind each one.
-	</div>
 
 	{#if banner}
 		<div
@@ -372,11 +368,6 @@
 					placeholder={defaultTitle}
 					class="w-full border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num"
 				/>
-				<div class="text-[12px] text-[var(--color-muted)] pt-1">
-					Leads the subject line and heads the email. Leave it empty for
-					<span class="num text-[var(--color-default)]">{defaultTitle}</span>,
-					which follows this deployment rather than being typed in.
-				</div>
 			</div>
 
 			<label for="dg-to" class="text-[var(--color-muted)] uppercase tracking-wider text-[12px] pt-1">recipients</label>
@@ -389,8 +380,7 @@
 					class="w-full border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2 py-1.5 text-[12px] num"
 				></textarea>
 				<div class="text-[12px] text-[var(--color-muted)] pt-1">
-					One per line. These receive the scheduled report — the test button below
-					never sends to them.
+					One per line
 				</div>
 			</div>
 
@@ -425,16 +415,8 @@
 
 		<div class="mt-6 border-t border-[var(--color-border)] pt-4">
 			{#if canChoose}
-			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-1">
-				Which signal each row is built from
-			</div>
-			<div class="text-[12px] text-[var(--color-muted)] mb-3 max-w-2xl leading-[1.55]">
-				Every radar and product is watched twice. <span class="text-[var(--color-default)]">radarca</span>
-				is what the display tier believes; <span class="text-[var(--color-default)]">backend files</span>
-				is what has actually landed on both archives. <span class="text-[var(--color-default)]">worse of both</span>
-				takes the less healthy of the two at each timestep — where the tiers disagree, the
-				disagreement is itself the signal, and its availability counts timesteps rather than
-				runs so it stays comparable to the rows around it.
+			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-3">
+				Default source
 			</div>
 
 			<div class="grid grid-cols-1 sm:grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-[12px] items-center mb-4">
@@ -459,10 +441,6 @@
 					<option value="backend">backend files</option>
 					<option value="combined">worse of both</option>
 				</select>
-			</div>
-			<div class="text-[12px] text-[var(--color-muted)] mb-4 max-w-2xl">
-				The default applies to anything below still set to <span class="num">default</span>,
-				including a radar added after today. Only the rows you change are stored.
 			</div>
 			{:else}
 			<div class="text-[12px] uppercase tracking-wider text-[var(--color-muted)] mb-3">
@@ -491,7 +469,7 @@
 						</span>
 						{#if grp.kind === 'product' && !v.products}
 							<span class="text-[12px] text-[var(--color-warn)]">
-								excluded entirely — see “include” above
+								not in the report
 							</span>
 						{/if}
 						<span class="grow"></span>
@@ -600,7 +578,7 @@
 					? 'border-[var(--color-ok)]/60 text-[var(--color-bright)]'
 					: 'border-[var(--color-border-strong)]'}"
 			>
-				{saving ? 'saving…' : 'Save'}
+				{saving ? 'saving…' : 'Save report'}
 			</button>
 			<button
 				onclick={loadPreview}
@@ -614,10 +592,6 @@
 			{#if dirty}
 				<span class="text-[12px] text-[var(--color-warn)]">unsaved changes</span>
 			{/if}
-			<span class="grow"></span>
-			<span class="text-[12px] text-[var(--color-muted)]">
-				Save applies to the daily report only — the gate below saves separately.
-			</span>
 		</div>
 
 		<div class="mt-6 border-t border-[var(--color-border)] pt-4">
@@ -625,12 +599,7 @@
 				Alarm notifications by tier
 			</div>
 			<div class="text-[12px] text-[var(--color-muted)] mb-3 max-w-2xl leading-[1.55]">
-				Turning a tier off stops it <span class="text-[var(--color-default)]">notifying</span>
-				and nothing else. Its alarms still open, still carry their severity, still appear on
-				the timeline and still count in this report, and every withheld message is recorded
-				against its alarm — so afterwards you can see what Sentinel decided not to tell you.
-				Re-enabling does not replay what it missed; the tier is audible again from the next
-				repeat interval onward.
+				Alarms still open when their notifications are off.
 			</div>
 			<div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] mb-3">
 				<label class="flex items-center gap-2 text-[var(--color-default)]">
@@ -647,7 +616,7 @@
 					disabled={savingTiers}
 					class="border border-[var(--color-border-strong)] px-3 py-1 text-[12px] hover:bg-[var(--color-elevated)] disabled:opacity-50"
 				>
-					{savingTiers ? 'saving…' : 'Save gate'}
+					{savingTiers ? 'saving…' : 'Save notifications'}
 				</button>
 			</div>
 			{#if !tiers.frontend || !tiers.backend}
@@ -677,10 +646,6 @@
 				>
 					{testing ? 'sending…' : 'Send test'}
 				</button>
-			</div>
-			<div class="text-[12px] text-[var(--color-muted)] pt-2">
-				Goes to this one address only, subject prefixed <span class="num">[TEST]</span>.
-				Works whether or not the daily send is enabled.
 			</div>
 		</div>
 

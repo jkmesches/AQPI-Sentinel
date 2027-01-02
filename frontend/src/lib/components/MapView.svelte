@@ -5272,11 +5272,6 @@
 						{/each}
 					</select>
 				</div>
-				{#if tiltEngaged}
-					<div class="mt-1 text-[12px] text-[var(--color-faint)] num text-center">
-						radar-display · {steps.length}-frame loop
-					</div>
-				{/if}
 			{/if}
 		</div>
 

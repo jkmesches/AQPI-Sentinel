@@ -153,10 +153,7 @@
 			role="document"
 		>
 			<header class="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-3">
-				<div class="flex items-baseline gap-3">
-					<span id="report-export-title" class="label tracking-[0.16em] text-[var(--color-bright)]">EXPORT REPORT</span>
-					<span class="text-[12px] text-[var(--color-faint)]">build & download a bucketed CSV</span>
-				</div>
+				<span id="report-export-title" class="label tracking-[0.16em] text-[var(--color-bright)]">EXPORT REPORT</span>
 				<button
 					class="inline-flex h-6 w-6 items-center justify-center text-[var(--color-muted)] hover:text-[var(--color-bright)]"
 					aria-label="close"
@@ -232,7 +229,7 @@
 						width="w-56"
 					/>
 					<div class="mt-1 text-[12px] text-[var(--color-faint)]">
-						{stages.length === 0 ? 'All stages will be included.' : `${stages.length} stage${stages.length === 1 ? '' : 's'} selected.`}
+						{stages.length === 0 ? 'All stages' : `${stages.length} stage${stages.length === 1 ? '' : 's'}`}
 					</div>
 				</section>
 
@@ -262,21 +259,18 @@
 					</div>
 					<div class="mt-1 text-[12px] text-[var(--color-faint)]">
 						{#if !targetsTouched}
-							Auto-populated from your stage selection. Click any chip / dropdown action to override.
+							The stages' own targets
 						{:else if targets.length === 0}
-							All targets will be included.
+							All targets
 						{:else}
-							{targets.length} target{targets.length === 1 ? '' : 's'} selected.
+							{targets.length} target{targets.length === 1 ? '' : 's'}
 						{/if}
 					</div>
 				</section>
 			</div>
 
 			<!-- Actions -->
-			<footer class="flex items-center justify-between border-t border-[var(--color-border)] bg-[var(--color-canvas)]/40 px-5 py-3">
-				<div class="text-[12px] text-[var(--color-faint)]">
-					CSV: bucket_ts, stage, check_id, target, status, n_runs
-				</div>
+			<footer class="flex items-center justify-end border-t border-[var(--color-border)] bg-[var(--color-canvas)]/40 px-5 py-3">
 				<div class="flex gap-2">
 					<button
 						type="button"

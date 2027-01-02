@@ -402,7 +402,7 @@
 
 			<!-- L4 Image QC -->
 			<section>
-				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Image QC (L4) — per-product profiles</h2>
+				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Image quality (L4)</h2>
 				<div class="overflow-auto rounded-sm border border-[var(--color-border)]">
 					<table class="w-full text-[12px] num">
 						<thead class="bg-[var(--color-elevated)]/40 text-[var(--color-muted)] uppercase tracking-wider">
@@ -469,10 +469,7 @@
 			<section class="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/5 p-4">
 				<h2 class="mb-2 text-[12px] uppercase tracking-[0.16em] text-[var(--color-warn)]">Retroactive reprocess</h2>
 				<p class="mb-3 text-[12px] text-[var(--color-default)] leading-relaxed">
-					Re-classifies historical <span class="num">check_runs</span> rows in the chosen window
-					under the <em>currently saved</em> thresholds. Re-running with no threshold change is a
-					no-op. Rows with <span class="num">reason=local_dns_error</span> or
-					<span class="num">transport_error</span> are preserved.
+					Grades past runs again with the saved thresholds. Runs that failed on DNS or transport stay as they are.
 				</p>
 				<div class="flex flex-wrap items-center gap-4 mb-3">
 					<label class="flex items-center gap-2">
@@ -545,8 +542,7 @@
 		<footer class="flex items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-canvas)]/40 px-5 py-3 text-[12px]">
 			<div class="text-[12px] text-[var(--color-faint)]">
 				{#if error}<span class="text-[var(--color-fail)]">{error}</span>
-				{:else if info}<span class="text-[var(--color-ok)]">{info}</span>
-				{:else}Live values update on next check tick. Reprocess option appears once you confirm.{/if}
+				{:else if info}<span class="text-[var(--color-ok)]">{info}</span>{/if}
 			</div>
 			<div class="flex gap-2">
 				<button
@@ -591,7 +587,7 @@
 								{/each}
 							</ul>
 							<div class="rounded-sm border border-[var(--color-warn)]/40 bg-[var(--color-warn)]/10 px-3 py-2 text-[12px] text-[var(--color-warn)]">
-								These changes affect future evaluations only. To reclassify historical rows, use the Retroactive Reprocess panel after applying.
+								Past runs keep their results until you reprocess them.
 							</div>
 						{/if}
 					</div>

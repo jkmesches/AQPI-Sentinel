@@ -95,7 +95,9 @@
 				</a>
 			</nav>
 		</aside>
-		<div class="min-h-0 min-w-0 flex-1 overflow-auto">
+		<!-- Focusable, so the keyboard can scroll a page that has no controls. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="min-h-0 min-w-0 flex-1 overflow-auto" tabindex="0" role="region" aria-label="Admin page">
 			{@render children?.()}
 		</div>
 	</div>

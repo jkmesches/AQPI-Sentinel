@@ -28,10 +28,7 @@
 </script>
 
 <div class="p-6 max-w-5xl">
-	<div class="label tracking-[0.18em] text-[var(--color-bright)] mb-1">AUDIT LOG</div>
-	<div class="text-[12px] text-[var(--color-muted)] mb-4">
-		Who did what and when. Every admin write action lands here.
-	</div>
+	<h1 class="label tracking-[0.18em] text-[var(--color-bright)] mb-4">AUDIT LOG</h1>
 
 	{#if error}<div class="mb-4 border border-[var(--color-fail)]/40 bg-[var(--color-fail)]/10 px-3 py-2 text-[12px] text-[var(--color-fail)]">{error}</div>{/if}
 
@@ -40,6 +37,8 @@
 	{:else if !rows.length}
 		<div class="text-[12px] text-[var(--color-faint)] italic">no audit entries yet.</div>
 	{:else}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="overflow-x-auto" tabindex="0" role="region" aria-label="Audit log">
 		<table class="w-full text-[12px]">
 			<thead class="text-[var(--color-muted)]">
 				<tr class="border-b border-[var(--color-border)]">
@@ -64,5 +63,6 @@
 				{/each}
 			</tbody>
 		</table>
+		</div>
 	{/if}
 </div>
