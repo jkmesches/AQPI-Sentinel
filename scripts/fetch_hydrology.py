@@ -1,14 +1,16 @@
-"""Build the map's river lines and dam list from the two federal inventories.
+"""Build the map's river lines and its lists of dams and lakes from federal data.
 
-Writes `rivers-norcal.json`, `river-names-norcal.json`, and `dams-norcal.json`
-in `frontend/static/data`. Run from anywhere in the repo:
+Writes `rivers-norcal.json`, `river-names-norcal.json`, `dams-norcal.json`, and
+`lakes-norcal.json` in `frontend/static/data`. Run from anywhere in the repo:
 
     python scripts/fetch_hydrology.py
 
 Rivers come from the USGS copy of NHDPlus V2, whose COMIDs are the ones the
 stream gauge list uses. Dams come from the Corps of Engineers' National
-Inventory of Dams. Both change rarely, so a run a year is enough. The rivers
-take about five minutes, because the service needs 10 to 30 s for each page.
+Inventory of Dams. Lakes come from two other USGS products, which
+`named_lakes.py` describes. All change rarely, so a run a year is enough. The
+rivers take about five minutes, because the service needs 10 to 30 s for each
+page.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from typing import Any
 
 import requests
 
+from named_lakes import fetch_lakes
+
 USGS_URL = "https://api.water.usgs.gov/fabric/pygeoapi/collections"
 RIVERS_URL = f"{USGS_URL}/nhdflowline_network/items"
 # The 2020 watersheds, because the 2025 ones have codes the rivers don't use.
@@ -40,7 +44,9 @@ DAMS_URL = (
 
 # West, south, east, north in degrees. It holds all the stream gauges, and it
 # reaches north to Shasta and Trinity, which feed the rivers the gauges are on.
-REGION = "-124.3,35.5,-118.95,40.9"
+REGION_BOUNDS = (-124.3, 35.5, -118.95, 40.9)
+REGION = ",".join(map(str, REGION_BOUNDS))
+REGION_STATES = ("CA", "NV")
 
 REPO = Path(__file__).resolve().parent.parent
 GAUGE_LIST = REPO / "backend" / "reference" / "stream_sites.csv"
@@ -445,15 +451,18 @@ def watershed_names() -> dict[str, str]:
 
     Raises:
         requests.RequestException: If the request fails.
-        ValueError: If the answer is malformed.
+        ValueError: If the answer is malformed or was cut short.
     """
     query = {"f": "json", "bbox": REGION, "limit": str(PAGE_SIZE), "properties": "huc8,name"}
+    answer = get_json(WATERSHEDS_URL, {**query, "skipGeometry": "true"})
     names: dict[str, str] = {}
-    for feature in features_of(get_json(WATERSHEDS_URL, {**query, "skipGeometry": "true"})):
+    for feature in features_of(answer):
         props = feature.get("properties")
         if not isinstance(props, dict):
             raise TypeError("a watershed has no properties")
         names[str(props["huc8"])] = str(props["name"])
+    if not names or len(names) != answer.get("numberMatched"):
+        raise ValueError(f"expected {answer.get('numberMatched')!r} watersheds, got {len(names)}")
     return names
 
 
@@ -581,10 +590,12 @@ def write_collection(features: list[dict[str, object]], path: Path) -> None:
         path: Where to write it.
 
     Raises:
-        ValueError: If there is nothing to write, or too much for the map.
+        ValueError: If there is nothing to write, or too much for the map, or a
+            number that JSON doesn't have.
         OSError: If the file can't be written.
     """
-    text = json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":"))
+    collection = {"type": "FeatureCollection", "features": features}
+    text = json.dumps(collection, separators=(",", ":"), allow_nan=False)
     raw = text.encode("utf-8")
     if not features or len(raw) > MAX_RAW_BYTES:
         raise ValueError(f"{path.name}: {len(features)} features in {len(raw)} bytes")
@@ -640,7 +651,7 @@ def fetch_dams() -> list[dict[str, object]]:
 
 
 def main(argv: Sequence[str]) -> int:
-    """Build one or both files.
+    """Build the files of one kind, or all of them.
 
     Args:
         argv: The arguments after the program name.
@@ -648,13 +659,17 @@ def main(argv: Sequence[str]) -> int:
     Returns:
         The exit status.
     """
-    parser = argparse.ArgumentParser(description="Build the map's river lines and dam list.")
-    _ = parser.add_argument("only", nargs="?", choices=("rivers", "dams"))
+    parser = argparse.ArgumentParser(description="Build the map's rivers, dams, and lakes.")
+    _ = parser.add_argument("only", nargs="?", choices=("rivers", "dams", "lakes"))
     _ = parser.add_argument("--out", type=Path, default=DATA_DIR, help="output folder")
     args = parser.parse_args(argv)
-    if args.only != "rivers":
+    if args.only in {None, "dams"}:
         write_collection(dam_features(fetch_dams()), args.out / "dams-norcal.json")
-    if args.only != "dams":
+    if args.only in {None, "lakes"}:
+        codes = sorted({code[:4] for code in watershed_names()})
+        lakes = fetch_lakes(REGION_STATES, codes, REGION_BOUNDS)
+        write_collection(lakes, args.out / "lakes-norcal.json")
+    if args.only in {None, "rivers"}:
         rivers = join(fetch_rivers())
         names = name_features(rivers, watershed_names())
         write_collection(river_features(rivers), args.out / "rivers-norcal.json")

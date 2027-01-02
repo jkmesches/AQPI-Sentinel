@@ -385,20 +385,21 @@ script and add `burn_scars` to its `MAP_OVERLAYS`. A profile that lists the
 overlay without shipping a file offers a toggle that fetches a 404 and draws
 nothing, which reads as a region with no fires; the test catches that pairing.
 
-### Refresh the rivers and dams
+### Refresh the rivers, dams, and lakes
 
-The map's rivers, its dams, and the list of river names behind the search box are static files in `frontend/static/data`. They come from the USGS river network (NHDPlus V2) and the National Inventory of Dams, which change rarely, so rebuild them about once a year or when a dam is missing:
+The map's rivers, its dams, and the lists of river and lake names behind the search box are static files in `frontend/static/data`. The rivers come from the USGS river network (NHDPlus V2), and the dams come from the National Inventory of Dams. The lakes come from the USGS list of official names (GNIS) and the outlines in its high-resolution hydrography (NHD). All of these change rarely, so rebuild the files about once a year or when a place is missing:
 
 ```bash
-python scripts/fetch_hydrology.py          # both, about 5 minutes
+python scripts/fetch_hydrology.py          # all, about 7 minutes
 python scripts/fetch_hydrology.py dams     # only the dams, a few seconds
-python -m pytest validation_tests/test_fetch_hydrology.py
+python scripts/fetch_hydrology.py lakes    # only the lakes, about 90 seconds
+python -m pytest validation_tests/test_fetch_hydrology.py validation_tests/test_named_lakes.py
 node validation_tests/js/run_map_search_places.mjs
 ```
 
-USGS has no name for the American River below Folsom Lake, so `PATH_NAMES` in the script gives it one. Add others there by their level path number.
+USGS has no name for the American River below Folsom Lake, so `PATH_NAMES` in the script gives it one. Add others there by their level path number. A lake that has a new name before the USGS list does goes in `NEW_NAMES` in `scripts/named_lakes.py`, by its GNIS number. The search box then finds it by both names.
 
-The script stops without writing a file if a service answers with fewer rows than it has, or if the file would be over 6 MB. The tests check that well-known rivers and dams are present and that the river gauges are on a river.
+The script stops without writing a file if a service answers with fewer rows than it has, or if the file would be over 6 MB. The tests check that well-known rivers, dams, and lakes are present and that the river gauges are on a river.
 
 ### Refresh the flow percentiles
 

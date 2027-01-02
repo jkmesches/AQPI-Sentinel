@@ -307,6 +307,28 @@ class TestRequests:
         assert asked == ["streamorde >= 2", "comid IN (9)"]
 
 
+def test_a_cut_list_of_watersheds_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rivers would lose their watershed, and the lakes whole downloads."""
+    sheds = [{"properties": {"huc8": f"1805000{n}", "name": f"Basin {n}"}} for n in range(3)]
+    answer: dict[str, object] = {"features": sheds, "numberMatched": 3}
+    monkeypatch.setattr(fh, "get_json", lambda _url, _params: answer)
+    assert fh.watershed_names()["18050002"] == "Basin 2"
+    answer["numberMatched"] = 87
+    with pytest.raises(ValueError, match="expected 87 watersheds, got 3"):
+        _ = fh.watershed_names()
+    answer.update(features=[], numberMatched=0)
+    with pytest.raises(ValueError, match="got 0"):
+        _ = fh.watershed_names()
+
+
+@pytest.mark.parametrize("number", [math.nan, math.inf])
+def test_a_number_json_lacks_is_not_written(tmp_path: Path, number: float) -> None:
+    """The browser would refuse the whole file."""
+    with pytest.raises(ValueError, match="JSON"):
+        fh.write_collection([{"acres": number}], tmp_path / "lakes.json")
+    assert not list(tmp_path.iterdir())
+
+
 def test_an_empty_or_huge_file_is_not_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -318,6 +340,40 @@ def test_an_empty_or_huge_file_is_not_written(
     with pytest.raises(ValueError, match="1 features"):
         fh.write_collection([{"type": "Feature"}], path)
     assert not path.exists()
+
+
+RIVER_FILES = ["river-names-norcal.json", "rivers-norcal.json"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "written"),
+    [
+        ([], ["dams-norcal.json", "lakes-norcal.json", *RIVER_FILES]),
+        (["dams"], ["dams-norcal.json"]),
+        (["lakes"], ["lakes-norcal.json"]),
+        (["rivers"], RIVER_FILES),
+    ],
+)
+def test_one_kind_can_be_rebuilt_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argv: list[str], written: list[str]
+) -> None:
+    """The rivers take minutes and the others don't."""
+    asked: list[object] = []
+
+    def lakes(*args: object) -> list[dict[str, object]]:
+        asked.append(args)
+        return [{"type": "Feature"}]
+
+    creek = reach(1, [(0.0, 0.0), (1.0, 1.0)], name="Dry Creek")
+    monkeypatch.setattr(fh, "fetch_dams", lambda: [dam("A", 1)])
+    monkeypatch.setattr(fh, "fetch_rivers", lambda: [creek])
+    monkeypatch.setattr(fh, "fetch_lakes", lakes)
+    basins = {"18050004": "San Francisco Bay", "18050001": "Suisun Bay", "16050101": "Lake Tahoe"}
+    monkeypatch.setattr(fh, "watershed_names", lambda: basins)
+    assert fh.main([*argv, "--out", str(tmp_path)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == written
+    if "lakes-norcal.json" in written:
+        assert asked == [(("CA", "NV"), ["1605", "1805"], fh.REGION_BOUNDS)]
 
 
 class TestShippedFiles:

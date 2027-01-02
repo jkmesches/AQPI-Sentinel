@@ -869,7 +869,8 @@ HOME_VIEW: dict = {}
 # same area. On a profile watching a radar in Pasadena they would draw Bay Area
 # geography 375 km off-screen. A named list rather than a boolean so a future
 # deployment can have some and not others. scripts/fetch_hydrology.py builds
-# the river and dam files.
+# the river and dam files, and the lake list that the search box has wherever
+# there are rivers.
 #
 # burn_scars is the exception, and the reason this list carries a per-profile
 # asset rather than one file. Its data is clipped per deployment and shipped as
