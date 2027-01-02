@@ -728,6 +728,47 @@ def test_the_list_ranks_a_river_and_not_a_canal(
     assert sum("flow_class" in site for site in sites) == 1
 
 
+@pytest.mark.parametrize(
+    ("silent", "mean"), [((), 12.5), ((3, 9), (300 - 4 - 10) / 22), ((3, 9, 15), None)]
+)
+def test_a_mean_takes_the_24_hours_to_the_reading_and_needs_22(
+    archive: Archive, silent: tuple[int, ...], mean: float | None
+) -> None:
+    """The newest two hours are empty, and the 24 before them count up from 1."""
+
+    def cells(count: int) -> dict[str, list[str]]:
+        day = ["" if n in silent else str(n + 1) for n in range(24)]
+        return {"11": ["999"] * (count - 26) + day + ["", ""]}
+
+    write_observed(archive, NOW, cells)
+    reading = asyncio.run(stream_files.latest_readings(NOW))["11"]
+    assert reading.flow_m3s == 24
+    assert reading.mean_m3s == (None if mean is None else pytest.approx(mean))
+
+
+FREEPORT = "11447650"
+
+
+def test_freeport_keeps_its_class_while_the_tide_turns_its_flow(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    """The mean stays at 1000 cubic meters per second, which is above normal there."""
+
+    def cells(count: int) -> dict[str, list[str]]:
+        return {FREEPORT: [("2100", "-100")[n % 2] for n in range(count)]}
+
+    found = []
+    for hour in range(2):
+        at = NOW + hour * HOUR
+        clock[0] = at.timestamp()
+        write_observed(archive, at, cells)
+        sites = client.get("/api/upstream/stream_gauges").json()["sites"]
+        found.append(next(site for site in sites if site["site_no"] == FREEPORT))
+    assert {one["flow_m3s"] for one in found} == {2100, -100}
+    assert [one["flow_mean_m3s"] for one in found] == [1000, 1000]
+    assert found[0]["flow_class"] == found[1]["flow_class"]
+
+
 def test_a_rank_is_dropped_when_no_newer_reading_can_be_read(
     archive: Archive, client: TestClient, clock: list[float]
 ) -> None:

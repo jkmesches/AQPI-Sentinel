@@ -1446,7 +1446,8 @@ async def stream_gauges(request: Request) -> dict[str, object]:
         percentile (a whole number), percentile_bound ('below' or 'above' for
         a flow beyond the lowest or highest published percentile, else ''),
         flow_class (much_below, below, normal, above, or much_above), and
-        flow_day, the calendar day it was compared with, as MM-DD.
+        flow_day, the calendar day it was compared with, as MM-DD. A tidal
+        gauge is ranked by the mean of its last 24 hours, in flow_mean_m3s.
 
     Raises:
         HTTPException: 502 when the file is absent and radarca cannot be

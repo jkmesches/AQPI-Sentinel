@@ -228,8 +228,13 @@ def test_the_whole_list_is_asked_for(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(fetch, "fetch_features", answer)
     path = tmp_path / "out.csv.gz"
     assert fetch.main(["--out", str(path)]) == 0
-    assert len(asked) == len(set(asked)) == 382
+    assert len(asked) == len(set(asked)) == 383
     assert "11458000" in asked
-    assert "11447650" not in asked, "the tide reaches Freeport"
+    assert "11447650" in asked, "Freeport, which is ranked although it's tidal"
+    assert "11312676" not in asked, "the tide reaches Middle River"
     assert "10351300" not in asked, "the Truckee Canal"
-    assert len(flow_percentiles.read_normals({"01-01"}, path)["01-01"]) == 382
+    assert len(flow_percentiles.read_normals({"01-01"}, path)["01-01"]) == 383
+
+
+def test_the_script_and_the_backend_rank_the_same_tidal_gauges() -> None:
+    assert fetch.RANKED_TIDAL == flow_percentiles.RANKED_TIDAL

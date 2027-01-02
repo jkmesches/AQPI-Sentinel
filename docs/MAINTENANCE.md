@@ -409,7 +409,7 @@ python scripts/fetch_flow_percentiles.py   # about 3 minutes
 python -m pytest validation_tests/test_fetch_flow_percentiles.py validation_tests/test_flow_percentiles.py
 ```
 
-The numbers come from USGS's [statistics service](https://waterdata.usgs.gov/statistics-documentation/), for discharge (parameter 00060) by day of the year. The script stops and keeps the old file if it gets fewer than 320 stations, a day of the year is missing, or the file would be over 2 MB. On January 1, 2027, 325 of the 468 gauges had percentiles, and the file was 1.3 MB.
+The numbers come from USGS's [statistics service](https://waterdata.usgs.gov/statistics-documentation/), for discharge (parameter 00060) by day of the year. The script stops and keeps the old file if it gets fewer than 320 stations, a day of the year is missing, or the file would be over 2 MB. On January 1, 2027, 326 of the 468 gauges had percentiles, and the file was 1.3 MB.
 
 The classes and the rules for leaving a gauge out are the ones of USGS's [National Water Dashboard](https://dashboard.waterdata.usgs.gov/app/nwd/en/):
 
@@ -422,6 +422,8 @@ The classes and the rules for leaving a gauge out are the ones of USGS's [Nation
 | over 90 | much above normal |
 
 A gauge has no class with fewer than 20 years of data for the day, without a reading in the last 4 hours, or while its stream isn't flowing. Streams that run backward at times have none either, and neither do canals, reservoirs, and partial releases, where a gate or a pump sets the flow. On February 29, a gauge with fewer than 20 leap years is compared with February 28.
+
+The Sacramento River at Freeport is the exception. The tide reaches it, but it has a class because it carries most of the Delta's inflow. At low flow, the tide can move a single reading through three classes in one day, so Freeport is ranked by the mean of its last 24 hours, and its popup says so. It has no class when more than two of those hours are missing. To add another tidal gauge, put its station number in `RANKED_TIDAL` in both `backend/flow_percentiles.py` and `scripts/fetch_flow_percentiles.py`, and rebuild the file.
 
 If the file is missing or damaged, the log says "the flow percentiles can't be used", and the gauges are drawn without colors. An open page also drops the colors when it couldn't fetch the gauge list for an hour.
 

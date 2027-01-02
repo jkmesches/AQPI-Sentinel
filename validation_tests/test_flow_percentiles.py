@@ -275,6 +275,37 @@ def test_a_gauge_that_says_nothing_of_its_river_has_a_flow_and_no_class(
     assert not {"flow_class", "percentile", "percentile_bound", "flow_day"} & set(found)
 
 
+FREEPORT = "11447650"
+
+
+def at_freeport(now_cfs: float, mean_cfs: float | None) -> dict[str, object]:
+    """Describe Freeport with a newest reading and a 24-hour mean."""
+    newest = read(now_cfs)
+    mean = None if mean_cfs is None else mean_cfs * flow.M3_PER_FT3
+    readings = {FREEPORT: Reading(newest.hour, newest.flow_m3s, mean)}
+    normals: flow.Normals = {"01-01": {FREEPORT: USUAL}}
+    (found,) = flow.describe([site(FREEPORT, tidal=True)], readings, normals, NOW)
+    return found
+
+
+@pytest.mark.parametrize("now_cfs", [-3.0, 1.0, 60.0])
+def test_freeport_is_ranked_by_its_mean_at_any_tide(now_cfs: float) -> None:
+    found = at_freeport(now_cfs, 60.0)
+    assert (found["percentile"], found["flow_class"]) == (91, "much_above")
+    assert found["flow_mean_m3s"] == pytest.approx(60.0 * flow.M3_PER_FT3)
+    assert found["flow_m3s"] == pytest.approx(now_cfs * flow.M3_PER_FT3)
+
+
+def test_freeport_has_no_class_without_a_mean() -> None:
+    assert not {"flow_class", "flow_mean_m3s"} & set(at_freeport(60.0, None))
+
+
+def test_a_river_without_tides_is_ranked_by_its_newest_reading() -> None:
+    readings = {"1": Reading(NOW - HOUR, 60.0 * flow.M3_PER_FT3, 1.0 * flow.M3_PER_FT3)}
+    (found,) = flow.describe([site()], readings, NORMALS, NOW)
+    assert (found["percentile"], "flow_mean_m3s" in found) == (91, False)
+
+
 @pytest.mark.parametrize("cfs", [0.0, -3.0, math.nan])
 def test_water_that_stands_still_or_runs_back_has_no_class(cfs: float) -> None:
     (found,) = flow.describe([site()], {"1": read(cfs)}, NORMALS, NOW)
@@ -309,14 +340,16 @@ def test_the_shipped_file_covers_the_year_and_the_gauge_list() -> None:
         rivers = {
             row["SiteNo"]
             for row in csv.DictReader(handle)
-            if flow.comparable(row["Kind"], row["Tidal"] == "yes")
+            if flow.comparable(row["SiteNo"], row["Kind"], row["Tidal"] == "yes")
         }
+    assert rivers >= flow.RANKED_TIDAL
     first = datetime(2028, 1, 1, tzinfo=UTC)
     days = [f"{first + timedelta(days=n):%m-%d}" for n in range(366)]
     assert days[-1] == "12-31"
     normals = flow.read_normals(days)
     for day, stations in normals.items():
         assert set(stations) <= rivers, day
+        assert day == "02-29" or set(stations) >= flow.RANKED_TIDAL, day
         assert len(stations) > (80 if day == "02-29" else 285), day
     values = itertools.chain.from_iterable(normals["01-01"].values())
     assert all(0 <= v < 1_000_000 for v in values)

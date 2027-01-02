@@ -11,6 +11,7 @@ among the daily means of its calendar day:
   https://web.archive.org/web/20170515014008/https://waterwatch.usgs.gov/htmls/ptile_table_a.html
 * A gauge isn't ranked with under 20 years of record, with no current reading, while its stream
   isn't flowing, or where the flow can reverse. https://dashboard.waterdata.usgs.gov/app/nwd/en/
+  The gauges in ``RANKED_TIDAL`` are an exception, and their 24-hour mean is ranked.
 
 The dashboard also has a class for a record low and a record high of the day. Those are left out,
 because a record daily mean says little about one reading.
@@ -45,6 +46,10 @@ READING_MAX_AGE: Final = timedelta(hours=4)
 # USGS's daily means run from midnight to midnight at the gauge, and the list's gauges are all in
 # California and Nevada.
 GAUGE_ZONE: Final = ZoneInfo("America/Los_Angeles")
+# Tidal gauges that are ranked all the same. The Sacramento River at Freeport carries most of the
+# Delta's inflow. In 2026 its newest reading had another class than its 24-hour mean in a third of
+# the hours. `scripts/fetch_flow_percentiles.py` has the same list.
+RANKED_TIDAL: Final = frozenset({"11447650"})
 LEAP_DAY: Final = "02-29"
 DAY_BEFORE_LEAP_DAY: Final = "02-28"
 
@@ -140,20 +145,21 @@ def standing(flow_cfs: float, usual: Usual) -> Standing | None:
     return Standing(percentile, bound, level_of(percentile))
 
 
-def comparable(kind: object, tidal: object) -> bool:
+def comparable(site: str, kind: object, tidal: object) -> bool:
     """Tell whether a gauge's flow says something about its river.
 
     A gate or a pump sets the flow of a canal, a reservoir, or a release, and the tide turns the
     flow of a tidal gauge around.
 
     Args:
+        site: Its USGS station number.
         kind: What the gauge list says it measures.
         tidal: Whether the tide reaches it.
 
     Returns:
-        True for a river without tides.
+        True for a river without tides, and for the gauges in ``RANKED_TIDAL``.
     """
-    return kind == "river" and not tidal
+    return kind == "river" and (not tidal or site in RANKED_TIDAL)
 
 
 def day_of(when: datetime) -> str:
@@ -276,7 +282,8 @@ def describe(
     Returns:
         The list with ``status`` R for a gauge with a reading and B for any other. A reading of the
         last 4 hours adds ``flow_m3s`` and ``flow_at``, and one that can be ranked also
-        ``percentile``, ``percentile_bound``, ``flow_class``, and ``flow_day``.
+        ``percentile``, ``percentile_bound``, ``flow_class``, and ``flow_day``. A tidal gauge is
+        ranked by the mean of its last 24 hours, which is then in ``flow_mean_m3s``.
     """
     described: list[dict[str, object]] = []
     for site in sites:
@@ -289,11 +296,15 @@ def describe(
         entry["flow_m3s"] = reading.flow_m3s
         entry["flow_at"] = f"{reading.hour:%Y-%m-%dT%H:%MZ}"
         known = _usual_on(day_of(reading.hour), number, normals)
-        if known is None or not comparable(site.get("kind"), site.get("tidal")):
+        tidal = bool(site.get("tidal"))
+        flow_m3s = reading.mean_m3s if tidal else reading.flow_m3s
+        if known is None or flow_m3s is None or not comparable(number, site.get("kind"), tidal):
             continue
         day, usual = known
-        rank = standing(to_cfs(reading.flow_m3s), usual)
+        rank = standing(to_cfs(flow_m3s), usual)
         if rank is not None:
+            if tidal:
+                entry["flow_mean_m3s"] = flow_m3s
             entry["percentile"] = rank.percentile
             entry["percentile_bound"] = rank.bound
             entry["flow_class"] = rank.level

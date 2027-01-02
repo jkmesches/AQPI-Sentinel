@@ -41,11 +41,14 @@ MIN_YEARS = 20
 # One more than USGS gives for a flow, so rounding can't move a reading to the other side.
 DIGITS = 4
 
+# The same list as in `backend/flow_percentiles.py`, which has the reason.
+RANKED_TIDAL = frozenset({"11447650"})
+
 STATIONS_PER_REQUEST = 20  # about 2 MB an answer
 MAX_PAGES = 20
 REQUEST_TIMEOUT_S = 180
 
-# 325 stations had percentiles on 2027-01-01, and records only grow. Fewer means that an answer
+# 326 stations had percentiles on 2027-01-01, and records only grow. Fewer means that an answer
 # was short or that the service changed.
 MIN_STATIONS = 320
 MAX_FILE_BYTES = 2_000_000
@@ -55,7 +58,7 @@ Days = dict[str, tuple[float, ...]]
 
 
 def stations_to_rank(path: Path) -> list[str]:
-    """Read which gauges measure the whole flow of a river without tides.
+    """Read which gauges measure the whole flow of a river, without tides or in `RANKED_TIDAL`.
 
     Args:
         path: The stream gauge list.
@@ -71,7 +74,7 @@ def stations_to_rank(path: Path) -> list[str]:
         return [
             row["SiteNo"]
             for row in csv.DictReader(handle)
-            if row["Kind"] == "river" and row["Tidal"] != "yes"
+            if row["Kind"] == "river" and (row["Tidal"] != "yes" or row["SiteNo"] in RANKED_TIDAL)
         ]
 
 

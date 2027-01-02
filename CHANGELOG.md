@@ -30,7 +30,7 @@ unknown`.
 
 ### Added
 
-- **Stream gauges are colored by how full their rivers are.** The dot compares the newest reading with the flow USGS measured there on the same day in other years, from brown for much below normal to blue for much above normal. The two outer classes also have a heavy ring. The popup gives the class and the percentile in words, such as "92nd percentile for January 1". The colors refresh while the page is open. Gray gauges have no class, such as canals, reservoirs, and tidal gauges. The colors need the mounted archive.
+- **Stream gauges are colored by how full their rivers are.** The dot compares the newest reading with the flow USGS measured there on the same day in other years, from brown for much below normal to blue for much above normal. The two outer classes also have a heavy ring. The popup gives the class and the percentile in words, such as "92nd percentile for January 1". The colors refresh while the page is open. Gray gauges have no class, such as canals, reservoirs, and tidal gauges. Freeport on the Sacramento River is tidal and has a color, based on its mean flow over the last 24 hours. The colors need the mounted archive.
 - **A gauge's chart shows the forecast of 18 hours ago.** It is a dashed line under the observed flow, so you can see how close that forecast came.
 - **A gauge's name appears when the pointer is over its dot.**
 

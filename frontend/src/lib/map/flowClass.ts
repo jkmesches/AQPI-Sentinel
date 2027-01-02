@@ -80,6 +80,8 @@ export interface FlowRank {
 	percentile_bound?: string;
 	/** The calendar day it was compared with, as MM-DD. */
 	flow_day?: string;
+	/** The mean flow of the last 24 hours, where that was ranked instead of the newest reading. */
+	flow_mean_m3s?: number;
 }
 
 /**
@@ -120,11 +122,14 @@ function dayName(day: string | undefined): string {
  * @param rank What the list says of the gauge.
  * @returns For example "92nd percentile for January 1" or "above the 95th
  *     percentile for January 1", or an empty string for a gauge without a rank.
+ *     A tidal gauge's text ends in "(24-hour mean)".
  */
-export function rankText({ percentile, percentile_bound: side, flow_day }: FlowRank): string {
-	const day = dayName(flow_day);
+export function rankText(rank: FlowRank): string {
+	const { percentile, percentile_bound: side } = rank;
+	const day = dayName(rank.flow_day);
 	if (!day || percentile === undefined || !Number.isInteger(percentile)) return '';
 	if (percentile < 0 || percentile > 100) return '';
 	const outside = side === 'above' || side === 'below' ? `${side} the ` : '';
-	return `${outside}${ordinal(percentile)} percentile for ${day}`;
+	const basis = rank.flow_mean_m3s === undefined ? '' : ' (24-hour mean)';
+	return `${outside}${ordinal(percentile)} percentile for ${day}${basis}`;
 }

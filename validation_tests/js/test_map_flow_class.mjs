@@ -101,7 +101,10 @@ export function runTests(mod) {
   check('a percentile that is no whole number from 0 to 100 says nothing',
     [undefined, NaN, 5.5, null, '5', -5, 101, 150, 1e21].every((p) => rankText(
       { percentile: p, flow_day: '01-01' }) === ''));
-  check('an unknown side is left out', !text(5, '<b>').includes('<'));
+  const tidal = rankText({ percentile: 78, flow_day: '01-01', flow_mean_m3s: 1337.5 });
+  check('a tidal gauge says that its mean was ranked',
+    tidal === '78th percentile for January 1 (24-hour mean)', tidal);
+  check('an unknown side is left out',!text(5, '<b>').includes('<'));
   check('a gauge the backend did not rank says nothing', rankText({}) === '');
 
   console.log('\na list holds for an hour:');

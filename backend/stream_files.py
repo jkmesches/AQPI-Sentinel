@@ -46,6 +46,9 @@ NO_VALUE: Final = -999999.0
 # The Amazon, the largest river, carries about 200,000 m³/s.
 MAX_FLOW_M3S: Final = 1_000_000.0
 OBSERVED_WINDOW: Final = timedelta(hours=24)
+# The tide averages out over a day. At Freeport in 2026, two missing hours moved the mean by up to 9
+# percentiles and four by up to 17.
+MEAN_MIN_READINGS: Final = 22
 
 # A dead mount holds each reading thread until it answers. The map's requests need no login, so they
 # get a few threads of their own, and the checks have theirs so that requests can't crowd them out.
@@ -78,6 +81,8 @@ class Reading:
     hour: datetime
     flow_m3s: float
     """In cubic meters per second. Negative where the tide runs upstream."""
+    mean_m3s: float | None = None
+    """The mean of the 24 hours that end with it. None with under ``MEAN_MIN_READINGS``."""
 
 
 @dataclass(frozen=True)
@@ -380,20 +385,35 @@ async def latest_readings(at: datetime) -> dict[str, Reading]:
     table = await newest_observed(at, LIST_IO)
     shown = [(hour, i) for i in _last_day(table, at) if (hour := hour_of(table.hours[i]))]
     newest_first = sorted(shown, reverse=True)
+    columns = [(hour, i) for i, name in enumerate(table.hours) if (hour := hour_of(name))]
     return {
         site: reading
         for site, cells in table.rows.items()
-        if (reading := _newest_reading(cells, newest_first)) is not None
+        if (reading := _newest_reading(cells, newest_first, columns)) is not None
     }
 
 
 def _newest_reading(
-    cells: tuple[str, ...], newest_first: list[tuple[datetime, int]]
+    cells: tuple[str, ...],
+    newest_first: list[tuple[datetime, int]],
+    columns: list[tuple[datetime, int]],
 ) -> Reading | None:
     for hour, index in newest_first:
         if has_reading(cells[index]):
-            return Reading(hour, float(cells[index]))
+            return Reading(hour, float(cells[index]), _day_mean(cells, columns, hour))
     return None
+
+
+def _day_mean(
+    cells: tuple[str, ...], columns: list[tuple[datetime, int]], end: datetime
+) -> float | None:
+    """Average the readings of the 24 hours that end with an hour."""
+    flows = [
+        float(cells[index])
+        for hour, index in columns
+        if end - OBSERVED_WINDOW < hour <= end and has_reading(cells[index])
+    ]
+    return sum(flows) / len(flows) if len(flows) >= MEAN_MIN_READINGS else None
 
 
 def reporting(table: FlowTable, hours: int) -> int:
