@@ -87,7 +87,7 @@ class Setup:
         self.steps = manifest("2026-11-25T20:00:00")
         self.archive_reads = 0
         store = SimpleNamespace(pool=object())
-        self.request = SimpleNamespace(app=SimpleNamespace(
+        self.request = SimpleNamespace(headers={}, app=SimpleNamespace(
             state=SimpleNamespace(context=SimpleNamespace(http=self.origin), store=store)))
 
     async def steps_cached(self, *a: object, **kw: object) -> list[dict[str, str]]:
@@ -200,14 +200,14 @@ def key_rules() -> None:
     print("\nkeys:")
     src = "precip_rate/images/in/C_hrrr_prate_step1.png"
     key = routes._frame_key(PRODUCT, src,
-                            {"imageName": "x", "timestamp": "2026-11-25T21:00:00"})
+                            [{"imageName": "x", "timestamp": "2026-11-25T21:00:00"}], 0)
     check("a step-named frame's key carries its valid time",
           key == f"{src}@2026-11-25T21:00:00", str(key))
     check("a time-named frame keeps its plain name",
           routes._frame_key("comp_ref", "composite_ref_max/images/x.png",
-                            {"timestamp": "t"}) is None)
+                            [{"timestamp": "t"}], 0) is None)
     try:
-        _ = routes._frame_key(PRODUCT, src, {"imageName": "C_hrrr_prate_step1.png"})
+        _ = routes._frame_key(PRODUCT, src, [{"imageName": "C_hrrr_prate_step1.png"}], 0)
         check("a step-named frame without a valid time is refused", False)
     except HTTPException as e:
         check("a step-named frame without a valid time is refused", e.status_code == 502)

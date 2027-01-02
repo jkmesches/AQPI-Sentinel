@@ -135,7 +135,8 @@ def _read_image_blocking(path: str) -> FsResponse:
         body = fh.read()
     # Trust the bytes, not the extension: a truncated or half-written frame
     # would otherwise be cached and archived as a valid PNG.
-    if not body.startswith(b"\x89PNG\r\n\x1a\n"):
+    # A whole PNG ends with its IEND chunk.
+    if not body.startswith(b"\x89PNG\r\n\x1a\n") or b"IEND" not in body[-16:]:
         return FsResponse(502)
     return FsResponse(200, body, "image/png")
 

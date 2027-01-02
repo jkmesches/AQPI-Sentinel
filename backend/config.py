@@ -309,11 +309,16 @@ PRODUCTS = {
     #
     # Detection of a genuine stall is ~10 minutes later than before, which
     # is the whole cost, against a stall that lasted 14h 06m.
+    #
+    # `rewritten`: each run writes its whole window again under the same
+    # valid-time names (seen on the published tree, 2027-01-01), so a name
+    # holds a different forecast every run. Keyed on the name, the map served
+    # an older run's forecast.
     "comp_now":               {"details": "composite_nowcast/details.json",
                                "image_dir": "composite_nowcast/images/",
                                "cadence_s": 120, "expected_steps": 31,
                                "max_freshness_s": -2400, "min_png_bytes": 5_000,
-                               "unit": "dBZ"},
+                               "unit": "dBZ", "rewritten": True},
     # Forecast products: two non-obvious calibrations.
     # 1. `min_png_bytes` lowered to 1500 — these products legitimately
     #    produce sub-5KB PNGs when no precip is predicted (most of a clear
@@ -366,22 +371,22 @@ PRODUCTS = {
                                "image_dir": "water_level/images/",
                                "cadence_s": 3600, "expected_steps": 19,
                                "max_freshness_s": -3600, "min_png_bytes": 5_000,
-                               "unit": "m"},
+                               "unit": "m", "rewritten": True},
     "water_depth":            {"details": "water_depth/details.json",
                                "image_dir": "water_depth/images/",
                                "cadence_s": 3600, "expected_steps": 19,
                                "max_freshness_s": -3600, "min_png_bytes": 5_000,
-                               "unit": "m"},
+                               "unit": "m", "rewritten": True},
     "max_water_level":        {"details": "max_water_level/details.json",
                                "image_dir": "max_water_level/images/",
                                "cadence_s": None, "expected_steps": 1,
                                "max_freshness_s": 90_000, "min_png_bytes": 5_000,
-                               "unit": "m"},
+                               "unit": "m", "rewritten": True},
     "max_water_depth":        {"details": "max_water_depth/details.json",
                                "image_dir": "max_water_depth/images/",
                                "cadence_s": None, "expected_steps": 1,
                                "max_freshness_s": 90_000, "min_png_bytes": 5_000,
-                               "unit": "m"},
+                               "unit": "m", "rewritten": True},
 }
 
 # Radar id → on-disk folder slug (from the JS bundle's `C` map).
@@ -729,6 +734,22 @@ def is_step_named(product_id: str) -> bool:
         KeyError: If the product is not published by this profile.
     """
     return bool(_product_cfg(product_id).get("step_named"))
+
+
+def is_rewritten(product_id: str) -> bool:
+    """Whether each run writes a product's frames again under the same names.
+
+    Args:
+        product_id: The product.
+
+    Returns:
+        True for the nowcast and the CoSMoS products, whose names give the time
+        a frame is valid for and say nothing about the run that forecast it.
+
+    Raises:
+        KeyError: If the product is not published by this profile.
+    """
+    return bool(_product_cfg(product_id).get("rewritten"))
 
 
 def image_path(product_id: str, image_name: str,

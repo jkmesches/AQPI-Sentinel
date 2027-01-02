@@ -36,6 +36,7 @@ from backend.alarms import engine as engine_module  # noqa: E402  path set up ab
 from backend.alarms.sinks import email as email_sink  # noqa: E402  path set up above
 from backend.api.routes import digest as digest_routes  # noqa: E402  path set up above
 from backend.api.routes import upstream  # noqa: E402  path set up above
+from backend.frame_images import SizedLru  # noqa: E402  path set up above
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 CHILD_TIMEOUT_S = 50
@@ -199,8 +200,10 @@ def png() -> bytes:
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch) -> Web:
     """Clear the routes' caches and return the client their requests would use."""
-    for cache in ("_IMAGE_CACHE", "_INFLIGHT", "_NEG_CACHE", "_activity_cache", "_PD_CACHE"):
-        monkeypatch.setattr(upstream, cache, type(getattr(upstream, cache))())
+    for cache in ("_INFLIGHT", "_NEG_CACHE", "_PD_CACHE"):
+        monkeypatch.setattr(upstream, cache, {})
+    for cache in ("_IMAGE_CACHE", "_activity_cache"):
+        monkeypatch.setattr(upstream, cache, SizedLru(1_000_000))
     return Web()
 
 

@@ -70,7 +70,9 @@ def build_tree(root: str, day: datetime) -> None:
     os.makedirs(d, exist_ok=True)
     for minute in (0, 3):
         ts = (day + timedelta(minutes=minute)).strftime("%Y%m%d-%H%M")
-        Path(d, f"ebay_CorrReflectivity_{ts}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        Path(d, f"ebay_CorrReflectivity_{ts}.png").write_bytes(
+            b"\x89PNG\r\n\x1a\n" + b"\0\0\0\0IEND\xaeB`\x82"
+        )
 
 
 def test_mounted(root: str, day: datetime) -> None:

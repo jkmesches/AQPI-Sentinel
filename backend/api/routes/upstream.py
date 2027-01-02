@@ -13,10 +13,13 @@ from zoneinfo import ZoneInfo as _ZoneInfo
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 
+from ...archive import lookup_by_source as _archive_lookup  # noqa: TID252  file convention
+from ...archive import save_image as _archive_save  # noqa: TID252  file convention
 from ...checks.transports import CheckContext  # noqa: TID252  relative, as every import in this module
 from ...config import (HAS_RADARCA, NEXRAD_SITES, PRODUCTS,  # noqa: TID252  file convention
-                       RADAR_FOLDER, SETTINGS, image_path, is_step_named,
+                       RADAR_FOLDER, SETTINGS, image_path, is_rewritten, is_step_named,
                        manifest_rel, moment_to_prefix)
+from ... import frame_images as _frames  # noqa: TID252  relative, as every import in this module
 from ... import fs_products as _fs
 from ... import stream_files as _streams
 from ...errors import humanize_error
@@ -113,7 +116,7 @@ async def latest_product_image(product_id: str, request: Request,
     try:
         body, ct, prov = await _serve_source(
             request.app, ctx, file_path, fetcher=_product_fetcher(file_path),
-            cache_key=_frame_key(product_id, file_path, steps[-1]))
+            cache_key=_frame_key(product_id, file_path, steps, -1))
     except HTTPException:
         raise
     except Exception as e:
@@ -129,7 +132,11 @@ async def latest_product_image(product_id: str, request: Request,
 async def product_steps(product_id: str, request: Request,
                         unit: str | None = None) -> dict[str, object]:
     """Return the time-step manifest for a product so the frontend can drive
-    play/step controls on the map. {n, current_idx, steps:[{i,ts,imageName}]}.
+    play/step controls on the map. {n, current_idx, steps:[{i,ts,imageName,frame}]}.
+
+    `frame` identifies a step's picture. It changes when a new forecast run
+    replaces the picture, even where the file name and the time stay the same,
+    so the map can keep a frame for as long as its `frame` is listed.
 
     Wraps the upstream call so transport errors surface as a clean 502 to the
     client instead of a 500 with an httpx traceback — the frontend retries
@@ -160,7 +167,8 @@ async def product_steps(product_id: str, request: Request,
     raw = await _product_steps_cached(ctx, product_id, details, unit)
     out = [
         {"i": i, "ts": s.get("timestamp"), "imageName": s.get("imageName"),
-         "day": s.get("day"), "date": s.get("date"), "time": s.get("time")}
+         "day": s.get("day"), "date": s.get("date"), "time": s.get("time"),
+         "frame": _frame_id(product_id, raw, i)}
         for i, s in enumerate(raw)
     ]
     return {"product_id": product_id, "n": len(out), "current_idx": len(out) - 1, "steps": out}
@@ -168,22 +176,29 @@ async def product_steps(product_id: str, request: Request,
 
 @router.get("/product_image.png")
 async def product_image_by_step(product_id: str, step: int, request: Request,
-                                unit: str | None = None) -> Response:
-    """Return the PNG for an arbitrary step (0-indexed; negative wraps from end).
+                                unit: str | None = None,
+                                ts: str | None = None) -> Response:
+    """Return the picture for one step (0-indexed; negative wraps from end).
+
+    A browser that reads WebP gets the lossless WebP copy once there is one,
+    which holds the same pixels in fewer bytes.
 
     Args:
         product_id: The product.
         step: Which step, negative counting from the newest.
         request: The incoming request, for the app context.
         unit: One of this product's units, or None for the canonical one.
+        ts: The step's time as /product_steps gave it. The window moves while
+            a page holds its list, so the step with this time is served even
+            when `step` now points at another.
 
     Returns:
         The frame.
 
     Raises:
-        HTTPException: 404 for an unknown product or an empty manifest, 400
-            for a step out of range or a unit this product does not
-            publish, 502 for an upstream fault.
+        HTTPException: 404 for an unknown product, an empty manifest or a
+            time no longer listed, 400 for a step out of range or a unit this
+            product does not publish, 502 for an upstream fault.
     """
     _PROXY_HITS["product_image"] += 1
     if product_id not in PRODUCTS:
@@ -201,92 +216,213 @@ async def product_image_by_step(product_id: str, step: int, request: Request,
     steps = await _product_steps_cached(ctx, product_id, details, unit)
     if not steps:
         raise HTTPException(404, "No scans available")
-    if step < 0:
-        step = len(steps) + step
-    if step < 0 or step >= len(steps):
-        raise HTTPException(400, f"Step out of range (0..{len(steps)-1})")
+    step = _step_index(steps, step, ts)
     name = steps[step]["imageName"]
     file_path = image_path(product_id, name, unit)
     _fetch = _product_fetcher(file_path)
+    frame_key = _frame_key(product_id, file_path, steps, step)
+    headers = {
+        # Short, because the same URL can name a newer forecast run's picture.
+        # The map keeps its own copy of each frame under the frame's identity.
+        "cache-control": "public, max-age=30",
+        "vary": "Accept",
+        "x-scan-name": name,
+        "x-scan-ts": steps[step].get("timestamp") or "",
+        "x-step": str(step),
+        "x-total": str(len(steps)),
+    }
+
+    wants_webp = "image/webp" in request.headers.get("accept", "")
+    small = _WEBP_CACHE.get(frame_key or file_path) if wants_webp else None
+    if small is not None:
+        return Response(
+            content=small, media_type="image/webp", headers={**headers, "x-sentinel-cache": "lru"}
+        )
 
     # LRU -> local archive -> upstream. Scrubbing over frames Sentinel has
-    # already captured now costs radarca nothing at all. A step-named
-    # forecast frame skips the archive, which only knows the file name.
+    # already captured now costs radarca nothing at all. A forecast frame
+    # skips the archive, which only knows the file name.
     try:
         body, ct, prov = await _serve_source(
-            request.app, ctx, file_path, fetcher=_fetch,
-            cache_key=_frame_key(product_id, file_path, steps[step]))
+            request.app, ctx, file_path, fetcher=_fetch, cache_key=frame_key
+        )
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(502, f"Upstream image fetch failed: {humanize_error(e)}")
+        raise HTTPException(502, f"Upstream image fetch failed: {humanize_error(e)}") from e
 
+    if wants_webp:
+        _ = _queue_webp(frame_key or file_path, body)
     return Response(
-        content=body, media_type=ct or "image/png",
-        # === Cacheable, but deliberately short ===
-        # MapView requests this URL twice per frame — preloadImage() then
-        # MapLibre's updateImage() — so a cacheable response collapses the
-        # pair into one network fetch. That only works because preloadImage
-        # now sets crossOrigin='anonymous'; without it the preload caches an
-        # OPAQUE entry that the CORS fetch cannot reuse, which is what broke
-        # every frame on 2026-08-27.
-        #
-        # Short TTL because the URL is keyed by STEP INDEX and the
-        # step->frame mapping shifts as the rolling window advances. The
-        # client also appends a per-render cache-buster, so reuse only ever
-        # happens within a single render — 30s is far more headroom than the
-        # preload/update gap needs, and far below the ~120s publish cycle.
-        headers={"cache-control": "public, max-age=30",
-                 "x-sentinel-cache": prov,
-                 "x-scan-name": name,
-                 "x-scan-ts": steps[step].get("timestamp") or "",
-                 "x-step": str(step), "x-total": str(len(steps))},
+        content=body, media_type=ct or "image/png", headers={**headers, "x-sentinel-cache": prov}
     )
 
 
-from collections import OrderedDict as _OrderedDict
+def _step_index(steps: list[dict[str, Any]], step: int, ts: str | None) -> int:
+    """Find the step a request means in the manifest as it is now.
 
-from ...archive import lookup_by_source as _archive_lookup
-from ...archive import save_image as _archive_save
+    Args:
+        steps: The manifest's steps, not empty.
+        step: The index asked for, negative counting from the newest.
+        ts: The time asked for, or None to go by the index alone.
+
+    Returns:
+        The index of the step.
+
+    Raises:
+        HTTPException: 400 for an index out of range with no time to go by,
+            404 for a time the manifest no longer lists.
+    """
+    at = step + len(steps) if step < 0 else step
+    in_range = 0 <= at < len(steps)
+    if ts is None:
+        if not in_range:
+            raise HTTPException(400, f"Step out of range (0..{len(steps) - 1})")
+        return at
+    if in_range and steps[at].get("timestamp") == ts:
+        return at
+    for i, s in enumerate(steps):
+        if s.get("timestamp") == ts:
+            return i
+    raise HTTPException(404, f"no step at {ts}")
 
 
-def _frame_key(product_id: str, source: str, step: dict[str, Any]) -> str | None:
+def _frame_run(product_id: str, steps: list[dict[str, Any]], index: int) -> str | None:
+    """Return what tells one run's frame from another's, when the name does not.
+
+    Most products put the frame's time in its file name and write it once, so
+    the name alone identifies the bytes. Two kinds reuse their names. A
+    `step_named` product (the HRRR forecasts) is told apart by the step's valid
+    time, which moves with each run. A `rewritten` product (the nowcast and
+    CoSMoS) keeps the valid time too, so it takes the time its window starts.
+    The manifest is written after the run's frames (measured on the published
+    tree, 2026-11-25 and 2027-01-01), so it never names bytes from an older run.
+
+    Args:
+        product_id: The product.
+        steps: The manifest's steps.
+        index: The step the frame came from.
+
+    Returns:
+        The time that identifies the run, or None when the name is enough.
+
+    Raises:
+        HTTPException: 502 when that time is missing, since the name alone
+            would serve an old run's frame.
+    """
+    if is_step_named(product_id):
+        step = steps[index]
+    elif is_rewritten(product_id):
+        step = steps[0]
+    else:
+        return None
+    run = step.get("timestamp")
+    if not run:
+        raise HTTPException(
+            502,
+            f"{product_id} step {step.get('imageName')!r} has no timestamp, "
+            "and its file name alone does not identify the frame",
+        )
+    return str(run)
+
+
+def _frame_key(product_id: str, source: str, steps: list[dict[str, Any]], index: int) -> str | None:
     """The memory-cache key for one manifest step's frame, when its name is not enough.
-
-    Most products put the frame's time in its file name, so the name alone
-    identifies the bytes and the caches key on it. A `step_named` product
-    (the HRRR forecasts) overwrites the same names every run, so its key adds
-    the step's valid time, which moves with each run. The manifest is written
-    after the run's frames (measured on the published tree, 2026-11-25), so a
-    manifest's valid time never names bytes from an older run.
 
     Args:
         product_id: The product.
         source: The frame's path, from image_path.
-        step: The manifest step the frame came from.
+        steps: The manifest's steps.
+        index: The step the frame came from.
 
     Returns:
-        "<source>@<valid time>" for a step-named product, else None, which
-        keeps the plain name as the key and the archive in front of upstream.
+        "<source>@<time>" for a product whose names are reused, else None,
+        which keeps the plain name as the key and the archive in front of
+        upstream.
 
     Raises:
-        HTTPException: 502 when a step-named product's step has no valid time,
-            since the name alone would serve an old run's frame.
+        HTTPException: 502 when the time that tells the runs apart is missing.
     """
-    if not is_step_named(product_id):
-        return None
-    valid = step.get("timestamp")
-    if not valid:
-        raise HTTPException(
-            502, f"{product_id} step {step.get('imageName')!r} has no timestamp, "
-                 "and its file name alone does not identify the frame")
-    return f"{source}@{valid}"
+    run = _frame_run(product_id, steps, index)
+    return None if run is None else f"{source}@{run}"
 
-# LRU cache (process-local). Bytes are kept in-memory so re-rendering the
-# same timeline cell doesn't hit the disk or radarca again. Bounded so
-# memory stays predictable; eviction is FIFO-by-recency.
-_IMAGE_CACHE: "_OrderedDict[str, tuple[bytes, str]]" = _OrderedDict()
-_IMAGE_CACHE_MAX = 256
+
+def _frame_id(product_id: str, steps: list[dict[str, Any]], index: int) -> str | None:
+    """Return the identity /product_steps gives one step's picture.
+
+    Args:
+        product_id: The product.
+        steps: The manifest's steps.
+        index: The step.
+
+    Returns:
+        The file name, with the run's time where the name is reused, or None
+        when the step doesn't say enough to identify its picture.
+    """
+    try:
+        run = _frame_run(product_id, steps, index)
+    except HTTPException:
+        return None
+    name = steps[index].get("imageName")
+    return name if run is None or name is None else f"{name}@{run}"
+
+
+_MB = 1_000_000
+
+# Frames by key, in memory, so a frame already read is not read again. The
+# composites run to about 1 MB each, so a bound on the count would say little
+# about the memory used.
+_IMAGE_CACHE: _frames.SizedLru[tuple[bytes, str]] = _frames.SizedLru(256 * _MB)
+# The same frames as lossless WebP, under the same keys.
+_WEBP_CACHE: _frames.SizedLru[bytes] = _frames.SizedLru(256 * _MB)
+# Frames being encoded, and the most that may wait. A burst past it is served
+# as PNG and encoded on a later request.
+_WEBP_TASKS: dict[str, _asyncio.Task[None]] = {}
+_WEBP_MAX_WAITING = 64
+# Frames that gain nothing as WebP, so they are not encoded at each request.
+_WEBP_SKIP: _frames.SizedLru[bool] = _frames.SizedLru(10_000)
+
+
+async def _encode_frame(key: str, body: bytes) -> None:
+    """Encode one frame and keep the copy, or note that there is no gain."""
+    small = await _frames.encode_webp_async(body)
+    if small is None:
+        _WEBP_SKIP.put(key, True)
+    else:
+        _WEBP_CACHE.put(key, small, len(small))
+
+
+def _queue_webp(key: str, body: bytes) -> _asyncio.Task[None] | None:
+    """Encode a frame in the background, unless that is done, underway or not worth it.
+
+    Args:
+        key: The frame's cache key.
+        body: Its PNG bytes.
+
+    Returns:
+        The task encoding it, or None when nothing needs encoding.
+    """
+    running = _WEBP_TASKS.get(key)
+    if running is not None:
+        return running
+    if (
+        len(body) < _frames.WEBP_MIN_BYTES
+        or key in _WEBP_CACHE
+        or key in _WEBP_SKIP
+        or len(_WEBP_TASKS) >= _WEBP_MAX_WAITING
+    ):
+        return None
+    task = _asyncio.create_task(_encode_frame(key, body))
+    _WEBP_TASKS[key] = task
+
+    def _done(t: _asyncio.Task[None]) -> None:
+        _ = _WEBP_TASKS.pop(key, None)
+        if not t.cancelled() and t.exception() is not None:
+            _log.warning("could not encode %s as WebP: %r", key, t.exception())
+
+    task.add_done_callback(_done)
+    return task
+
 
 # === Load-bearing: single-flight, negative cache, and a concurrency cap ===
 #
@@ -324,6 +460,8 @@ _PROXY_HITS: dict[str, int] = {"product_image": 0, "xband_scan": 0,
                                "image_by_source": 0, "tilt_image": 0}
 
 _PD_TTL_S = 90.0
+# The same off the mount, where a read costs milliseconds.
+_PD_MOUNT_TTL_S = 15.0
 _PD_CACHE: dict[str, tuple[float, list]] = {}
 _PD_REFRESHING: set[str] = set()
 
@@ -539,11 +677,32 @@ async def _pd_refresh_bg(ctx: CheckContext, product_id: str,
 async def _product_steps_cached(ctx: CheckContext, product_id: str,
                                 details_path: str,
                                 unit: str | None = None) -> list:
-    """Stale-while-revalidate, for the same reason as _xband_listing_cached:
-    switching composite must not block on a 3-8s upstream call."""
+    """Return a product's steps, from memory while they are recent enough.
+
+    From radarca an old list is served while a new one loads, for the same
+    reason as _xband_listing_cached: switching composite must not block on a
+    3-8 s upstream call. From the mount the read takes milliseconds, and a list
+    nobody had asked for in an hour would name frames that are gone, so the
+    old list is served only when the read fails.
+
+    Raises:
+        HTTPException: When there is no list to fall back on and the read
+            fails, as _pd_fetch says.
+    """
     now = _time_mod.monotonic()
     key = _pd_key(product_id, unit)
     hit = _PD_CACHE.get(key)
+    if _fs.available():
+        if hit is not None and hit[0] > now:
+            return hit[1]
+        try:
+            steps = await _pd_fetch(ctx, details_path, product_id)
+        except HTTPException:
+            if hit is None:
+                raise
+            steps = hit[1]
+        _PD_CACHE[key] = (now + _PD_MOUNT_TTL_S, steps)
+        return steps
     if hit is not None:
         if hit[0] <= now and key not in _PD_REFRESHING:
             _PD_REFRESHING.add(key)
@@ -613,7 +772,6 @@ async def _serve_source(app, ctx, source: str, fetcher=None,
     cached = _IMAGE_CACHE.get(key)
     if cached is not None:
         body, ct = cached
-        _IMAGE_CACHE.move_to_end(key)
         return body, ct, "lru"
 
     store = getattr(app.state, "store", None)
@@ -622,9 +780,7 @@ async def _serve_source(app, ctx, source: str, fetcher=None,
         hit = await _archive_lookup(pool, SETTINGS.archive_root, source)
         if hit is not None:
             body, ct = hit
-            _IMAGE_CACHE[key] = (body, ct)
-            while len(_IMAGE_CACHE) > _IMAGE_CACHE_MAX:
-                _IMAGE_CACHE.popitem(last=False)
+            _IMAGE_CACHE.put(key, (body, ct), len(body))
             return body, ct, "disk"
 
     # A frame that has aged out of the origin's rolling window exists only in
@@ -697,9 +853,7 @@ async def _fetch_image_upstream(ctx, pool, source: str, fetcher=None,
         raise HTTPException(502, f"upstream image HTTP {ir.status_code} for {source}")
     body = ir.content
     ct = ir.headers.get("content-type", "image/png")
-    _IMAGE_CACHE[key] = (body, ct)
-    while len(_IMAGE_CACHE) > _IMAGE_CACHE_MAX:
-        _IMAGE_CACHE.popitem(last=False)
+    _IMAGE_CACHE.put(key, (body, ct), len(body))
     # Opportunistically archive — same logic as a live L4 capture, so a
     # source we proxy-fetched for the first time gets a long-term home.
     if pool is not None and SETTINGS.archive_enabled:
@@ -715,8 +869,10 @@ async def _fetch_image_upstream(ctx, pool, source: str, fetcher=None,
 
 _XBAND_TS_RE = __import__("re").compile(r"_(\d{8})-(\d{4})\.png$")
 
-# in-memory cache: scan_path → non-empty pixel fraction (0..1)
-_activity_cache: dict[str, float] = {}
+# Painted share of each frame, 0 to 1, by the key its picture is cached under.
+_activity_cache: _frames.SizedLru[float] = _frames.SizedLru(20_000)
+# How many frames one activity request reads and measures at a time.
+_ACTIVITY_WIDTH = 4
 
 
 async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
@@ -732,8 +888,11 @@ async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
 
     `fetcher` reads the frame off the mount where there is one, as the map's
     own request does. The two share one fetch per frame, so a slower source
-    here would hold up the map. `cache_key` is _frame_key's, for a step-named
-    frame, and keys this cache as it keys _serve_source's.
+    here would hold up the map. `cache_key` is _frame_key's, for a frame whose
+    name is reused, and keys this cache as it keys _serve_source's.
+
+    The decode runs in a thread. On the event loop, 31 composites held up
+    everything else the server had to answer.
     """
     key = cache_key or scan_path
     cached = _activity_cache.get(key)
@@ -745,16 +904,57 @@ async def _activity_for(app: FastAPI, ctx: CheckContext, scan_path: str,
     except Exception:
         # Not cached, since the frame may be readable a moment later.
         return 0.0
-    try:
-        import io as _io
-        import numpy as _np
-        from PIL import Image as _Img
-        arr = _np.asarray(_Img.open(_io.BytesIO(body)).convert("RGBA"))
-        ratio = float((arr[:, :, 3] > 10).sum()) / arr[:, :, 3].size
-    except Exception:
-        ratio = 0.0
-    _activity_cache[key] = ratio
+    ratio = await _asyncio.to_thread(_frames.painted_share, body)
+    _activity_cache.put(key, ratio)
     return ratio
+
+
+async def warm_frame(key: str, body: bytes) -> None:
+    """Measure and encode one frame before the map asks for it.
+
+    Args:
+        key: The key the frame is cached under, from _frame_key or its path.
+        body: Its PNG bytes.
+    """
+    if key not in _activity_cache:
+        ratio = await _asyncio.to_thread(_frames.painted_share, body)
+        _activity_cache.put(key, ratio)
+    encoding = _queue_webp(key, body)
+    if encoding is not None:
+        await _asyncio.shield(encoding)
+    elif key not in _WEBP_CACHE:
+        # Not worth encoding, so the PNG is what gets served.
+        _IMAGE_CACHE.put(key, (body, "image/png"), len(body))
+
+
+async def published_frames(ctx: CheckContext, product_id: str) -> list[tuple[str, str]]:
+    """List a product's frames as its manifest names them now.
+
+    Args:
+        ctx: The app's check context.
+        product_id: The product.
+
+    Returns:
+        (path, cache key) pairs, oldest first.
+
+    Raises:
+        HTTPException: When the manifest cannot be read, or a frame that needs
+            a time to identify it has none.
+    """
+    steps = await _product_steps_cached(ctx, product_id, manifest_rel(product_id))
+    sources = [image_path(product_id, s["imageName"]) for s in steps]
+    return [(src, _frame_key(product_id, src, steps, i) or src) for i, src in enumerate(sources)]
+
+
+async def _measure_all(measures: list[Callable[[], Awaitable[float]]]) -> list[float]:
+    """Run each measurement, a few at a time, and return the results in order."""
+    width = _asyncio.Semaphore(_ACTIVITY_WIDTH)
+
+    async def _one(measure: Callable[[], Awaitable[float]]) -> float:
+        async with width:
+            return await measure()
+
+    return await _asyncio.gather(*(_one(m) for m in measures))
 
 
 async def _product_activity(request: Request, product_id: str) -> list[dict[str, object]]:
@@ -763,14 +963,17 @@ async def _product_activity(request: Request, product_id: str) -> list[dict[str,
         raise HTTPException(404, f"unknown product: {product_id}")
     ctx = request.app.state.context
     steps = await _product_steps_cached(ctx, product_id, manifest_rel(product_id))
-    out: list[dict[str, object]] = []
-    for i, s in enumerate(steps):
-        path = image_path(product_id, s["imageName"])
-        ratio = await _activity_for(
-            request.app, ctx, path, _product_fetcher(path), _frame_key(product_id, path, s)
-        )
-        out.append({"i": i, "ts": s.get("timestamp"), "activity": ratio})
-    return out
+
+    def _measure(i: int) -> Callable[[], Awaitable[float]]:
+        path = image_path(product_id, steps[i]["imageName"])
+        key = _frame_key(product_id, path, steps, i)
+        return lambda: _activity_for(request.app, ctx, path, _product_fetcher(path), key)
+
+    ratios = await _measure_all([_measure(i) for i in range(len(steps))])
+    return [
+        {"i": i, "ts": s.get("timestamp"), "activity": ratio}
+        for i, (s, ratio) in enumerate(zip(steps, ratios, strict=True))
+    ]
 
 
 async def _radar_activity(request: Request, radar: str, moment: str) -> list[dict[str, object]]:
@@ -783,12 +986,16 @@ async def _radar_activity(request: Request, radar: str, moment: str) -> list[dic
         frames = await _xband_frames(radar, moment, ctx, store.pool if store else None)
     except KeyError as e:
         raise HTTPException(400, f"unknown moment: {moment}") from e
-    out: list[dict[str, object]] = []
-    for i, (ts, source) in enumerate(frames):
+
+    def _measure(ts: _dt.datetime, source: str) -> Callable[[], Awaitable[float]]:
         fetcher = _xband_fs_fetcher(radar, moment, ts, source)
-        ratio = await _activity_for(request.app, ctx, source, fetcher)
-        out.append({"i": i, "ts": ts.isoformat(), "activity": ratio})
-    return out
+        return lambda: _activity_for(request.app, ctx, source, fetcher)
+
+    ratios = await _measure_all([_measure(ts, source) for ts, source in frames])
+    return [
+        {"i": i, "ts": ts.isoformat(), "activity": ratio}
+        for i, ((ts, _source), ratio) in enumerate(zip(frames, ratios, strict=True))
+    ]
 
 
 @router.get("/activity")

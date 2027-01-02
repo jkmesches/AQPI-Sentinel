@@ -123,8 +123,15 @@ async def stats(request: Request):
     # Image cache -----------------------------------------------------
     image_cache: dict[str, object]
     try:
-        from .upstream import _IMAGE_CACHE, _IMAGE_CACHE_MAX
-        image_cache = {"size": len(_IMAGE_CACHE), "max": _IMAGE_CACHE_MAX}
+        from .upstream import _IMAGE_CACHE, _WEBP_CACHE
+
+        image_cache = {
+            "size": len(_IMAGE_CACHE),
+            "bytes": _IMAGE_CACHE.total,
+            "max_bytes": _IMAGE_CACHE.max_size,
+            "webp_size": len(_WEBP_CACHE),
+            "webp_bytes": _WEBP_CACHE.total,
+        }
     except Exception:
         image_cache = {"size": None}
 

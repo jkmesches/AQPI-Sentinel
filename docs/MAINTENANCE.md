@@ -126,7 +126,7 @@ that show up in `/api/_debug/stats`:
 | `event_loop_lag_ms` > 100 sustained | Backend CPU-bound. Usually Playwright (L3 overlay check). | Inspect with `py-spy top` against the backend PID. If it's the Playwright Chromium worker, scale to a bigger host or disable L3 in `backend/checks/__init__.py`. |
 | `asyncpg.in_use == max_size` sustained | Pool saturation. | Bump pool max in `backend/db/store.py` (`Store.connect` → `max_size`). Default 10; 20 is fine for the radarca scale. |
 | `httpx.in_flight` consistently > 10 | Upstream slow OR check cadences too tight. | Verify with the per-cadence math in [`02-deployment.md` § Choosing a host](02-deployment.md#1-choosing-a-host). Loosen cadences in `backend/config.py` if needed. |
-| `image_cache.size` at max + sluggish UI | LRU eviction churn — usually fine, but if RAM is tight, lower `_IMAGE_CACHE_MAX` in `backend/api/routes/upstream.py`. | |
+| `image_cache.bytes` near `max_bytes`, or `webp_bytes` near 256 MB | The frame caches are full and drop their oldest frames, which is usually fine. If RAM is tight, lower the sizes of `_IMAGE_CACHE` and `_WEBP_CACHE` in `backend/api/routes/upstream.py`. | |
 | `scheduler.tasks_running < tasks_total` | A check task crashed and didn't restart. | Restart backend. If it recurs, the check has a bug — check logs for the crash trace. |
 | Frequent `WebSocket context lost` in mobile logs | iOS Safari dropped the WS while the tab was backgrounded — this is normal, the client reconnects. | No fix needed; only worry if it's not reconnecting. |
 

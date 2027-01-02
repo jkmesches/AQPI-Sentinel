@@ -238,6 +238,11 @@ async def lifespan(app: FastAPI):
     await prewarm.start()
     app.state.prewarm = prewarm
 
+    from ..frame_warm import FrameWarmer
+
+    frame_warmer = FrameWarmer(ctx)
+    frame_warmer.start()
+
     # Daily activity report. Config lives in settings.digest so the admin UI
     # can change the hour or the recipients without a redeploy; disabled until
     # someone gives it a recipient.
@@ -263,6 +268,7 @@ async def lifespan(app: FastAPI):
         if composite_count is not None:
             await composite_count.stop()
         await digest.stop()
+        await frame_warmer.stop()
         await prewarm.stop()
         await retention.stop()
         await sched.stop()
