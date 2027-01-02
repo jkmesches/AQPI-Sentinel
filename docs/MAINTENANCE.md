@@ -400,6 +400,31 @@ USGS has no name for the American River below Folsom Lake, so `PATH_NAMES` in th
 
 The script stops without writing a file if a service answers with fewer rows than it has, or if the file would be over 6 MB. The tests check that well-known rivers and dams are present and that the river gauges are on a river.
 
+### Refresh the flow percentiles
+
+The colors of the map's stream gauges compare each gauge's newest reading with the flow USGS measured there on the same calendar day in other years. Those percentiles ship in `backend/reference/flow_percentiles.csv.gz`. USGS recomputes them as it approves more data, so rebuild the file about once a year, and after `stream_sites.csv` changes:
+
+```bash
+python scripts/fetch_flow_percentiles.py   # about 3 minutes
+python -m pytest validation_tests/test_fetch_flow_percentiles.py validation_tests/test_flow_percentiles.py
+```
+
+The numbers come from USGS's [statistics service](https://waterdata.usgs.gov/statistics-documentation/), for discharge (parameter 00060) by day of the year. The script stops and keeps the old file if it gets fewer than 320 stations, a day of the year is missing, or the file would be over 2 MB. On January 1, 2027, 325 of the 468 gauges had percentiles, and the file was 1.3 MB.
+
+The classes and the rules for leaving a gauge out are the ones of USGS's [National Water Dashboard](https://dashboard.waterdata.usgs.gov/app/nwd/en/):
+
+| Percentile of the day | Class |
+|---|---|
+| under 10 | much below normal |
+| 10 to 24 | below normal |
+| 25 to 75 | normal |
+| 76 to 90 | above normal |
+| over 90 | much above normal |
+
+A gauge has no class with fewer than 20 years of data for the day, without a reading in the last 4 hours, or while its stream isn't flowing. Streams that run backward at times have none either, and neither do canals, reservoirs, and partial releases, where a gate or a pump sets the flow. On February 29, a gauge with fewer than 20 leap years is compared with February 28.
+
+If the file is missing or damaged, the log says "the flow percentiles can't be used", and the gauges are drawn without colors. An open page also drops the colors when it couldn't fetch the gauge list for an hour.
+
 ### Edit detection thresholds
 
 `/admin/thresholds` is the canonical place. The page has four sections:

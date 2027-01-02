@@ -10,6 +10,9 @@ Two producers write one CSV each into the archive, with one column per hour, nam
   each hour. It holds that day and the day before, and an empty cell means no reading. The newest
   hour is empty for about a fifth of the stations that report.
 
+Both hold cubic meters per second. USGS reports cubic feet per second, and the job that writes the
+observations multiplies them by 0.028316846592.
+
 The forecast is written in place, so a reader can find half of one. See ``newest_forecast``. The
 observations are written beside the old file and swapped in whole.
 """
@@ -19,7 +22,6 @@ from __future__ import annotations
 import csv
 import errno
 import io
-import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -41,6 +43,8 @@ FORECAST_LOOKBACK_H: Final = 6
 # A forecast file younger than this may still be being written.
 SETTLE_S: Final = 60.0
 NO_VALUE: Final = -999999.0
+# The Amazon, the largest river, carries about 200,000 m³/s.
+MAX_FLOW_M3S: Final = 1_000_000.0
 OBSERVED_WINDOW: Final = timedelta(hours=24)
 
 # A dead mount holds each reading thread until it answers. The map's requests need no login, so they
@@ -65,6 +69,15 @@ class FlowTable:
     hours: tuple[str, ...]
     rows: dict[str, tuple[str, ...]]
     written: datetime
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One flow that a gauge measured."""
+
+    hour: datetime
+    flow_m3s: float
+    """In cubic meters per second. Negative where the tide runs upstream."""
 
 
 @dataclass(frozen=True)
@@ -261,11 +274,14 @@ def has_reading(cell: str) -> bool:
 
     USGS writes -999999 for no value, and words such as ``Ice`` for a gauge that can't measure.
     """
+    # Python also reads "1_000" and the digits of other scripts as numbers.
+    if not cell.isascii() or "_" in cell:
+        return False
     try:
         value = float(cell)
     except ValueError:
         return False
-    return math.isfinite(value) and value != NO_VALUE
+    return abs(value) < MAX_FLOW_M3S and value != NO_VALUE
 
 
 def _no_series(key: tuple[str, ...], name: str, status: str) -> Reply:
@@ -307,7 +323,7 @@ async def forecast_reply(comid: str, at: datetime, now: datetime) -> Reply:
         return _no_series(FORECAST_KEY, comid, "no_reach")
     return {
         "headers": ["COMID", *forecast.table.hours],
-        "values": [comid, *cells],
+        "values": [comid, *(cell if has_reading(cell) else "" for cell in cells)],
         "init_hour": f"{forecast.run:%Y%m%d_%H}",
     }
 
@@ -346,14 +362,14 @@ async def observed_reply(site_no: str, at: datetime) -> Reply:
     }
 
 
-async def live_sites(at: datetime) -> frozenset[str]:
-    """List the stations with a reading in the 24 hours to a time.
+async def latest_readings(at: datetime) -> dict[str, Reading]:
+    """Find each station's newest reading in the 24 hours to a time.
 
     Args:
         at: The time.
 
     Returns:
-        Their USGS station numbers.
+        The readings by USGS station number. A station without one isn't there.
 
     Raises:
         FileNotFoundError: If there is no file for those hours.
@@ -362,10 +378,22 @@ async def live_sites(at: datetime) -> frozenset[str]:
         TimeoutError: If the archive doesn't answer.
     """
     table = await newest_observed(at, LIST_IO)
-    shown = _last_day(table, at)
-    return frozenset(
-        site for site, cells in table.rows.items() if any(has_reading(cells[i]) for i in shown)
-    )
+    shown = [(hour, i) for i in _last_day(table, at) if (hour := hour_of(table.hours[i]))]
+    newest_first = sorted(shown, reverse=True)
+    return {
+        site: reading
+        for site, cells in table.rows.items()
+        if (reading := _newest_reading(cells, newest_first)) is not None
+    }
+
+
+def _newest_reading(
+    cells: tuple[str, ...], newest_first: list[tuple[datetime, int]]
+) -> Reading | None:
+    for hour, index in newest_first:
+        if has_reading(cells[index]):
+            return Reading(hour, float(cells[index]))
+    return None
 
 
 def reporting(table: FlowTable, hours: int) -> int:

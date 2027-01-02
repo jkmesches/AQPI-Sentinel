@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import gzip
 import os
 import sys
 import threading
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SENTINEL_DB_URL", "postgresql://unused/unused")
 
-from backend import fs_products, stream_files  # noqa: E402  path set up above
+from backend import flow_percentiles, fs_products, stream_files  # noqa: E402  path set up above
 from backend.api.routes import upstream  # noqa: E402  path set up above
 from backend.checks import layer1_stream_files as checks  # noqa: E402  path set up above
 from backend.checks.base import CheckResult  # noqa: E402  path set up above
@@ -227,6 +228,37 @@ def test_a_run_with_too_few_reaches_gives_way_to_the_one_before(
     _ = archive.forecast(NOW.replace(hour=4, minute=0))
     _ = archive.forecast(NOW.replace(hour=5, minute=0), text=table(["2027-01-01-0600"], rows))
     assert forecast()["init_hour"] == "20270101_04"
+
+
+@pytest.mark.parametrize(
+    ("missing", "run"),
+    [((), "20261231_14"), ((14,), "20261231_13"), (tuple(range(8, 15)), None)],
+)
+def test_the_run_of_18_hours_ago_covers_the_hours_since(
+    archive: Archive, missing: tuple[int, ...], run: str | None
+) -> None:
+    """The chart draws that run as the previous forecast."""
+    newest = NOW.replace(minute=0)
+    for back in range(3, 32):
+        when = newest - back * HOUR
+        if not (when.day == 31 and when.hour in missing):
+            _ = archive.forecast(when)
+    reply = forecast(at=newest - 18 * HOUR)
+    assert reply.get("init_hour") == run
+    if run is None:
+        assert reply["status"] == "unavailable"
+    elif not missing:
+        assert reply["headers"][1] == "2026-12-31-1500"
+        assert reply["headers"][-1] == "2027-01-01-0800"
+
+
+def test_an_hour_without_a_value_is_blank(archive: Archive) -> None:
+    """On the chart, -999999 would press the other lines flat."""
+    run = NOW.replace(hour=5, minute=0)
+    cells = ["1.5", "-999999", "", "nan", "2"]
+    text = table(columns(run + HOUR, 5), [("11", cells), ("22", ["3"] * 5)])
+    _ = archive.forecast(run, text=text)
+    assert forecast()["values"] == ["11", "1.5", "", "", "", "2"]
 
 
 def test_a_reach_outside_the_forecast_is_named_so(archive: Archive) -> None:
@@ -591,6 +623,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
     now = [NOW.timestamp()]
     monkeypatch.setattr(upstream, "_time", SimpleNamespace(time=lambda: now[0]))
     upstream._LIVE_SITES_CACHE.clear()
+    upstream._NORMALS.clear()
     # A lock belongs to one event loop, and each test runs its own.
     monkeypatch.setattr(upstream, "_LIVE_SITES_LOCK", asyncio.Lock())
     yield now
@@ -661,7 +694,155 @@ def test_busy_charts_do_not_change_which_gauges_are_live(
     assert [reply[0]["status"] for reply in replies] == ["R"] * 20
 
 
-@pytest.mark.parametrize("cell", ["", " ", "nan", "NaN", "inf", "-inf", "Ice", "Eqp", "-999999"])
+# ---- the flow on the list
+
+NAPA = "11458000"
+CANAL = "10351300"
+# In cubic meters per second. USGS's 75th and 90th percentile for the Napa River near Napa are
+# 475.5 and 1550 cubic feet per second on January 1, and 516.5 and 1818 on December 31.
+NAPA_ABOVE = f"{1000 * 0.028316846592:.6f}"
+
+
+def napa(client: TestClient) -> dict[str, Any]:
+    """Return what the list says of the Napa River near Napa."""
+    sites = client.get("/api/upstream/stream_gauges").json()["sites"]
+    return next(site for site in sites if site["site_no"] == NAPA)
+
+
+def test_the_list_ranks_a_river_and_not_a_canal(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    def cells(count: int) -> dict[str, list[str]]:
+        return {NAPA: ["9"] * (count - 2) + [NAPA_ABOVE, ""], CANAL: ["9"] * count}
+
+    write_observed(archive, NOW, cells)
+    found = napa(client)
+    assert (found["flow_m3s"], found["flow_at"]) == (float(NAPA_ABOVE), "2027-01-01T07:00Z")
+    assert (found["flow_class"], found["flow_day"]) == ("above", "12-31"), "still December there"
+    assert 75 < found["percentile"] <= 90
+    sites = client.get("/api/upstream/stream_gauges").json()["sites"]
+    canal = next(site for site in sites if site["site_no"] == CANAL)
+    assert canal["status"] == "R"
+    assert canal["flow_m3s"] == 9
+    assert "flow_class" not in canal
+    assert sum("flow_class" in site for site in sites) == 1
+
+
+def test_a_rank_is_dropped_when_no_newer_reading_can_be_read(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    write_observed(archive, NOW, lambda n: {NAPA: [NAPA_ABOVE] * n})
+    assert napa(client)["flow_class"] == "above"
+    _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
+    clock[0] += 3 * 3600
+    assert napa(client)["flow_class"] == "above", "the 08Z reading is 3 hours and 20 minutes old"
+    clock[0] += 3600
+    found = napa(client)
+    assert found["status"] == "R"
+    assert "flow_class" not in found
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "cut short", "another table"])
+def test_without_the_percentiles_the_list_is_plain(
+    archive: Archive,
+    client: TestClient,
+    clock: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    damage: str,
+) -> None:
+    path = tmp_path / "flow_percentiles.csv.gz"
+    whole = flow_percentiles.FILE.read_bytes()
+    if damage != "missing":
+        content = {"empty": b"", "cut short": whole[:5000], "another table": gzip.compress(b"a,b")}
+        _ = path.write_bytes(content[damage])
+    real = flow_percentiles.read_normals
+    monkeypatch.setattr(flow_percentiles, "read_normals", lambda days: real(days, path))
+    write_observed(archive, NOW, lambda n: {NAPA: [NAPA_ABOVE] * n})
+    found = napa(client)
+    assert (found["status"], "flow_m3s" in found, "flow_class" in found) == ("R", True, False)
+    _ = path.write_bytes(whole)
+    clock[0] += 301
+    assert napa(client)["flow_class"] == "above", "a file that can be read again is used"
+
+
+def test_any_other_trouble_with_the_percentiles_is_neutral_too(
+    archive: Archive, client: TestClient, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_days: frozenset[str]) -> flow_percentiles.Normals:
+        raise RuntimeError("something new")
+
+    monkeypatch.setattr(flow_percentiles, "read_normals", broken)
+    write_observed(archive, NOW, lambda n: {NAPA: [NAPA_ABOVE] * n})
+    found = napa(client)
+    assert (found["status"], "flow_class" in found) == ("R", False)
+
+
+def test_a_clock_that_is_set_back_gives_a_new_list(
+    archive: Archive, client: TestClient, clock: list[float]
+) -> None:
+    write_observed(archive, NOW, lambda n: {NAPA: [NAPA_ABOVE] * n})
+    assert napa(client)["flow_at"] == "2027-01-01T08:00Z"
+    clock[0] -= 3 * 3600
+    assert napa(client)["flow_at"] == "2027-01-01T05:00Z"
+    _ = archive.put(stream_files.observed_path(NOW), "half a li", NOW)
+    clock[0] -= 3600
+    found = napa(client)
+    assert found["status"] == "R"
+    assert "flow_class" not in found, "the last reading is from an hour that hasn't come"
+
+
+@pytest.mark.usefixtures("clock")
+def test_the_rest_of_the_app_runs_while_the_percentiles_are_read(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read on the event loop would hold up each request and each check."""
+    write_observed(archive, NOW, lambda n: {NAPA: [NAPA_ABOVE] * n})
+    reading, release = threading.Event(), threading.Event()
+
+    def slow(_days: frozenset[str]) -> flow_percentiles.Normals:
+        reading.set()
+        _ = release.wait(5)
+        return {}
+
+    monkeypatch.setattr(flow_percentiles, "read_normals", slow)
+
+    async def both() -> bool:
+        sites: list[dict[str, object]] = [{"site_no": NAPA, "kind": "river", "tidal": False}]
+        listed = asyncio.create_task(upstream._with_live_status(sites, NOW.timestamp()))
+        # A blocked loop comes back here only once the read has given up.
+        free = await asyncio.to_thread(reading.wait, 5) and not listed.done()
+        release.set()
+        _ = await listed
+        return free
+
+    assert asyncio.run(both())
+
+
+def test_the_percentiles_are_read_once_a_day(
+    archive: Archive, client: TestClient, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[set[str]] = []
+    real = flow_percentiles.read_normals
+
+    def counted(days: frozenset[str]) -> flow_percentiles.Normals:
+        asked.append(set(days))
+        return real(days)
+
+    monkeypatch.setattr(flow_percentiles, "read_normals", counted)
+    for hour in range(-2, 4):
+        at = NOW + hour * HOUR
+        clock[0] = at.timestamp()
+        write_observed(archive, at, lambda n: {NAPA: [NAPA_ABOVE] * n})
+        assert "flow_class" in napa(client)
+    assert asked == [{"12-31"}, {"01-01"}], "08Z is midnight at the gauges"
+    assert set(upstream._NORMALS) == {"01-01"}, "the day before isn't kept"
+
+
+@pytest.mark.parametrize(
+    "cell",
+    ["", " ", "nan", "NaN", "inf", "-inf", "Ice", "Eqp", "-999999", "1e300", "-1e6", "1_000", "٣"],
+)
 def test_a_cell_without_a_number_is_no_reading(archive: Archive, cell: str) -> None:
     assert not stream_files.has_reading(cell)
     write_observed(archive, NOW, lambda n: {"11": ["1"] * (n - 1) + [cell]})

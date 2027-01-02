@@ -7,6 +7,7 @@ import logging as _logging
 import datetime as _dt
 import time as _time_mod
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo as _ZoneInfo
@@ -20,6 +21,7 @@ from ...config import (HAS_RADARCA, NEXRAD_SITES, PRODUCTS,  # noqa: TID252  fil
                        RADAR_FOLDER, SETTINGS, image_path, is_rewritten, is_step_named,
                        manifest_rel, moment_to_prefix)
 from ... import frame_images as _frames  # noqa: TID252  relative, as every import in this module
+from ... import flow_percentiles as _flow  # noqa: TID252  relative, as every import in this module
 from ... import fs_products as _fs
 from ... import stream_files as _streams
 from ...errors import humanize_error
@@ -1290,40 +1292,87 @@ _SITES_FILE = _Path(__file__).resolve().parents[2] / "reference" / "stream_sites
 # `None` sentinel could not say without a second flag.
 _SITES_CACHE: list[list[dict[str, object]] | None] = []
 
-# The list with its statuses from the newest readings, as one (expires_at,
-# sites). The readings change once an hour. After a failed read the last list
-# is kept for a minute, so a dead mount isn't asked on every page load.
-_LIVE_SITES_CACHE: list[tuple[float, list[dict[str, object]]]] = []
+# The readings change once an hour. After a failed read the last ones are kept
+# for a minute, so a dead mount isn't asked on every page load.
 _LIVE_SITES_TTL_S = 300
 _LIVE_SITES_RETRY_S = 60
+
+
+@_dataclass(frozen=True)
+class _LiveSites:
+    """The gauge list as the newest readings describe it."""
+
+    at: float
+    """When it was made, in seconds since the epoch."""
+    ttl_s: float
+    sites: list[dict[str, object]]
+    readings: dict[str, _streams.Reading] | None
+    """None until a read has worked."""
+
+    def is_fresh(self, now: float) -> bool:
+        """Tell whether the list still holds. A clock that was set back makes it old."""
+        return 0 <= now - self.at < self.ttl_s
+
+
+# The newest list, once there is one.
+_LIVE_SITES_CACHE: list[_LiveSites] = []
+# The usual flows of the readings' days.
+_NORMALS: _flow.Normals = {}
 # One request reads the file, and the others wait for its answer.
 _LIVE_SITES_LOCK = _asyncio.Lock()
 
 
+async def _usual_flows(days: frozenset[str]) -> _flow.Normals:
+    """Load the usual flows of some days, and keep them until other days are asked for.
+
+    Args:
+        days: The days, as MM-DD.
+
+    Returns:
+        The usual flows. Empty when the file can't be used, which leaves the
+        gauges without a class.
+    """
+    if not days <= _NORMALS.keys():
+        try:
+            loaded = await _asyncio.to_thread(_flow.read_normals, days)
+        except Exception:  # noqa: BLE001  a map without colors is better than one without gauges
+            _log.warning("gauge list: the flow percentiles can't be used", exc_info=True)
+            return {}
+        _NORMALS.clear()
+        _NORMALS.update(loaded)
+    return _NORMALS
+
+
 async def _with_live_status(sites: list[dict[str, object]], now: float) -> list[dict[str, object]]:
-    """Mark the gauges that reported in the last day.
+    """Mark the gauges that reported in the last day, and rank their flow.
 
     Args:
         sites: The vendored list.
         now: Seconds since the epoch.
 
     Returns:
-        The list with status R for those gauges and B for the others. Where
-        the readings can't be read, the last such list, or the vendored one.
+        The list as `flow_percentiles.describe` gives it. Where the newest
+        readings can't be read, the last ones stand in and lose their rank
+        with age, and without any this is the vendored list.
     """
+    at = _dt.datetime.fromtimestamp(now, _dt.UTC)
     async with _LIVE_SITES_LOCK:
-        if _LIVE_SITES_CACHE and now < _LIVE_SITES_CACHE[0][0]:
-            return _LIVE_SITES_CACHE[0][1]
+        last = _LIVE_SITES_CACHE[0] if _LIVE_SITES_CACHE else None
+        if last is not None and last.is_fresh(now):
+            return last.sites
+        readings: dict[str, _streams.Reading] | None
         try:
-            live = await _streams.live_sites(_dt.datetime.fromtimestamp(now, _dt.UTC))
+            readings = await _streams.latest_readings(at)
+            ttl_s = _LIVE_SITES_TTL_S
         except (OSError, TimeoutError, _streams.BadStreamFileError):
             _log.warning("gauge list: the newest readings can't be read", exc_info=True)
-            marked = _LIVE_SITES_CACHE[0][1] if _LIVE_SITES_CACHE else sites
-            expires = now + _LIVE_SITES_RETRY_S
-        else:
-            marked = [{**s, "status": "R" if s["site_no"] in live else "B"} for s in sites]
-            expires = now + _LIVE_SITES_TTL_S
-        _LIVE_SITES_CACHE[:] = [(expires, marked)]
+            readings = last.readings if last is not None else None
+            ttl_s = _LIVE_SITES_RETRY_S
+        marked = sites
+        if readings is not None:
+            normals = await _usual_flows(_flow.days_needed(readings, at))
+            marked = _flow.describe(sites, readings, normals, at)
+        _LIVE_SITES_CACHE[:] = [_LiveSites(now, ttl_s, marked, readings)]
         return marked
 
 
@@ -1391,6 +1440,13 @@ async def stream_gauges(request: Request) -> dict[str, object]:
         day, and otherwise one whose readings radarca serves. The kind is
         river, canal, reservoir, or release. The last three are empty where
         the list has no such column.
+
+        With the archive mounted, a gauge read in the last 4 hours also has
+        flow_m3s and flow_at. One that USGS's percentiles can rank has
+        percentile (a whole number), percentile_bound ('below' or 'above' for
+        a flow beyond the lowest or highest published percentile, else ''),
+        flow_class (much_below, below, normal, above, or much_above), and
+        flow_day, the calendar day it was compared with, as MM-DD.
 
     Raises:
         HTTPException: 502 when the file is absent and radarca cannot be
