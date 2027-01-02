@@ -47,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 FAILURES: list[str] = []
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"rest of a frame"
+PNG = b"\x89PNG\r\n\x1a\n" + b"rest of a frame" + b"\0\0\0\0IEND\xaeB`\x82"
 
 # What radar-display puts beside each frame, trimmed to the keys the console
 # reads. The timestamp is its naive Mountain-time spelling.

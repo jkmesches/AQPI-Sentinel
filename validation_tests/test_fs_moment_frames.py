@@ -36,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 FAILURES: list[str] = []
+# A PNG's first and last bytes, which is what the reader checks.
+WHOLE_PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\0IEND\xaeB`\x82"
 
 
 def check(label: str, cond: bool, detail: str = "") -> None:
@@ -61,7 +63,7 @@ def build_aqpi_tree(root: str, day: datetime) -> None:
             Path(d, f"{folder}_{prefix}_colorbar.png").write_bytes(b"legend")
             for minute in (0, 3, 6):
                 ts = (day + timedelta(minutes=minute)).strftime("%Y%m%d-%H%M")
-                Path(d, f"{folder}_{prefix}_{ts}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+                Path(d, f"{folder}_{prefix}_{ts}.png").write_bytes(WHOLE_PNG)
 
 
 def build_xqpi_tree(root: str, day: datetime) -> None:
@@ -79,7 +81,7 @@ def build_xqpi_tree(root: str, day: datetime) -> None:
         Path(d, f"FLOW_{moment}_colorbar.png").write_bytes(b"legend")
         for second in (0, 150, 300):
             ts = (day + timedelta(seconds=second)).strftime("%Y%m%d-%H%M%S")
-            Path(d, f"FLOW_{moment}_3.5_{ts}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            Path(d, f"FLOW_{moment}_3.5_{ts}.png").write_bytes(WHOLE_PNG)
 
 
 def run_profile(profile: str, root: str) -> None:
@@ -170,7 +172,7 @@ def build_nexrad_tree(root: str, day: datetime) -> list[str]:
     for second in (0, 320, 640):
         ts = (day + timedelta(seconds=second)).strftime("%Y%m%d-%H%M%S")
         names.append(f"KDAX_Reflectivity_0.5_{ts}.png")
-        Path(d, names[-1]).write_bytes(b"\x89PNG\r\n\x1a\n")
+        Path(d, names[-1]).write_bytes(WHOLE_PNG)
     Path(d, f"{names[-1]}.4242.tmp.png").write_bytes(b"\x89PNG half")
     # The July frames under Chivo/plots, which the old root job wrote with
     # another name, must not be read as this site's.

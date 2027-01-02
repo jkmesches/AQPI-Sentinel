@@ -33,6 +33,7 @@ os.environ.setdefault("SENTINEL_DB_URL", "postgresql://unused/unused")
 import backend.checks  # noqa: E402, F401  path set up above, and it must precede the routes
 from backend import config, frame_images, frame_warm, fs_products  # noqa: E402  path set up above
 from backend.api.routes import upstream  # noqa: E402  path set up above
+from backend.storage_io import StorageIO  # noqa: E402  path set up above
 
 TIMEOUT_S = 20
 WEBP = {"accept": "image/webp,image/png"}
@@ -86,7 +87,7 @@ class Tree:
 def tree(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tree]:
     """Mount a fake tree under empty caches."""
     fake = Tree()
-    for name in ("_INFLIGHT", "_NEG_CACHE", "_PD_CACHE", "_WEBP_TASKS"):
+    for name in ("_INFLIGHT", "_NEG_CACHE", "_PD_CACHE", "_PD_READS", "_WEBP_TASKS"):
         monkeypatch.setattr(upstream, name, {})
     for name in ("_IMAGE_CACHE", "_WEBP_CACHE", "_WEBP_SKIP", "_activity_cache"):
         monkeypatch.setattr(upstream, name, frame_images.SizedLru(50_000_000))
@@ -220,6 +221,115 @@ def test_the_step_list_names_each_picture(tree: Tree) -> None:
     assert observed[1] == asyncio.run(names(OBSERVED))[0] == "1200_02.png"
 
 
+def test_a_run_published_again_for_the_same_window_is_a_new_picture(tree: Tree) -> None:
+    """The times and the names are the same, and only the manifest's write time differs."""
+
+    async def load() -> tuple[str, bytes]:
+        listed: Any = await upstream.product_steps(NOWCAST, request())
+        got = await frame(NOWCAST, 1, ts="2027-01-01T12:02:00")
+        return listed["steps"][1]["frame"], bytes(got.body)
+
+    seen = []
+    for run in (1, 2):
+        tree.publish([0, 2, 4], seed=10 * run)
+        tree.steps = [{**s, fs_products.WRITTEN: str(run)} for s in tree.steps]
+        seen.append(asyncio.run(load()))
+    assert seen[0][0] != seen[1][0]
+    assert seen[1][1] == tree.files["1200_02.png"] != seen[0][1]
+
+
+def test_a_manifest_says_when_it_was_written(tmp_path: Path) -> None:
+    path = tmp_path / "details.json"
+    _ = path.write_text('{"steps": [{"timestamp": "b"}, {"timestamp": "a"}]}')
+    os.utime(path, ns=(5, 1_234_567_890_123))
+    steps = fs_products._read_steps_blocking(str(path))
+    assert [s["timestamp"] for s in steps] == ["a", "b"]
+    assert {s[fs_products.WRITTEN] for s in steps} == {"1234567890123"}
+
+
+def test_one_step_without_a_time_leaves_the_others_alone(tree: Tree) -> None:
+    """It sorts first, where the run used to be read from."""
+    tree.publish([0, 2], seed=0)
+    tree.steps = [{"imageName": "1200_09.png"}, *tree.steps]
+    got = asyncio.run(frame(NOWCAST, 2, ts="2027-01-01T12:02:00"))
+    assert got.body == tree.files["1200_02.png"]
+    out: Any = asyncio.run(upstream.product_steps(NOWCAST, request()))
+    assert None not in [s["frame"] for s in out["steps"]]
+
+
+def test_a_frame_is_found_by_its_name_where_two_share_a_time(tree: Tree) -> None:
+    tree.publish([0, 2], seed=0)
+    tree.steps.append({"imageName": "1200_02b.png", "timestamp": "2027-01-01T12:02:00"})
+    tree.files["1200_02b.png"] = png(7)
+
+    async def ask(step: int, name: str) -> bytes:
+        got = await upstream.product_image_by_step(
+            OBSERVED, step, request(), ts="2027-01-01T12:02:00", frame=name
+        )
+        return bytes(got.body)
+
+    for step in (0, 1, 2, 9):
+        assert asyncio.run(ask(step, "1200_02b.png")) == tree.files["1200_02b.png"]
+    gone = asyncio.run(ask(0, "1200_02.png@an older run"))
+    assert gone == tree.files["1200_02.png"], "the time finds the run's own"
+
+
+@pytest.mark.parametrize(("product", "saves"), [(NOWCAST, 0), (OBSERVED, 2)])
+def test_a_page_archives_only_frames_written_once(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, product: str, saves: int
+) -> None:
+    """Each run of a forecast would add its whole window under the same names."""
+    saved: list[str] = []
+
+    async def lookup(*_: object) -> None:
+        return None
+
+    async def save(*_: object, source: str, **__: object) -> None:
+        saved.append(source)
+
+    monkeypatch.setattr(upstream, "SETTINGS", replace(config.SETTINGS, archive_enabled=True))
+    monkeypatch.setattr(upstream, "_archive_lookup", lookup)
+    monkeypatch.setattr(upstream, "_archive_save", save)
+    tree.publish([0, 2], seed=0)
+    req = request()
+    req.app.state.store = SimpleNamespace(pool=object())
+
+    async def both() -> None:
+        for step in (0, 1):
+            _ = await upstream.product_image_by_step(product, step, req)
+        await asyncio.sleep(0)
+
+    asyncio.run(both())
+    assert len(saved) == saves
+
+
+def test_a_half_written_frame_is_asked_for_again_soon(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(upstream, "_time_mod", SimpleNamespace(monotonic=lambda: clock[0]))
+    tree.publish([0], seed=0)
+    whole = tree.files.pop("1200_00.png")
+    with pytest.raises(HTTPException):
+        asyncio.run(frame(OBSERVED, 0))
+    tree.files["1200_00.png"] = whole
+    with pytest.raises(HTTPException, match="negative-cached"):
+        asyncio.run(frame(OBSERVED, 0))
+    clock[0] += 5.1
+    assert asyncio.run(frame(OBSERVED, 0)).body == whole
+
+
+def test_the_notes_on_missing_frames_do_not_add_up(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(upstream, "_NEG_MAX", 10)
+    for n in range(50):
+        upstream._note_missing(f"frame {n}", -1.0)
+    upstream._note_missing("still missing", 60.0)
+    assert len(upstream._NEG_CACHE) <= 10
+    assert "still missing" in upstream._NEG_CACHE
+
+
 def test_a_forecast_step_without_a_time_has_no_name(tree: Tree) -> None:
     """The list still loads, and the picture is refused."""
     tree.steps = [{"imageName": "a.png"}]
@@ -242,6 +352,92 @@ def test_the_nowcast_and_cosmos_are_the_rewritten_products() -> None:
 
 
 # ---- the step list
+
+
+def test_a_hung_mount_costs_one_read_and_a_short_wait(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Frames that are in memory are still served, from the list read before."""
+    monkeypatch.setattr(upstream, "_PD_PATIENCE_S", 0.05)
+    tree.publish([0], seed=0)
+    reads = 0
+
+    async def run() -> None:
+        _ = await frame(OBSERVED, 0)
+        answer = asyncio.Event()
+
+        async def hang(_product: str) -> list[dict[str, str]]:
+            nonlocal reads
+            reads += 1
+            _ = await asyncio.wait_for(answer.wait(), TIMEOUT_S)
+            return tree.steps
+
+        monkeypatch.setattr(fs_products, "read_steps", hang)
+        got = await asyncio.wait_for(asyncio.gather(*(frame(OBSERVED, 0) for _ in range(12))), 2)
+        assert all(g.body == tree.files["1200_00.png"] for g in got)
+        assert reads == 1
+        answer.set()
+        _ = await asyncio.gather(*upstream._PD_READS.values())
+
+    asyncio.run(run())
+
+
+def test_a_list_is_kept_for_a_while(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(upstream, "_PD_MOUNT_TTL_S", 15.0)
+    monkeypatch.setattr(upstream, "_time_mod", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def count() -> int:
+        out: Any = await upstream.product_steps(OBSERVED, request())
+        return int(out["n"])
+
+    tree.publish([0], seed=0)
+    assert asyncio.run(count()) == 1
+    tree.publish([0, 2], seed=0)
+    clock[0] += 14.9
+    assert asyncio.run(count()) == 1
+    clock[0] += 0.2
+    assert asyncio.run(count()) == 2
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", '{"steps": ["a"]}', '{"steps": 5}', "{"])
+def test_a_manifest_of_another_shape_falls_back_on_the_old_list(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "details.json"
+    _ = path.write_text(text)
+    tree.publish([0], seed=0)
+    _ = asyncio.run(frame(OBSERVED, 0))
+
+    async def misshapen(_product: str) -> list[dict[str, Any]]:
+        return fs_products._read_steps_blocking(str(path))
+
+    monkeypatch.setattr(fs_products, "read_steps", misshapen)
+    assert asyncio.run(frame(OBSERVED, 0)).body == tree.files["1200_00.png"]
+    upstream._PD_CACHE.clear()
+    with pytest.raises(HTTPException) as caught:
+        _ = asyncio.run(frame(OBSERVED, 0))
+    assert caught.value.status_code == 502
+
+
+@pytest.mark.parametrize(("mounted", "widest"), [(True, 4), (False, 1)])
+def test_activity_reads_a_few_frames_at_once_and_one_from_radarca(
+    monkeypatch: pytest.MonkeyPatch, mounted: bool, widest: int
+) -> None:
+    monkeypatch.setattr(fs_products, "available", lambda: mounted)
+    now = most = 0
+
+    async def measure() -> float:
+        nonlocal now, most
+        now += 1
+        most = max(most, now)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        now -= 1
+        return 0.5
+
+    assert asyncio.run(upstream._measure_all([measure] * 20)) == [0.5] * 20
+    assert most == widest
 
 
 def test_a_list_past_its_age_is_read_again_before_answering(tree: Tree) -> None:
@@ -450,6 +646,61 @@ def test_warming_goes_on_past_a_broken_product_and_a_missing_file(
         return first, await warmer.sweep()
 
     assert asyncio.run(two_sweeps()) == (1, 1)
+
+
+def test_a_sweep_ends_at_a_mount_that_does_not_answer(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(frame_warm, "PRODUCTS", {OBSERVED: {}, NOWCAST: {}})
+    tree.publish([0, 2], seed=0)
+    asked: list[str] = []
+
+    async def hang(source: str) -> fs_products.FsResponse:
+        asked.append(source)
+        raise TimeoutError
+
+    monkeypatch.setattr(fs_products, "read_image", hang)
+    assert asyncio.run(frame_warm.FrameWarmer(context()).sweep()) == 0
+    assert len(asked) == 1
+
+
+def test_a_small_frame_is_kept_as_it_is_when_warmed(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It isn't worth encoding, and the next request should not read it again."""
+    monkeypatch.setattr(frame_warm, "PRODUCTS", {OBSERVED: {}})
+    tree.publish([0], seed=0)
+    tree.files["1200_00.png"] = png(0, size=20)
+
+    async def run() -> Response:
+        _ = await frame_warm.FrameWarmer(context()).sweep()
+        return await frame(OBSERVED, 0, headers=WEBP)
+
+    got = asyncio.run(run())
+    assert got.body == tree.files["1200_00.png"]
+    assert len(tree.reads) == 1
+    assert not upstream._WEBP_TASKS
+    assert len(upstream._WEBP_CACHE) == 0
+    assert got.headers["cache-control"] == "public, max-age=30"
+
+
+def test_the_trees_reads_have_threads_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mount that hangs must not use up asyncio's."""
+    monkeypatch.setattr(fs_products, "TREE_IO", StorageIO(1, 1))
+    monkeypatch.setattr(fs_products, "FS_TIMEOUT_S", 0.05)
+    answer = threading.Event()
+
+    async def run() -> str:
+        for _ in range(3):
+            with pytest.raises(TimeoutError):
+                _ = await fs_products._bounded(answer.wait, TIMEOUT_S)
+        return await asyncio.wait_for(asyncio.to_thread(lambda: "free"), TIMEOUT_S)
+
+    try:
+        assert asyncio.run(run()) == "free"
+        assert fs_products.TREE_IO.in_flight <= 1
+    finally:
+        answer.set()
 
 
 def test_the_warmer_starts_only_on_a_mount_and_stops(

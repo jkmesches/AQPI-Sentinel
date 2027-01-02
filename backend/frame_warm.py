@@ -82,6 +82,8 @@ class FrameWarmer:
     async def sweep(self) -> int:
         """Warm every frame that is new since the last sweep.
 
+        The sweep ends early when the mount doesn't answer in time.
+
         Returns:
             How many frames were warmed.
         """
@@ -89,6 +91,12 @@ class FrameWarmer:
         for product_id in PRODUCTS:
             try:
                 n += await self._warm_product(product_id)
+            except TimeoutError:
+                log.warning(
+                    "frame warming: the mount doesn't answer, trying again in %g s",
+                    self._interval_s,
+                )
+                return n
             except Exception as e:  # noqa: BLE001  one product must not stop the others
                 log.debug("frame warming: %s: %r", product_id, e)
         return n

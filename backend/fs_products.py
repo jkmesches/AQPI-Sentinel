@@ -22,13 +22,13 @@ stalling one cycle this is a request a browser is waiting on. Hence the same
 timeout the LB1 check uses, for the same reason.
 """
 from __future__ import annotations
-import asyncio
 import json
 import os
 import re
 from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, TypeVar
 
 from .config import (NEXRAD_PLOTS_NAME, NEXRAD_PLOTS_TREE, NEXRAD_PLOTS_TS_FMT,
                      NEXRAD_PLOTS_TS_RE, NEXRAD_SITES, PRODUCT_IMAGES_PREFIX,
@@ -36,6 +36,18 @@ from .config import (NEXRAD_PLOTS_NAME, NEXRAD_PLOTS_TREE, NEXRAD_PLOTS_TS_FMT,
                      RADAR_PLOTS_TS_FMT, RADAR_PLOTS_TS_RE, SETTINGS,
                      TILT_IMAGE_DIR, TILT_JSON_DIR, TILT_TREE, manifest_rel,
                      moment_to_prefix)
+from .storage_io import StorageBusyError, StorageIO
+
+T = TypeVar("T")
+
+# A hung mount keeps each reading thread until it answers. These reads get
+# threads of their own, so they can't use up asyncio's, which the disk check
+# and the archive need. A page asks for a few frames at a time, and a read
+# takes milliseconds, so a queue this long means that the mount hangs.
+TREE_IO = StorageIO(workers=8, max_in_flight=256)
+
+# The key under which each step carries its manifest's write time.
+WRITTEN = "manifest_written"
 
 # Matches layer1_backend_product.FS_TIMEOUT_S. A mount that does not answer in
 # five seconds is wedged, and failing is better than holding the connection.
@@ -114,14 +126,23 @@ class FsResponse:
         self.headers = {"content-type": content_type} if status_code == 200 else {}
 
 
+async def _bounded(read: Callable[..., T], *args: object) -> T:
+    """Run a blocking read on the tree's own threads, for at most FS_TIMEOUT_S."""
+    try:
+        return await TREE_IO.run(read, *args, timeout_s=FS_TIMEOUT_S)
+    except StorageBusyError as e:
+        raise TimeoutError("earlier reads are still waiting for the mount") from e
+
+
 def _read_steps_blocking(path: str) -> list[dict[str, Any]]:
     with open(path, "rb") as fh:
+        written = str(os.fstat(fh.fileno()).st_mtime_ns)
         doc = json.load(fh)
-    steps = doc.get("steps") or []
+    steps = [{**s, WRITTEN: written} for s in doc.get("steps") or []]
     # Ordered oldest-first, like radarca's productDetail: the callers index
     # steps[-1] for "latest" and treat the index as a scrub position, so an
     # unsorted manifest would scrub backwards.
-    return sorted(steps, key=lambda s: str((s or {}).get("timestamp") or ""))
+    return sorted(steps, key=lambda s: str(s.get("timestamp") or ""))
 
 
 def _read_image_blocking(path: str) -> FsResponse:
@@ -150,7 +171,9 @@ async def read_steps(product_id: str,
         unit: Which unit's manifest, or None for the canonical one.
 
     Returns:
-        The steps, as the manifest lists them.
+        The steps, oldest first, as the manifest lists them. Each one also has
+        the time the manifest was written under WRITTEN, which tells one
+        forecast run from the next.
 
     Raises:
         KeyError: If the product is not published by this profile.
@@ -158,8 +181,7 @@ async def read_steps(product_id: str,
         TimeoutError: If the read outlives FS_TIMEOUT_S.
     """
     path = manifest_path(product_id, unit)
-    return await asyncio.wait_for(
-        asyncio.to_thread(_read_steps_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_read_steps_blocking, path)
 
 
 @dataclass(frozen=True)
@@ -196,8 +218,7 @@ async def stat_image(source: str) -> FileStat | None:
         path = source_path(source)
     except ValueError:
         return None
-    return await asyncio.wait_for(
-        asyncio.to_thread(_stat_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_stat_blocking, path)
 
 
 async def read_image(source: str) -> FsResponse:
@@ -206,8 +227,7 @@ async def read_image(source: str) -> FsResponse:
         path = source_path(source)
     except ValueError:
         return FsResponse(404)
-    return await asyncio.wait_for(
-        asyncio.to_thread(_read_image_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_read_image_blocking, path)
 
 
 # ---------------------------------------------------------------------------
@@ -383,8 +403,7 @@ async def list_moment_frames(radar: str, moment: str, days: int = 2,
     """
     if days < 1:
         raise ValueError(f"days must be at least 1, got {days}")
-    frames = await asyncio.wait_for(
-        asyncio.to_thread(_list_frames_blocking, radar, moment, days), FS_TIMEOUT_S)
+    frames = await _bounded(_list_frames_blocking, radar, moment, days)
     if window_s <= 0:
         return frames
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=window_s)
@@ -412,8 +431,7 @@ async def read_moment_image(radar: str, moment: str, name: str,
     if _frame_re(radar, moment).match(name) is None:
         return FsResponse(404)
     path = os.path.join(plots_dir(radar, moment, day), name)
-    return await asyncio.wait_for(
-        asyncio.to_thread(_read_image_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_read_image_blocking, path)
 
 
 # ---------------------------------------------------------------------------
@@ -511,8 +529,7 @@ async def read_tilt_json(radar: str, el: int,
         TimeoutError: If the mount does not answer within FS_TIMEOUT_S.
     """
     path = _tilt_path(TILT_JSON_DIR, radar, el, f"radar_plot_{frame}.json")
-    return await asyncio.wait_for(
-        asyncio.to_thread(_read_json_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_read_json_blocking, path)
 
 
 async def read_tilt_image(radar: str, el: int, moment: str,
@@ -536,5 +553,4 @@ async def read_tilt_image(radar: str, el: int, moment: str,
     if _TILT_NAME_RE.match(moment) is None:
         raise ValueError(f"not a moment name: {moment!r}")
     path = _tilt_path(TILT_IMAGE_DIR, radar, el, f"{moment}_{frame}.png")
-    return await asyncio.wait_for(
-        asyncio.to_thread(_read_image_blocking, path), FS_TIMEOUT_S)
+    return await _bounded(_read_image_blocking, path)

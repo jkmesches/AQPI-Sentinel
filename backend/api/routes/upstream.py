@@ -179,7 +179,8 @@ async def product_steps(product_id: str, request: Request,
 @router.get("/product_image.png")
 async def product_image_by_step(product_id: str, step: int, request: Request,
                                 unit: str | None = None,
-                                ts: str | None = None) -> Response:
+                                ts: str | None = None,
+                                frame: str | None = None) -> Response:
     """Return the picture for one step (0-indexed; negative wraps from end).
 
     A browser that reads WebP gets the lossless WebP copy once there is one,
@@ -193,6 +194,9 @@ async def product_image_by_step(product_id: str, step: int, request: Request,
         ts: The step's time as /product_steps gave it. The window moves while
             a page holds its list, so the step with this time is served even
             when `step` now points at another.
+        frame: The step's `frame` from /product_steps. It comes before the time,
+            because a manifest can list two pictures for one time. Once a new
+            run has replaced that picture, the time finds the run's own.
 
     Returns:
         The frame.
@@ -218,7 +222,8 @@ async def product_image_by_step(product_id: str, step: int, request: Request,
     steps = await _product_steps_cached(ctx, product_id, details, unit)
     if not steps:
         raise HTTPException(404, "No scans available")
-    step = _step_index(steps, step, ts)
+    named = _step_of_frame(product_id, steps, frame)
+    step = _step_index(steps, step, ts) if named is None else named
     name = steps[step]["imageName"]
     file_path = image_path(product_id, name, unit)
     _fetch = _product_fetcher(file_path)
@@ -260,6 +265,13 @@ async def product_image_by_step(product_id: str, step: int, request: Request,
     )
 
 
+def _step_of_frame(product_id: str, steps: list[dict[str, Any]], frame: str | None) -> int | None:
+    """Find the step whose picture /product_steps named `frame`, or None when it isn't listed."""
+    if not frame:
+        return None
+    return next((i for i in range(len(steps)) if _frame_id(product_id, steps, i) == frame), None)
+
+
 def _step_index(steps: list[dict[str, Any]], step: int, ts: str | None) -> int:
     """Find the step a request means in the manifest as it is now.
 
@@ -296,9 +308,11 @@ def _frame_run(product_id: str, steps: list[dict[str, Any]], index: int) -> str 
     the name alone identifies the bytes. Two kinds reuse their names. A
     `step_named` product (the HRRR forecasts) is told apart by the step's valid
     time, which moves with each run. A `rewritten` product (the nowcast and
-    CoSMoS) keeps the valid time too, so it takes the time its window starts.
-    The manifest is written after the run's frames (measured on the published
-    tree, 2026-11-25 and 2027-01-01), so it never names bytes from an older run.
+    CoSMoS) keeps the valid time too, so it takes the time the manifest was
+    written, once per run. The manifest comes after the run's frames (measured
+    on the published tree, 2026-11-25 and 2027-01-01), so it never names bytes
+    from an older run. radarca doesn't give that time, and there the time the
+    window starts has to do.
 
     Args:
         product_id: The product.
@@ -312,13 +326,15 @@ def _frame_run(product_id: str, steps: list[dict[str, Any]], index: int) -> str 
         HTTPException: 502 when that time is missing, since the name alone
             would serve an old run's frame.
     """
+    step = steps[index]
     if is_step_named(product_id):
-        step = steps[index]
+        run = step.get("timestamp")
     elif is_rewritten(product_id):
-        step = steps[0]
+        # A step without a time sorts first, so the window starts at the first one with a time.
+        starts = (s["timestamp"] for s in steps if s.get("timestamp"))
+        run = step.get(_fs.WRITTEN) or next(starts, None)
     else:
         return None
-    run = step.get("timestamp")
     if not run:
         raise HTTPException(
             502,
@@ -449,6 +465,10 @@ def _queue_webp(key: str, body: bytes) -> _asyncio.Task[None] | None:
 _INFLIGHT: dict[str, "_asyncio.Task[tuple[bytes, str]]"] = {}
 _NEG_CACHE: dict[str, float] = {}
 _NEG_TTL_S = 120.0
+# The same for a file on the mount. It can be refused because it is half
+# written, and asking again costs a read of milliseconds.
+_NEG_MOUNT_TTL_S = 5.0
+_NEG_MAX = 1_000
 _UPSTREAM_SEM = _asyncio.Semaphore(6)
 
 # Short-TTL memo of productDetail step lists. The fast composites publish
@@ -622,10 +642,11 @@ async def _pd_fetch(ctx, details_path: str, product_id: str | None = None) -> li
                      f"— mount may be hung")
         except FileNotFoundError:
             raise HTTPException(404, f"no manifest published for {product_id}")
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError) as e:
             # Caught mid-rewrite by the publisher. A retry succeeds, so this
-            # is a transient read fault rather than a missing product.
-            raise HTTPException(502, f"manifest is not valid JSON: {e}")
+            # is a transient read fault rather than a missing product. The
+            # last two are valid JSON that isn't an object with steps.
+            raise HTTPException(502, f"manifest is not a list of steps: {e}") from e
         except OSError as e:
             raise HTTPException(502, f"backend read failed: {humanize_error(e)}")
     try:
@@ -676,6 +697,49 @@ async def _pd_refresh_bg(ctx: CheckContext, product_id: str,
         _PD_REFRESHING.discard(key)
 
 
+# How long a request waits for a newer list while it has an old one to serve. A
+# read takes milliseconds, so a longer one means that the mount hangs.
+_PD_PATIENCE_S = 0.5
+# The list reads underway on the mount, so that requests share them.
+_PD_READS: dict[str, _asyncio.Task[list]] = {}
+
+
+async def _pd_read_mount(ctx: CheckContext, key: str, details_path: str, product_id: str) -> list:
+    """Read a list off the mount and keep it, or keep the old one for as long if that fails."""
+    hit = _PD_CACHE.get(key)
+    try:
+        steps = await _pd_fetch(ctx, details_path, product_id)
+    except HTTPException:
+        if hit is None:
+            raise
+        steps = hit[1]
+    _PD_CACHE[key] = (_time_mod.monotonic() + _PD_MOUNT_TTL_S, steps)
+    return steps
+
+
+async def _pd_from_mount(ctx: CheckContext, key: str, details_path: str, product_id: str) -> list:
+    """Return a list off the mount, from memory while it is recent or the mount hangs."""
+    hit = _PD_CACHE.get(key)
+    if hit is not None and hit[0] > _time_mod.monotonic():
+        return hit[1]
+    task = _PD_READS.get(key)
+    if task is None:
+        task = _asyncio.create_task(_pd_read_mount(ctx, key, details_path, product_id))
+        _PD_READS[key] = task
+
+        def _forget(done: _asyncio.Task[list]) -> None:
+            _ = _PD_READS.pop(key, None)
+            # Marks a failure as seen, for when each waiter has left.
+            _ = done.cancelled() or done.exception()
+
+        task.add_done_callback(_forget)
+    if hit is not None:
+        finished, _ = await _asyncio.wait({task}, timeout=_PD_PATIENCE_S)
+        if not finished:
+            return hit[1]
+    return await _asyncio.shield(task)
+
+
 async def _product_steps_cached(ctx: CheckContext, product_id: str,
                                 details_path: str,
                                 unit: str | None = None) -> list:
@@ -685,7 +749,7 @@ async def _product_steps_cached(ctx: CheckContext, product_id: str,
     reason as _xband_listing_cached: switching composite must not block on a
     3-8 s upstream call. From the mount the read takes milliseconds, and a list
     nobody had asked for in an hour would name frames that are gone, so the
-    old list is served only when the read fails.
+    old list is served only when the read fails or takes over _PD_PATIENCE_S.
 
     Raises:
         HTTPException: When there is no list to fall back on and the read
@@ -693,18 +757,9 @@ async def _product_steps_cached(ctx: CheckContext, product_id: str,
     """
     now = _time_mod.monotonic()
     key = _pd_key(product_id, unit)
-    hit = _PD_CACHE.get(key)
     if _fs.available():
-        if hit is not None and hit[0] > now:
-            return hit[1]
-        try:
-            steps = await _pd_fetch(ctx, details_path, product_id)
-        except HTTPException:
-            if hit is None:
-                raise
-            steps = hit[1]
-        _PD_CACHE[key] = (now + _PD_MOUNT_TTL_S, steps)
-        return steps
+        return await _pd_from_mount(ctx, key, details_path, product_id)
+    hit = _PD_CACHE.get(key)
     if hit is not None:
         if hit[0] <= now and key not in _PD_REFRESHING:
             _PD_REFRESHING.add(key)
@@ -826,13 +881,23 @@ async def _serve_source(app, ctx, source: str, fetcher=None,
     return body, ct, prov
 
 
+def _note_missing(key: str, ttl_s: float) -> None:
+    """Remember that a frame can't be had, and forget the notes that ran out."""
+    now = _time_mod.monotonic()
+    if len(_NEG_CACHE) >= _NEG_MAX:
+        for old in [k for k, until in _NEG_CACHE.items() if until <= now]:
+            del _NEG_CACHE[old]
+    _NEG_CACHE[key] = now + ttl_s
+
+
 async def _fetch_image_upstream(ctx, pool, source: str, fetcher=None,
                                 origin_url: str | None = None,
                                 cache_key: str | None = None) -> tuple[bytes, str]:
     """Fetch one image, populate caches, archive it.
 
     `cache_key` replaces `source` as the LRU and negative-cache key, as in
-    _serve_source. The archive still records the bytes under `source`.
+    _serve_source. Such a frame isn't archived here: each run would add its
+    whole window under the same names, and the checks archive the newest one.
 
     ``fetcher`` lets a second origin reuse every protection built around this
     path — the LRU, the single-flight, the negative cache and the archive are
@@ -851,14 +916,15 @@ async def _fetch_image_upstream(ctx, pool, source: str, fetcher=None,
         ir = await fetcher()
     key = cache_key or source
     if ir.status_code != 200 or not ir.headers.get("content-type", "").startswith("image/"):
-        _NEG_CACHE[key] = _time_mod.monotonic() + _NEG_TTL_S
+        from_mount = fetcher is not None and origin_url is None
+        _note_missing(key, _NEG_MOUNT_TTL_S if from_mount else _NEG_TTL_S)
         raise HTTPException(502, f"upstream image HTTP {ir.status_code} for {source}")
     body = ir.content
     ct = ir.headers.get("content-type", "image/png")
     _IMAGE_CACHE.put(key, (body, ct), len(body))
     # Opportunistically archive — same logic as a live L4 capture, so a
     # source we proxy-fetched for the first time gets a long-term home.
-    if pool is not None and SETTINGS.archive_enabled:
+    if pool is not None and SETTINGS.archive_enabled and key == source:
         _asyncio.create_task(
             _archive_save(
                 pool, SETTINGS.archive_root,
@@ -873,7 +939,8 @@ _XBAND_TS_RE = __import__("re").compile(r"_(\d{8})-(\d{4})\.png$")
 
 # Painted share of each frame, 0 to 1, by the key its picture is cached under.
 _activity_cache: _frames.SizedLru[float] = _frames.SizedLru(20_000)
-# How many frames one activity request reads and measures at a time.
+# How many frames one activity request reads and measures at a time. Off the
+# mount it is one, since radarca is slow and shared with others.
 _ACTIVITY_WIDTH = 4
 
 
@@ -950,7 +1017,7 @@ async def published_frames(ctx: CheckContext, product_id: str) -> list[tuple[str
 
 async def _measure_all(measures: list[Callable[[], Awaitable[float]]]) -> list[float]:
     """Run each measurement, a few at a time, and return the results in order."""
-    width = _asyncio.Semaphore(_ACTIVITY_WIDTH)
+    width = _asyncio.Semaphore(_ACTIVITY_WIDTH if _fs.available() else 1)
 
     async def _one(measure: Callable[[], Awaitable[float]]) -> float:
         async with width:

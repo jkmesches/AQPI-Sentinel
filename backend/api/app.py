@@ -354,6 +354,9 @@ def create_app() -> FastAPI:
                 "has_radarca": HAS_RADARCA,
                 # Whether radar-display's elevations can be offered.
                 "has_radar_display": HAS_DISPLAY_SERVERS,
+                # Whether frames come off a mount, so the map may load a whole
+                # loop ahead. radarca is too slow to be asked for that.
+                "has_mount": bool(SETTINGS.backend_root),
                 # Whether the Servers page has anything behind it.
                 "has_servers": bool(VITALS_SERVERS),
                 # Which product the LB3 participation rows belong to. The
