@@ -375,6 +375,9 @@ svg.spark path.stroke { opacity: 0.95; }
 
 /* Radar pin hover tooltip — compact name + scan elevations + range. */
 .radar-hover-popup .maplibregl-popup-content { padding: 6px 9px !important; }
+/* A gauge's name while the pointer is over its dot. The pointer passes through,
+   or the name would take it off the dot and vanish. */
+.gauge-name, .gauge-name .maplibregl-popup-content { pointer-events: none; }
 .radar-pop { font: 12px/1.45 var(--font-mono); white-space: nowrap; }
 .radar-pop .radar-pop-title { font-weight: 600; color: var(--color-bright); margin-bottom: 2px; }
 .radar-pop .gauge-muted { color: var(--color-muted); }

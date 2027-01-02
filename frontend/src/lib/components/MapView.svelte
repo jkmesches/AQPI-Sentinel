@@ -189,6 +189,7 @@
 	} from '$lib/map/burnScars';
 	import { gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
 	import { showGaugeFlow } from '$lib/map/gaugeFlow';
+	import { canHover, gaugeKey, GaugeNameLabel } from '$lib/map/gaugeHover';
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
@@ -3523,12 +3524,35 @@
 	// component, because the popup belongs to MapLibre and may be torn
 	// down at any moment.
 
+	// Turned off from the keyboard, the layer goes from under the pointer.
+	$effect(() => {
+		if (!streamGaugesOn) gaugeName.clear();
+	});
+
+	/** The gauge that the open popup is about, if it is about one. */
+	let popupGauge = '';
+	const gaugeName = new GaugeNameLabel((name, at) => map && new maplibregl.Popup({
+		closeButton: false, closeOnClick: false, offset: 10, className: 'radar-hover-popup gauge-name'
+	}).setLngLat(at).setText(name).addTo(map));
+
+	/** Show the name of the gauge under the pointer, unless something else has the pointer. */
+	function onGaugeHover(e: MarkerClick): void {
+		const f = e.features?.[0];
+		const gauge = f?.properties as GaugeProps | undefined;
+		const busy = measuring || probing || radarHoverPopup !== null;
+		const open = placePopup?.isOpen() && !!gauge && popupGauge === gaugeKey(gauge);
+		if (!f || !gauge || busy || open || !canHover()) gaugeName.clear();
+		else gaugeName.show(gauge, (f.geometry as GeoJSON.Point).coordinates as [number, number]);
+	}
+
 	let placePopup: maplibregl.Popup | null = null;
 
 	/** Open a popup on the map, in place of the one before it. */
 	function openPopup(at: [number, number], html: string): maplibregl.Popup | null {
 		placePopup?.remove();
 		placePopup = null;
+		popupGauge = '';
+		gaugeName.clear();
 		if (!map) return null;
 		placePopup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '320px' })
 			.setLngLat(at)
@@ -3557,6 +3581,7 @@
 	): Promise<void> {
 		const observed = props.status === LIVE_STATUS;
 		const popup = openPopup(at, gaugePopupHtml(props, observed));
+		popupGauge = gaugeKey(props);
 		if (!popup || (!hasForecast(props) && !observed)) return;
 		await showGaugeFlow(props, observed,
 			() => popup.getElement()?.querySelector('[data-slot="chart"]'));
@@ -4242,6 +4267,9 @@
 				map.on('mouseenter', layer, showRadarHover);
 				map.on('mouseleave', layer, hideRadarHover);
 			}
+			map.on('mousemove', GAUGE_LAYER, onGaugeHover);
+			map.on('mouseleave', GAUGE_LAYER, () => gaugeName.clear());
+			map.on('movestart', () => gaugeName.clear());
 			// Cursor readout. Sampling one pixel from a canvas already
 			// drawn is cheap enough to run on every move; the frame is
 			// drawn once per swap in prepareRadars.
