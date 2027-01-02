@@ -35,6 +35,7 @@ unknown`.
 ### Fixed
 
 - **The pages show CSU's font, Poppins.** The built site left out the font's files, so browsers fell back to another font. A build now fails when a style sheet names a file that isn't there.
+- **The search box stays when the left panel is closed.** It used to go away with the panel.
 
 ## [0.24.0] - 2027-01-01
 

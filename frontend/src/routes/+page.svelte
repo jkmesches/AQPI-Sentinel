@@ -465,6 +465,7 @@
 							{uiScale}
 							bind:sharedPins
 							inDock={dockOpen && dockTarget === i}
+						hasSearch={dockTarget === i}
 							bind:sharedTime
 							bind:sharedCamera
 							bind:sharedCursor
