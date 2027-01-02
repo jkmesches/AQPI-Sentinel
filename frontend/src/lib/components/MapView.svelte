@@ -190,6 +190,7 @@
 	import { gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
 	import { showGaugeFlow } from '$lib/map/gaugeFlow';
 	import { canHover, gaugeKey, GaugeNameLabel } from '$lib/map/gaugeHover';
+	import { whileVisible } from '$lib/whileVisible';
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
 	import {
@@ -352,6 +353,11 @@
 	const vectorBefore = (id: string) =>
 		beforeIdFor(id, (x) => !!map?.getLayer(x));
 
+	// Whether any gauge on the map has a flow class, for the key.
+	let gaugesRanked = $state(false);
+	const gaugeLayer = streamGaugesLayer(fetch,
+		{ onShown: (ranked) => { gaugesRanked = ranked; } });
+
 	// The overlays that the registry owns.
 	//
 	// Watersheds and reservoirs shared one `refreshGeography`, and the
@@ -363,7 +369,7 @@
 		riversLayer,
 		reservoirsLayer,
 		terrainLayer(),
-		streamGaugesLayer(),
+		gaugeLayer,
 		burnScarsLayer({
 			// Read through a getter and a thunk, so a module built once still
 			// sees the current profile and slider value on every pass.
@@ -3524,9 +3530,18 @@
 	// component, because the popup belongs to MapLibre and may be torn
 	// down at any moment.
 
-	// Turned off from the keyboard, the layer goes from under the pointer.
+	// The layer fetches only once its list is old, so this asks often.
 	$effect(() => {
-		if (!streamGaugesOn) gaugeName.clear();
+		if (!streamGaugesOn) return;
+		const stop = whileVisible(() => {
+			const m = map;
+			if (m) void gaugeLayer.refresh(m, () => map === m && styleReady && !mapDead);
+		}, 60_000);
+		return () => {
+			stop();
+			// Turned off from the keyboard, the layer goes from under the pointer.
+			gaugeName.clear();
+		};
 	});
 
 	/** The gauge that the open popup is about, if it is about one. */
@@ -3577,8 +3592,9 @@
 
 	/** Open a gauge's popup, then fill in its flow. */
 	async function openGauge(
-		props: GaugeProps & { status: string }, at: [number, number]
+		found: GaugeProps & { status: string }, at: [number, number]
 	): Promise<void> {
+		const props = gaugeLayer.newest(found);
 		const observed = props.status === LIVE_STATUS;
 		const popup = openPopup(at, gaugePopupHtml(props, observed));
 		popupGauge = gaugeKey(props);
@@ -5083,6 +5099,7 @@
 			{overlays}
 			bind:rivers={riversOn} bind:dams={reservoirsOn}
 			bind:gauges={streamGaugesOn} bind:watersheds={watershedsOn}
+			flowKey={gaugesRanked}
 		/>
 		<div class="px-3 pt-2 pb-1">
 			<span class="label">Land</span>

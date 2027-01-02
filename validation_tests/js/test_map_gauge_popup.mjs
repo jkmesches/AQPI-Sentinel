@@ -43,6 +43,27 @@ export function runTests(mod) {
     && !gaugePopupHtml({ comid: '1', tidal: true, kind: 'canal' }, true).includes('the tide')
     && !gaugePopupHtml({ comid: '1', tidal: false }, true).includes('tid'));
 
+  console.log('\nthe popup says how the flow compares with the usual one:');
+  {
+    const gauge = { comid: '1', name: 'Farad', flowClass: 'much_above',
+      rank: '92nd percentile for January 1', seenAt: T0 };
+    const HOUR_LATER = T0 + HOUR;
+    check('by its class and its percentile', text(gaugePopupHtml(gauge, true, T0))
+      .startsWith('|Farad|COMID 1|much above normal|92nd percentile for January 1|'),
+      text(gaugePopupHtml(gauge, true, T0)));
+    check('for an hour after the list was fetched',
+      gaugePopupHtml(gauge, true, HOUR_LATER).includes('much above')
+      && !/above|percentile/.test(gaugePopupHtml(gauge, true, HOUR_LATER + 1)));
+    const plain = gaugePopupHtml({ comid: '1', name: 'Farad' }, true, T0);
+    check('a gauge without a class looks as it did', !/normal|percentile|<div><\/div>/.test(plain)
+      && plain === gaugePopupHtml({ comid: '1', name: 'Farad', flowClass: '', rank: '',
+        seenAt: T0 }, true, T0));
+    check('an unknown class says nothing',
+      gaugePopupHtml({ ...gauge, flowClass: 'flood' }, true, T0) === plain);
+    check('markup in the percentile is escaped',
+      !gaugePopupHtml({ ...gauge, rank: '<img src=x>' }, true, T0).includes('<img'));
+  }
+
   console.log('\nthe river\'s forecast is only for gauges on the river:');
   for (const kind of ['canal', 'reservoir', 'release']) {
     const gauge = { comid: '1', kind };

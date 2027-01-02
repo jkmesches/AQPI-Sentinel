@@ -7,6 +7,7 @@
  */
 import { gaugeSeries, previousForecast, type GaugeFetch } from '../gaugeSeries';
 import { gaugeChartSvg, gaugeSummaryHtml, svgEsc } from './gaugeChart';
+import { flowClassOf, isCurrent } from './flowClass';
 
 /** One gauge, as the marker's properties carry it. */
 export interface GaugeProps {
@@ -15,6 +16,12 @@ export interface GaugeProps {
 	siteNo?: string;
 	kind?: string;
 	tidal?: boolean;
+	/** The class of its flow, as flowClass.ts names them. Empty for a gauge without one. */
+	flowClass?: string;
+	/** Where its flow stands among those of its day, in words. */
+	rank?: string;
+	/** When the gauge list was fetched, in milliseconds since the epoch. */
+	seenAt?: number;
 }
 
 /** What a gauge measures, where that isn't a river's whole flow. */
@@ -53,9 +60,17 @@ export function gaugeTitleHtml(gauge: GaugeProps): string {
  *
  * @param gauge The gauge.
  * @param observed Whether this gauge's observations are fetched.
+ * @param now Milliseconds since the epoch. Injectable. The search box can hold
+ *     a list for hours, and how full a river was then is left out.
  * @returns Markup, with a `[data-slot="chart"]` element if there is flow to show.
  */
-export function gaugePopupHtml(gauge: GaugeProps, observed: boolean): string {
+export function gaugePopupHtml(
+	gauge: GaugeProps, observed: boolean, now: number = Date.now()
+): string {
+	const flowClass = isCurrent(gauge.seenAt ?? 0, now) ? flowClassOf(gauge.flowClass) : undefined;
+	const condition = flowClass
+		? `<div>${flowClass.name}</div><div class="gauge-muted">${svgEsc(gauge.rank ?? '')}</div>`
+		: '';
 	const other = hasForecast(gauge) ? '' : OTHER_KINDS[gauge.kind ?? ''];
 	const notes = [
 		other && `measures ${other}, so the river's forecast isn't shown`,
@@ -66,7 +81,7 @@ export function gaugePopupHtml(gauge: GaugeProps, observed: boolean): string {
 		? '<div class="gauge-rows"><div data-slot="chart">'
 			+ '<span class="gauge-muted">loading flow…</span></div></div>'
 		: '';
-	return `<div class="gauge-popup">${gaugeTitleHtml(gauge)}${notes}${slot}</div>`;
+	return `<div class="gauge-popup">${gaugeTitleHtml(gauge)}${condition}${notes}${slot}</div>`;
 }
 
 /**

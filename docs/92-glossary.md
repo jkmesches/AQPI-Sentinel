@@ -466,6 +466,14 @@ you ever rename a stage.
 
 ---
 
+## Flow class
+
+How a stream gauge's newest reading compares with the flow USGS measured there on the same calendar day in other years. There are five classes, which are much below normal (brown), below normal, normal (white), above normal, and much above normal (blue). The two outer ones also have a heavy ring. The colors are on the map's gauges, with a key below the Stream gauges switch, and a gauge's popup gives the class and the percentile in words. A gray dot has no class. Either the gauge has no current reading or no flow, USGS has too few years of data there, or a canal, a dam, or the tide sets the flow. The dots are also gray when the comparison can't be made at all. The limits and the source are in [Maintenance](MAINTENANCE.md#refresh-the-flow-percentiles).
+
+The chart in the popup also has a dashed line in the text's color, labeled "forecast 18 h ago". It is the National Water Model's forecast of that time for the hours since. Its distance from the observed line shows how far off the forecast was.
+
+---
+
 ## Where to go from here
 
 - **[`01-getting-started.md`](01-getting-started.md)** — first

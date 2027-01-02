@@ -5,7 +5,9 @@
 	 * A row's marker is drawn as the layer is on the map, so the panel is also
 	 * the key.
 	 */
+	import { dotEdge, FLOW_CLASSES } from '$lib/map/flowClass';
 	import type { Overlay } from '$lib/site';
+	import { theme } from '$lib/stores/theme.svelte';
 
 	interface Props {
 		/** The profile's overlays. A layer it doesn't carry has no row. */
@@ -14,10 +16,12 @@
 		dams: boolean;
 		gauges: boolean;
 		watersheds: boolean;
+		/** Whether any gauge on the map has the color of a flow class. */
+		flowKey: boolean;
 	}
 	let {
 		overlays, rivers = $bindable(), dams = $bindable(), gauges = $bindable(),
-		watersheds = $bindable()
+		watersheds = $bindable(), flowKey
 	}: Props = $props();
 
 	const layers = $derived([
@@ -61,6 +65,29 @@
 	</svg>
 {/snippet}
 
+{#snippet classKey()}
+	<div
+		class="flex items-center gap-1 pb-1 pl-2 text-[12px] text-[var(--color-muted)]"
+		title="Flow compared with the same day in other years"
+		data-flow-key
+	>
+		low
+		{#each FLOW_CLASSES as style (style.id)}
+			{@const edge = dotEdge(style, theme.resolved)}
+			{@const reach = style.radius + edge.width}
+			<svg
+				viewBox="{-reach} {-reach} {2 * reach} {2 * reach}" width={2 * reach}
+				height={2 * reach} role="img" aria-label={style.name} class="shrink-0"
+			>
+				<title>{style.name}</title>
+				<circle r={style.radius + edge.width / 2} fill={style.color} stroke={edge.color}
+					stroke-width={edge.width} />
+			</svg>
+		{/each}
+		high
+	</div>
+{/snippet}
+
 {#if layers.length > 0}
 	<button
 		class="flex items-center justify-between border-t border-[var(--color-border)] px-3 py-2 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
@@ -96,6 +123,9 @@
 					{layer.on ? 'ON' : 'OFF'}
 				</span>
 			</button>
+			{#if layer.overlay === 'stream_gauges' && layer.on && flowKey}
+				{@render classKey()}
+			{/if}
 		{/each}
 	</div>
 {/if}

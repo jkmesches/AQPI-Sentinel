@@ -529,32 +529,195 @@ export function runTests(reg, geo, terr, scars, gauges) {
         async () => ({ ok: true, json: async () => sites }));
       await applyLayer(mod, ctx(map));
       const paint = map.getLayer(gauges.GAUGE_LAYER).paint;
-      check('the radius is a case on status',
-        paint['circle-radius'][0] === 'case', paint['circle-radius'][0]);
+      const plain = (name) => paint[name].at(-1);
+      check('the radius of a gauge without a class is a case on status',
+        plain('circle-radius')[0] === 'case', plain('circle-radius')[0]);
       check('...with the real-time sites larger',
-        paint['circle-radius'][2] > paint['circle-radius'][3],
-        `${paint['circle-radius'][2]} vs ${paint['circle-radius'][3]}`);
+        plain('circle-radius')[2] > plain('circle-radius')[3],
+        `${plain('circle-radius')[2]} vs ${plain('circle-radius')[3]}`);
       check('...and more opaque',
         paint['circle-opacity'][2] > paint['circle-opacity'][3]);
       check('...and more heavily stroked',
-        paint['circle-stroke-width'][2] > paint['circle-stroke-width'][3]);
+        plain('circle-stroke-width')[2] > plain('circle-stroke-width')[3]);
       check('the test is the R status',
-        JSON.stringify(paint['circle-radius'][1]) === '["==",["get","status"],"R"]',
-        JSON.stringify(paint['circle-radius'][1]));
+        JSON.stringify(plain('circle-radius')[1]) === '["==",["get","status"],"R"]',
+        JSON.stringify(plain('circle-radius')[1]));
     }
 
-    console.log('\nonly comid and status reach the features:');
+    console.log('\na gauge with a class is drawn in its color:');
+    for (const theme of ['light', 'dark']) {
+      const map = fakeMap();
+      const ranked = { comid: '1', lat: 38, lon: -122, status: 'R', flow_class: 'much_above',
+        percentile: 92, percentile_bound: '', flow_day: '01-01' };
+      const shown = [];
+      await applyLayer(gauges.streamGaugesLayer(okFetch({ sites: [ranked] }),
+        { onShown: (any) => shown.push(any) }), ctx(map, { theme }));
+      const { paint, layout } = map.getLayer(gauges.GAUGE_LAYER);
+      const of = (group, name, id) => group[name][group[name].indexOf(id) + 1];
+      check(`five colors in ${theme}`, paint['circle-color'].length === 2 + 5 * 2 + 1
+        && new Set(['much_below', 'below', 'normal', 'above', 'much_above']
+          .map((id) => of(paint, 'circle-color', id))).size === 5);
+      check('the outer classes have the heavy ring and are drawn on top',
+        ['much_below', 'much_above'].every((id) =>
+          of(paint, 'circle-stroke-width', id) > of(paint, 'circle-stroke-width', 'normal')
+          && of(layout, 'circle-sort-key', id) > of(layout, 'circle-sort-key', 'normal')));
+      check('the map is told that there are classes', shown.join() === 'true', shown.join());
+    }
+
+    console.log('\nthe colors keep up while the map is open:');
+    {
+      const MIN = 60000;
+      let clock = 0;
+      const replies = [];
+      const asked = [];
+      const fetcher = async (_url, init) => {
+        asked.push(clock);
+        if (!(init?.signal instanceof AbortSignal)) failures.push('a list without a time limit');
+        const reply = await (replies.length > 1 ? replies.shift() : replies[0]);
+        if (reply instanceof Error) throw reply;
+        return reply;
+      };
+      const list = (flow_class) => ({ ok: true, json: async () => ({ sites: [
+        { comid: '1', lat: 38, lon: -122, status: 'R', flow_class, percentile: 5,
+          percentile_bound: '', flow_day: '01-01' }] }) });
+      const down = { ok: false, status: 502 };
+      const shown = [];
+      const gaugeLayer = gauges.streamGaugesLayer(fetcher,
+        { now: () => clock, onShown: (any) => shown.push(any) });
+      const map = fakeMap();
+      const drawn = [];
+      const source = { setData: (geo) => drawn.push(geo.features[0].properties.flowClass) };
+      const add = map.addSource;
+      map.addSource = (id, src) => { add(id, src); map.sources.set(id, source); };
+      const refresh = (alive = () => true) => gaugeLayer.refresh(map, alive);
+
+      replies.push(list('normal'));
+      await refresh();
+      check('a layer that was never on asks for nothing', asked.length === 0);
+      await applyLayer(gaugeLayer, ctx(map));
+      clock = 5 * MIN - 1;
+      await refresh();
+      check('a fresh list is left alone', asked.length === 1 && drawn.length === 0);
+      clock = 5 * MIN;
+      replies[0] = list('above');
+      const before = map.log.length;
+      await Promise.all([refresh(), refresh(), refresh()]);
+      check('an older one is fetched once and put in place', asked.length === 2
+        && drawn.join() === 'above' && map.log.length === before, drawn.join());
+      const warn = console.warn;
+      const warned = [];
+      console.warn = (...args) => warned.push(args);
+      replies[0] = down;
+      clock = 30 * MIN;
+      await refresh();
+      check('a failed fetch keeps the colors', drawn.at(-1) === 'above' && warned.length === 1);
+      await refresh();
+      check('...and is not repeated at once', asked.length === 3);
+      clock = 65 * MIN;
+      await refresh();
+      check('the list is an hour old, and keeps them', drawn.at(-1) === 'above');
+      clock = 70 * MIN + 1;
+      replies[0] = new TypeError('failed to fetch');
+      await refresh();
+      check('past an hour they go', drawn.at(-1) === '' && shown.at(-1) === false);
+      console.warn = warn;
+      clock = 76 * MIN;
+      replies[0] = list('below');
+      await refresh();
+      check('they come back with the connection', drawn.at(-1) === 'below'
+        && shown.at(-1) === true);
+
+      console.warn = (...args) => warned.push(args);
+      for (const body of [null, [], 'busy', {}, { detail: 'busy' }, { sites: null }, { sites: [] },
+        { sites: { 0: {} } }, { sites: [null, 7, { comid: 1, lat: 1, lon: 1 },
+          { comid: '1', lat: null, lon: 1 }, { comid: '1', lat: 1 }] }]) {
+        clock += 5 * MIN;
+        replies[0] = { ok: true, json: async () => body };
+        await refresh();
+        check(`a reply of ${JSON.stringify(body)?.slice(0, 24)} keeps the last list`,
+          drawn.at(-1) === 'below');
+      }
+      const again = fakeMap();
+      const rebuilt = await applyLayer(gaugeLayer, ctx(again, { theme: 'light' }));
+      check('...and the layer can still be built for another theme', rebuilt.built
+        && again.sources.get(gauges.GAUGE_SOURCE).data.features.length === 1, rebuilt.error);
+      clock += 5 * MIN;
+      replies[0] = { ok: true, json: async () => ({ sites: [null,
+        { comid: '1', lat: 38, lon: -122, status: 'R', flow_class: 'normal' }] }) };
+      await refresh();
+      check('one odd entry costs only itself', drawn.at(-1) === 'normal');
+      console.warn = warn;
+
+      clock += 180 * MIN;
+      let wake;
+      replies[0] = new Promise((resolve) => { wake = resolve; });
+      const back = refresh();
+      check('a tab that comes back after hours drops its colors before it waits',
+        drawn.at(-1) === '' && shown.at(-1) === false);
+      wake(list('above'));
+      await back;
+      check('...and then has the new ones', drawn.at(-1) === 'above');
+      clock -= 120 * MIN;
+      const turned = asked.length;
+      replies[0] = list('below');
+      await refresh();
+      check('a clock that is set back does not stop the refresh', asked.length === turned + 1
+        && drawn.at(-1) === 'below');
+
+      const found = { comid: '1', siteNo: '', status: 'B', flowClass: 'much_above', rank: 'old' };
+      check('a gauge from an older list gets what the map shows',
+        gaugeLayer.newest(found).flowClass === 'below' && gaugeLayer.newest(found).status === 'R');
+      check('...unless the layer does not know it, or has no list yet',
+        gaugeLayer.newest({ ...found, comid: '2' }).rank === 'old'
+        && gauges.streamGaugesLayer(fetcher).newest(found) === found);
+
+      clock += 5 * MIN;
+      const idle = asked.length;
+      await refresh(() => false);
+      check('a map that is gone is not fetched for', asked.length === idle);
+
+      const count = drawn.length;
+      let alive = true;
+      let answer;
+      replies[0] = new Promise((resolve) => { answer = resolve; });
+      const late = refresh(() => alive);
+      alive = false;
+      answer(list('normal'));
+      await late;
+      check('a map that went away during the fetch is left alone', drawn.length === count);
+
+      clearLayer(map, gaugeLayer);
+      const calls = asked.length;
+      clock += 20 * MIN;
+      await refresh();
+      check('a layer that is off asks for nothing', asked.length === calls);
+      replies[0] = list('much_below');
+      await applyLayer(gaugeLayer, ctx(map));
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      check('turned on again, it is drawn and then brought up to date',
+        asked.length === calls + 1 && drawn.at(-1) === 'much_below', drawn.join());
+    }
+
+    console.log('\nonly what the map reads reaches the features:');
     {
       const geo = gauges.gaugesToGeo([
         { comid: '948020', lat: 37.5, lon: -122.3, status: 'R' }
       ]);
+      const props = (site) => gauges.gaugesToGeo([{ comid: '1', lat: 0, lon: 0, status: 'R',
+        percentile: 92, percentile_bound: '', flow_day: '01-01', ...site }]).features[0].properties;
+      check('the class and the percentile in words',
+        props({ flow_class: 'above' }).flowClass === 'above'
+        && props({ flow_class: 'above' }).rank === '92nd percentile for January 1');
+      check('a class this page does not know is none',
+        ['flood', 7, null, undefined].every((id) =>
+          props({ flow_class: id }).flowClass === '' && props({ flow_class: id }).rank === ''));
       check('one feature per site', geo.features.length === 1);
       check('the coordinates are lon then lat',
         geo.features[0].geometry.coordinates.join(',') === '-122.3,37.5',
         geo.features[0].geometry.coordinates.join(','));
       check('only the fields the map reads',
         Object.keys(geo.features[0].properties).sort().join()
-          === 'comid,kind,name,siteNo,status,tidal',
+          === 'comid,flowClass,kind,name,rank,seenAt,siteNo,status,tidal',
         Object.keys(geo.features[0].properties).join(','));
       check('an empty list is still a collection',
         gauges.gaugesToGeo([]).type === 'FeatureCollection');
