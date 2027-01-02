@@ -25,6 +25,19 @@ interface Entry {
 
 const ENTRIES: readonly Entry[] = [
 	{
+		version: '0.25.0',
+		date: '2027-01-02',
+		notes: [
+			'The pages show CSU\'s font, Poppins. Browsers used another font before.',
+			'The search box stays when the left panel is closed.'
+		],
+		aqpi: [
+			'The map has live cameras at rivers, beaches, and low roads around the Bay Area. Turn on "Cameras" and click one to see its newest picture.',
+			'A camera\'s icon is bright when its picture is new and gray when it is old. A video camera marks the ones with live video.',
+			'The search box finds cameras by place, road, or town.'
+		]
+	},
+	{
 		version: '0.24.0',
 		date: '2027-01-01',
 		notes: [
