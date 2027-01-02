@@ -2178,7 +2178,8 @@
 			stepIdx = _nextInterestingStep(stepIdx);
 			const shown = await syncAllToStep();
 			if (!playing || id !== _playLoopId) return;
-			failures = shown ? 0 : failures + 1;
+			// A map that lost its context has asked for nothing, so nothing failed.
+			failures = shown || !styleReady || !mapAlive() ? 0 : failures + 1;
 			if (failures >= FAILURES_TO_SLOW) pictureMissing = true;
 			// Read the speed each pass, so changing it takes effect on the
 			// next frame rather than after the loop is stopped and started.

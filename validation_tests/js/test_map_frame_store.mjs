@@ -329,6 +329,18 @@ export async function runTests(mod) {
       (await second) === 'left' && f.open.has('4'));
     await f.land('4');
     check('...which arrives', (await loose) === 'came');
+
+    const gone = new AbortController();
+    const [one, other] = [gone.signal, undefined].map((signal) =>
+      s.load({ key: '6', url: '6' }, signal).then(() => 'came', () => 'left'));
+    gone.abort();
+    check('one of two callers leaving stops nothing', f.open.has('6'));
+    await f.land('6');
+    check('...and the other gets its frame', (await one) === 'came' && (await other) === 'came');
+    const last = new AbortController();
+    const alone = s.load({ key: '7', url: '7' }, last.signal).then(() => 'came', () => 'left');
+    last.abort();
+    check('the only caller leaving stops it', (await alone) === 'left' && !f.open.has('7'));
   }
 
   console.log('\na step counts as ready when nothing is left to wait for:');

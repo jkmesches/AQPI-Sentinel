@@ -72,11 +72,11 @@ export function frameStore(): FrameStore<ImageBitmap> {
 	const small = window.matchMedia('(pointer: coarse)').matches
 		|| (memory !== undefined && memory < SMALL_MEMORY_GB);
 	const made = new FrameStore<ImageBitmap>(source, small ? PHONE_LIMITS : DESKTOP_LIMITS);
-	maplibregl.addProtocol(FRAME_SCHEME, async (request) => {
+	maplibregl.addProtocol(FRAME_SCHEME, async (request, abort) => {
 		const key = frameKeyOf(request.url);
 		const url = urls.get(key);
 		if (url === undefined) throw new Error(`no such frame: ${key}`);
-		return { data: (await made.load({ key, url })).picture };
+		return { data: (await made.load({ key, url }, abort.signal)).picture };
 	});
 	// A frame waits in MapLibre's one line for images behind the basemap's own
 	// tiles, and the default 16 places fill up during a pan.

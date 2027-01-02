@@ -184,17 +184,27 @@ export class FrameStore<P extends Picture> {
 	 * Load a frame without keeping a place for it.
 	 *
 	 * @param ref The frame.
+	 * @param signal Says that the caller has stopped waiting.
 	 * @returns The decoded frame.
 	 * @throws When the download or the decode fails.
 	 */
-	async load(ref: FrameRef): Promise<LoadedFrame<P>> {
+	async load(ref: FrameRef, signal?: AbortSignal): Promise<LoadedFrame<P>> {
 		this.callers.set(ref.key, (this.callers.get(ref.key) ?? 0) + 1);
-		try {
-			return await this.bring(ref);
-		} finally {
+		let waits = true;
+		const leave = () => {
+			if (!waits) return;
+			waits = false;
 			const left = (this.callers.get(ref.key) ?? 1) - 1;
 			if (left > 0) this.callers.set(ref.key, left);
 			else this.callers.delete(ref.key);
+			this.stopUnwanted();
+		};
+		signal?.addEventListener('abort', leave, { once: true });
+		try {
+			return await this.bring(ref);
+		} finally {
+			signal?.removeEventListener('abort', leave);
+			leave();
 		}
 	}
 
