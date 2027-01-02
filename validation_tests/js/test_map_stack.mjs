@@ -26,13 +26,15 @@ export function runTests(mod) {
 
   console.log('the stack is declared, bottom to top:');
   {
-    check('ten layers', VECTOR_STACK.length === 10, String(VECTOR_STACK.length));
+    check('eleven layers', VECTOR_STACK.length === 11, String(VECTOR_STACK.length));
     check('no duplicates', new Set(VECTOR_STACK).size === VECTOR_STACK.length);
     const at = (id) => VECTOR_STACK.indexOf(id);
     check('fills sit under lines', at('burn-scar-fill') < at('burn-scar-line'));
     check('lines sit under point markers',
       at('watershed-line') < at('reservoir-marker')
       && at('burn-scar-line') < at('stream-gauge-marker'));
+    check('a camera is over the gauge it looks at',
+      at('stream-gauge-marker') < at('camera-marker'));
     const labels = VECTOR_STACK.filter((id) => id.endsWith('-label'));
     check('labels sit on top of every marker', labels.length === 4
       && labels.join() === VECTOR_STACK.slice(-4).join(), labels.join());

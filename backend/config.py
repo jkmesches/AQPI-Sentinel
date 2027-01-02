@@ -875,13 +875,15 @@ HOME_VIEW: dict = {}
 # burn_scars is the exception, and the reason this list carries a per-profile
 # asset rather than one file. Its data is clipped per deployment and shipped as
 # `burn-scars-<profile>.json`, so every profile with a file can offer it. See
-# scripts/fetch_burn_scars.py for how those files are built.
+# scripts/fetch_burn_scars.py for how those files are built. The cameras are in
+# `cameras-<profile>.json` in the same way, from scripts/fetch_cameras.py.
 MAP_OVERLAYS: tuple[str, ...] = (
     "watersheds",
     "rivers",
     "reservoirs",
     "stream_gauges",
     "burn_scars",
+    "cameras",
 )
 
 # Geographic bounds for this profile's composite overlays, when it supplies

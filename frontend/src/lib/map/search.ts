@@ -87,6 +87,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
 	reservoir: 'lake pond',
 	lagoon: 'lake pond',
 	'burn scar': 'fire',
+	camera: 'webcam cam cctv live picture',
 	watershed: 'basin huc'
 };
 

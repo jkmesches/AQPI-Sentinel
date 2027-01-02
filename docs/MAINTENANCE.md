@@ -428,6 +428,20 @@ The Sacramento River at Freeport is the exception. The tide reaches it, but it h
 
 If the file is missing or damaged, the log says "the flow percentiles can't be used", and the gauges are drawn without colors. An open page also drops the colors when it couldn't fetch the gauge list for an hour.
 
+### Change the map's cameras
+
+The cameras on the map are in `frontend/static/data/cameras-aqpi.json`. They are chosen by hand, in `CALTRANS` and `USGS` at the top of `scripts/fetch_cameras.py`, and the script looks up where each one is. Run it after changing those lists, and when a camera has moved or gone dark:
+
+```bash
+python scripts/fetch_cameras.py   # a few seconds
+python -m pytest validation_tests/test_fetch_cameras.py
+node validation_tests/js/run_map_cameras.mjs
+```
+
+The script leaves out a USGS camera that hasn't sent a picture for 14 days and a Caltrans camera that isn't in service, and it names them. It also names the working USGS cameras in the region that the list doesn't have. Cameras with the same place name share one marker, and each then needs a view name, such as "upstream".
+
+The ids come from [Caltrans's camera list](https://cwwp2.dot.ca.gov/data/d4/cctv/cctvStatusD04.json) for the Bay Area (District 4), where an id is the first word of `locationName`, and from [USGS's camera service](https://api.waterdata.usgs.gov/docs/nims/). Caltrans keeps a broken camera in service and sends a "Temporarily Unavailable" card as its picture. The map recognizes the card by its colors, in `isUnavailableCard` in `frontend/src/lib/map/cameras.ts`. If such cards start to show on the map, Caltrans has changed their look.
+
 ### Edit detection thresholds
 
 `/admin/thresholds` is the canonical place. The page has four sections:

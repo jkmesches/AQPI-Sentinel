@@ -294,6 +294,28 @@ svg.spark path.stroke { opacity: 0.95; }
 	margin-top: 6px; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px;
 }
 
+/* A camera's popup. The box is as tall as the tallest pictures before one
+   arrives, so the popup doesn't grow past the map's edge. Two pictures of one
+   place are smaller. MapView sets --map-height. */
+.camera-popup {
+	width: min(400px, 78vw); max-height: calc(var(--map-height, 80vh) - 60px);
+	overflow-y: auto;
+}
+/* Above the compass, which would cover the close button. */
+.maplibregl-popup:has(.camera-popup) { z-index: 25; }
+.camera-popup:has(.camera-view + .camera-view) { width: min(290px, 78vw); }
+.camera-view { margin-top: 6px; }
+.camera-view a { display: block; background: var(--color-surface-hi); }
+.camera-view a:has(img[hidden]) { aspect-ratio: 16 / 13; }
+.camera-view a[hidden] { display: none; }
+.camera-view img { display: block; width: 100%; height: auto; }
+.camera-view img[hidden] { display: none; }
+.camera-line { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 3px; }
+
+/* A camera, as layers/cameras.ts draws it on the map. */
+:root, [data-theme="dark"] { --color-camera: #d9b8ff; }
+[data-theme="light"] { --color-camera: #5b2a86; }
+
 /* A dam's ring, as layers/geography.ts draws it on the map. */
 :root, [data-theme="dark"] { --color-dam: #e0b070; }
 [data-theme="light"] { --color-dam: #7a4b12; }

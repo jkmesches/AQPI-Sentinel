@@ -21,12 +21,12 @@
 /**
  * Regional map furniture. The first four are Northern California datasets,
  * shared by every AQPI deployment, and `reservoirs` is the dam list.
- * `burn_scars` is clipped per profile and loaded from
- * `burn-scars-<profile>.json`, so a deployment offers it only when its own
+ * `burn_scars` and `cameras` have a file per profile, such as
+ * `burn-scars-<profile>.json`, so a deployment offers them only when its own
  * file has been generated.
  */
 export const ALL_OVERLAYS = [
-	'watersheds', 'rivers', 'reservoirs', 'stream_gauges', 'burn_scars'
+	'watersheds', 'rivers', 'reservoirs', 'stream_gauges', 'burn_scars', 'cameras'
 ] as const;
 export type Overlay = (typeof ALL_OVERLAYS)[number];
 

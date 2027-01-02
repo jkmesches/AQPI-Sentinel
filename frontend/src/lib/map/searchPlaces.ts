@@ -7,9 +7,11 @@
  */
 import { BURN_SCAR_YEARS_MAX } from '$lib/mapPrefs';
 import { ALARM_DATE, burnScarWindow } from './burnScars';
+import { cameraSite } from './cameras';
 import { svgEsc } from './gaugeChart';
 import { DAMS_URL, WATERSHEDS_URL } from './layers/geography';
 import { burnScarUrl } from './layers/burnScars';
+import { camerasUrl } from './layers/cameras';
 import { GAUGES_URL, gaugesToGeo, type GaugeSite } from './layers/streamGauges';
 import { boundsCenter, coordinateBounds, type Bounds, type SearchEntry } from './search';
 
@@ -170,6 +172,25 @@ export function gaugePlaces(sites: readonly GaugeSite[]): SearchEntry[] {
 }
 
 /**
+ * List the places with a camera, which can also be found by the cameras' ids.
+ *
+ * @param cameras The camera list.
+ * @returns One entry per place.
+ */
+export function cameraPlaces(cameras: GeoJSON.FeatureCollection): SearchEntry[] {
+	return cameras.features.flatMap((f, i) => {
+		const at = pointOf(f);
+		const site = cameraSite(f.properties);
+		if (!at || !site.name) return [];
+		return [{
+			id: `camera-${i}`, name: site.name, kind: 'camera', ...at,
+			aliases: site.views.map((view) => view.id), detail: site.owner || undefined,
+			zoom: 13, overlay: 'cameras', props: f.properties ?? {}
+		}];
+	});
+}
+
+/**
  * List the burn scars by the name of the fire.
  *
  * The file goes back further than the slider, so a fire the map can't draw is
@@ -255,7 +276,8 @@ export async function loadPlaces(
 		['stream_gauges', 'gauges', GAUGES_URL,
 			(body) => gaugePlaces((body as { sites: GaugeSite[] }).sites)],
 		['watersheds', 'watersheds', WATERSHEDS_URL, collection(watershedPlaces)],
-		['burn_scars', 'burn scars', burnScarUrl(profile), collection(firePlaces)]
+		['burn_scars', 'burn scars', burnScarUrl(profile), collection(firePlaces)],
+		['cameras', 'cameras', camerasUrl(profile), collection(cameraPlaces)]
 	];
 	const missing: string[] = [];
 	const lists = await Promise.all(sources

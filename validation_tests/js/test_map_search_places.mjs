@@ -12,7 +12,7 @@ const SITES = [
     name: 'Russian River at Hacienda Bridge near Guerneville' },
   { comid: '948020', lat: 37.5, lon: -122.3, status: 'R' }
 ];
-const ALL = ['watersheds', 'rivers', 'reservoirs', 'stream_gauges', 'burn_scars'];
+const ALL = ['watersheds', 'rivers', 'reservoirs', 'stream_gauges', 'burn_scars', 'cameras'];
 const LAKE_KINDS = ['lake', 'pond', 'reservoir', 'lagoon', 'bay'];
 
 export async function runTests({ places, dams, search, scars, data }) {
@@ -47,7 +47,9 @@ export async function runTests({ places, dams, search, scars, data }) {
       ['oroville', 'dam', 'Oroville'], ['11467000', 'gauge', 'Hacienda'],
       ['8272725', 'gauge', 'Hacienda'], ['hacienda bridge', 'gauge', 'Hacienda'],
       ['18020162', 'watershed', 'Upper Putah'], ['upper putah', 'watershed', 'Upper Putah'],
-      ['pickett fire', 'burn scar', 'Pickett Fire'], ['948020', 'gauge', 'COMID 948020']
+      ['pickett fire', 'burn scar', 'Pickett Fire'], ['948020', 'gauge', 'COMID 948020'],
+      ['dumbarton', 'camera', 'Dumbarton Bridge'], ['tv139', 'camera', 'Atherton'],
+      ['guadalupe webcam', 'camera', 'Guadalupe River']
     ];
     for (const [query, kind, name] of expect) {
       const hit = first(query);
@@ -58,14 +60,15 @@ export async function runTests({ places, dams, search, scars, data }) {
     check('each entry can be flown to', index.length === all.places.length,
       `${index.length} of ${all.places.length}`);
     const overlayOf = { river: 'rivers', dam: 'reservoirs', gauge: 'streamGauges',
-      watershed: 'watersheds', 'burn scar': 'burnScars' };
+      watershed: 'watersheds', 'burn scar': 'burnScars', camera: 'cameras' };
     // The basemap draws the lakes, so choosing one turns nothing on.
     check('each entry names the overlay that draws it, and a lake none',
       index.every((e) => e.overlay === overlayOf[e.kind]
         && (e.overlay === undefined) === LAKE_KINDS.includes(e.kind)));
     // Without these a picked result opens an empty popup.
-    check('a dam, a gauge, and a burn scar carry what their popup shows',
+    check('a dam, a gauge, a camera, and a burn scar carry what their popup shows',
       first('shasta dam').props?.storage_af > 0 && first('11467000').props?.comid === '8272725'
+      && first('tv139').props?.views?.[0].url.endsWith('.jpg')
       && first('pickett fire').props?.ALARM_DATE > 0);
     check('a river, a watershed, and a burn scar have an area to fit',
       ['russian river', 'upper putah', 'pickett fire'].every((q) => first(q).bounds?.length === 4));
@@ -194,7 +197,7 @@ export async function runTests({ places, dams, search, scars, data }) {
     const load = (broken) => quiet(() => lists.load(ALL, 'aqpi', serve(broken), clock));
     asked.length = 0;
     await Promise.all([load(['/data/dams-norcal.json']), load([]), load([])]);
-    check('keystrokes during the load fetch nothing', asked.length === 6, String(asked.length));
+    check('keystrokes during the load fetch nothing', asked.length === 7, String(asked.length));
     check('the failed list is named', lists.missing.join() === 'dams', lists.missing.join());
     const before = lists.places.length;
     asked.length = 0;

@@ -33,6 +33,7 @@ export const VECTOR_STACK = [
 	'river-line',
 	'reservoir-marker',
 	'stream-gauge-marker',
+	'camera-marker',
 	'watershed-label',
 	'river-label',
 	'stream-gauge-label',

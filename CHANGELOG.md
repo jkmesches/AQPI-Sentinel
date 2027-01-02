@@ -28,6 +28,10 @@ unknown`.
 
 ## [Unreleased]
 
+### Added
+
+- **The map has live cameras.** The new "Cameras" switch marks 31 places around the Bay Area with a small camera, and a click opens the newest picture with its time. 26 of the cameras are USGS's, at rivers, sloughs, and beaches. The other 9 are Caltrans's, at roads that flood when a creek or a tide is high. An open popup shows a new picture within 30 s of its arrival. Caltrans sends one about every 5 minutes, and USGS every 15 to 60. A Caltrans camera that is down sends a card that says so, and the popup says "camera unavailable" instead. The search box finds the cameras by place. The pictures go straight from their owners to the browser, so the server needs no new access.
+
 ## [0.24.0] - 2027-01-01
 
 ### Added

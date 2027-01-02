@@ -189,7 +189,9 @@
 	} from '$lib/map/burnScars';
 	import { gaugePopupHtml, hasForecast, type GaugeProps } from '$lib/map/gaugePopup';
 	import { showGaugeFlow } from '$lib/map/gaugeFlow';
-	import { canHover, gaugeKey, GaugeNameLabel } from '$lib/map/gaugeHover';
+	import { watchCameras } from '$lib/map/cameraFeed';
+	import { cameraPopupHtml, cameraSite, panToFit } from '$lib/map/cameras';
+	import { canHover, gaugeKey, NameLabel } from '$lib/map/gaugeHover';
 	import { whileVisible } from '$lib/whileVisible';
 	import { selectionBounds, toggleId, uniqueIds } from '$lib/map/selection';
 	import { beforeIdFor } from '$lib/map/layers/stack';
@@ -214,6 +216,7 @@
 		ensureTerrainSource, removeTerrainSourceIfUnused, terrainLayer
 	} from '$lib/map/layers/terrain';
 	import { burnScarsLayer } from '$lib/map/layers/burnScars';
+	import { CAMERA_LAYER, CAMERA_PATH, camerasLayer } from '$lib/map/layers/cameras';
 	import { GAUGE_LAYER, LIVE_STATUS, streamGaugesLayer } from '$lib/map/layers/streamGauges';
 	import {
 		frameExtent, isSelectable, radarPointsGeo, radarRangesGeo, rangeSpanDeg,
@@ -315,6 +318,7 @@
 	let terrainOn = $state(false);
 	let streamGaugesOn = $state(false);
 	let burnScarsOn = $state(false);
+	let camerasOn = $state(false);
 	// Oldest scar drawn, in years since ignition. Bounded by the constants
 	// mapPrefs clamps to, so the slider and the restored value agree.
 	let burnScarYears = $state(DEFAULT_PREFS.burnScarYears);
@@ -376,14 +380,16 @@
 			get profile() { return siteProfile; },
 			years: () => burnScarYears,
 			onLoaded: (through) => { burnScarThrough = through; }
-		})
+		}),
+		camerasLayer({ get profile() { return siteProfile; } })
 	];
 
 	/** Whether each overlay should be on, by module id. */
 	const overlayEnabled = (id: string) =>
 		({
 			watersheds: watershedsOn, rivers: riversOn, reservoirs: reservoirsOn,
-			terrain: terrainOn, streamGauges: streamGaugesOn, burnScars: burnScarsOn
+			terrain: terrainOn, streamGauges: streamGaugesOn, burnScars: burnScarsOn,
+			cameras: camerasOn
 		})[id] ?? false;
 
 	// What failed in the last pass, by module id.
@@ -822,7 +828,8 @@
 	/** What the box finds here, for the message when nothing matches. */
 	const searchKinds = $derived(['radars', ...([
 		['rivers', 'rivers'], ['rivers', 'lakes'], ['reservoirs', 'dams'],
-		['stream_gauges', 'gauges'], ['watersheds', 'watersheds'], ['burn_scars', 'burn scars']
+		['stream_gauges', 'gauges'], ['watersheds', 'watersheds'], ['burn_scars', 'burn scars'],
+		['cameras', 'cameras']
 	] as [Overlay, string][]).filter(([o]) => hasOverlay(o)).map(([, kind]) => kind)]);
 
 	/**
@@ -846,6 +853,7 @@
 		if (entry.overlay === 'rivers') riversOn = true;
 		if (entry.overlay === 'reservoirs') reservoirsOn = true;
 		if (entry.overlay === 'streamGauges') streamGaugesOn = true;
+		if (entry.overlay === 'cameras') camerasOn = true;
 		if (entry.overlay === 'burnScars') {
 			burnScarsOn = true;
 			const years = burnScarWindow(Number(entry.props?.ALARM_DATE));
@@ -860,6 +868,8 @@
 			void openGauge(entry.props as unknown as GaugeProps & { status: string }, at);
 		} else if (entry.kind === 'dam') {
 			openPopup(at, damPopupHtml(entry.props as unknown as DamProps));
+		} else if (entry.kind === 'camera') {
+			openCameras(entry.props ?? {}, at);
 		} else if (entry.kind !== 'radar') {
 			openPopup(at, placePopupHtml(entry));
 		}
@@ -881,6 +891,8 @@
 				zoom: entry.zoom ?? 10,
 				duration: 800
 			});
+			// The flight puts the place in the middle, where a picture doesn't fit below it.
+			if (entry.kind === 'camera') map.once('moveend', keepPopupInView);
 		}
 		searchOpen = false;
 		searchText = '';
@@ -1453,6 +1465,7 @@
 		terrainOn       = p.terrain;
 		streamGaugesOn  = p.streamGauges;
 		burnScarsOn     = p.burnScars;
+		camerasOn       = p.cameras;
 		burnScarYears   = p.burnScarYears;
 		tiltEl          = p.tiltEl;
 		playSpeed       = normalizeSpeed(p.playSpeed);
@@ -1470,7 +1483,7 @@
 			layerOpacity: { ...layerOpacity },
 			watersheds: watershedsOn, rivers: riversOn, reservoirs: reservoirsOn,
 			terrain: terrainOn, streamGauges: streamGaugesOn,
-			burnScars: burnScarsOn, burnScarYears, tiltEl, playSpeed,
+			burnScars: burnScarsOn, burnScarYears, cameras: camerasOn, tiltEl, playSpeed,
 			camera: c && map
 				? { lng: c.lng, lat: c.lat, zoom: map.getZoom(),
 				    bearing: map.getBearing(), pitch: map.getPitch() }
@@ -1486,7 +1499,7 @@
 		void nexradSitesOn;
 		void layerOpacity; void watershedsOn; void riversOn; void reservoirsOn;
 		void terrainOn; void streamGaugesOn; void tiltEl;
-		void burnScarsOn; void burnScarYears; void playSpeed;
+		void burnScarsOn; void burnScarYears; void camerasOn; void playSpeed;
 		if (!prefsReady || !isPrimary) return;
 		savePrefs(currentPrefs());
 	});
@@ -1631,7 +1644,7 @@
 		(nexradEnabled ? 1 : 0)
 		+ (watershedsOn ? 1 : 0) + (riversOn ? 1 : 0) + (reservoirsOn ? 1 : 0)
 		+ (terrainOn ? 1 : 0)
-		+ (streamGaugesOn ? 1 : 0) + (burnScarsOn ? 1 : 0)
+		+ (streamGaugesOn ? 1 : 0) + (burnScarsOn ? 1 : 0) + (camerasOn ? 1 : 0)
 	);
 
 	// A, B, C. Past the third pane the letter falls back to the number,
@@ -2806,6 +2819,7 @@
 		if (terrainOn) on.push('terrain');
 		if (streamGaugesOn) on.push('stream-gauges');
 		if (burnScarsOn) on.push('burn-scars');
+		if (camerasOn) on.push('cameras');
 		if (nexradEnabled) on.push('nexrad');
 		return on;
 	}
@@ -2828,6 +2842,7 @@
 		terrainOn = has('terrain') || has('terrain-3d');
 		streamGaugesOn = has('stream-gauges');
 		burnScarsOn = has('burn-scars');
+		camerasOn = has('cameras');
 		nexradEnabled = has('nexrad');
 	}
 
@@ -3280,7 +3295,7 @@
 		void composite; void currentUnit; void currentMoment;
 		void activeRadars; void stepIdx; void steps;
 		void watershedsOn; void riversOn; void reservoirsOn; void terrainOn;
-		void streamGaugesOn; void burnScarsOn;
+		void streamGaugesOn; void burnScarsOn; void camerasOn;
 		void nexradEnabled;
 		if (!prefsReady) return;
 		writeLinkSoon();
@@ -3346,6 +3361,7 @@
 		void terrainOn;
 		void streamGaugesOn;
 		void burnScarsOn;
+		void camerasOn;
 		void applyOverlays(theme.resolved);
 	});
 	// The terrain's 3D mesh, which shares its source with the hillshade.
@@ -3569,36 +3585,57 @@
 		return () => {
 			stop();
 			// Turned off from the keyboard, the layer goes from under the pointer.
-			gaugeName.clear();
+			markerName.clear();
 		};
+	});
+	$effect(() => {
+		if (camerasOn) return () => markerName.clear();
 	});
 
 	/** The gauge that the open popup is about, if it is about one. */
 	let popupGauge = '';
-	const gaugeName = new GaugeNameLabel((name, at) => map && new maplibregl.Popup({
+	const markerName = new NameLabel((name, at) => map && new maplibregl.Popup({
 		closeButton: false, closeOnClick: false, offset: 10, className: 'radar-hover-popup gauge-name'
 	}).setLngLat(at).setText(name).addTo(map));
 
-	/** Show the name of the gauge under the pointer, unless something else has the pointer. */
-	function onGaugeHover(e: MarkerClick): void {
+	/** The place whose cameras the open popup shows, if it shows any. */
+	let popupCameras = '';
+
+	/** Show the name of the marker under the pointer, unless something else has the pointer. */
+	function onMarkerHover(e: MarkerClick): void {
 		const f = e.features?.[0];
-		const gauge = f?.properties as GaugeProps | undefined;
 		const busy = measuring || probing || radarHoverPopup !== null;
-		const open = placePopup?.isOpen() && !!gauge && popupGauge === gaugeKey(gauge);
-		if (!f || !gauge || busy || open || !canHover()) gaugeName.clear();
-		else gaugeName.show(gauge, (f.geometry as GeoJSON.Point).coordinates as [number, number]);
+		if (!f || busy || !canHover()) {
+			markerName.clear();
+			return;
+		}
+		const at = (f.geometry as GeoJSON.Point).coordinates as [number, number];
+		const open = placePopup?.isOpen();
+		if (f.layer.id === CAMERA_LAYER) {
+			const { name } = cameraSite(f.properties);
+			if (open && popupCameras === name) markerName.clear();
+			else markerName.show(`camera ${name}`, name, at);
+			return;
+		}
+		const gauge = f.properties as GaugeProps;
+		if (open && popupGauge === gaugeKey(gauge)) markerName.clear();
+		else markerName.showGauge(gauge, at);
 	}
 
 	let placePopup: maplibregl.Popup | null = null;
 
 	/** Open a popup on the map, in place of the one before it. */
-	function openPopup(at: [number, number], html: string): maplibregl.Popup | null {
+	function openPopup(
+		at: [number, number], html: string, options: maplibregl.PopupOptions = {}
+	): maplibregl.Popup | null {
 		placePopup?.remove();
 		placePopup = null;
 		popupGauge = '';
-		gaugeName.clear();
+		popupCameras = '';
+		markerName.clear();
 		if (!map) return null;
-		placePopup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '320px' })
+		placePopup = new maplibregl.Popup(
+			{ closeButton: true, closeOnClick: true, maxWidth: '320px', ...options })
 			.setLngLat(at)
 			.setHTML(html)
 			.addTo(map);
@@ -3607,16 +3644,48 @@
 
 	type MarkerClick = maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] };
 
-	/** Open the popup of the gauge or the dam that was clicked. */
+	/** Open the popup of the camera, the gauge, or the dam that was clicked. */
 	function onPlaceClick(e: MarkerClick): void {
 		const f = e.features?.[0];
 		if (!f) return;
 		const at = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
 		if (f.layer.id === GAUGE_LAYER) {
 			void openGauge(f.properties as GaugeProps & { status: string }, at);
+		} else if (f.layer.id === CAMERA_LAYER) {
+			openCameras(f.properties, at);
 		} else {
 			openPopup(at, damPopupHtml(f.properties as DamProps));
 		}
+	}
+
+	/** Move the map just enough that all of the open popup is on it. */
+	function keepPopupInView(): void {
+		const popup = placePopup?.getElement()?.getBoundingClientRect();
+		const room = mapDiv?.getBoundingClientRect();
+		if (!map || !popup || !room) return;
+		const [x, y] = panToFit(popup, room, 8);
+		if (x !== 0 || y !== 0) map.panBy([x, y], { duration: 300 });
+	}
+
+	/** Stops the open popup's pictures. Removing the map doesn't close its popups. */
+	let stopCameras: (() => void) | null = null;
+
+	/** Open the popup of a place with cameras, and keep its pictures new while it is open. */
+	function openCameras(props: Record<string, unknown>, at: [number, number]): void {
+		const site = cameraSite(props);
+		// MapLibre's own focus scrolls the map's box to a popup that reaches past it.
+		const popup = openPopup(at, cameraPopupHtml(site),
+			{ maxWidth: 'none', focusAfterOpen: false });
+		const element = popup?.getElement();
+		if (!popup || !element) return;
+		element.querySelector<HTMLElement>('.maplibregl-popup-close-button')
+			?.focus({ preventScroll: true });
+		popupCameras = site.name;
+		element.style.setProperty('--map-height', `${mapDiv?.clientHeight ?? 0}px`);
+		keepPopupInView();
+		const stop = watchCameras(element, site);
+		stopCameras = stop;
+		popup.on('close', stop);
 	}
 
 	/** Open a gauge's popup, then fill in its flow. */
@@ -3979,7 +4048,7 @@
 	const PROBE_SOURCES = [
 		'comp-overlay', 'tilt-overlay', 'nexrad', 'radars', 'ranges',
 		'stream-gauges', 'watersheds', 'watershed-names', 'rivers', 'river-names', 'reservoirs',
-		'terrain-dem', 'burn-scars'
+		'terrain-dem', 'burn-scars', 'cameras'
 	];
 
 	/** The per-radar overlay sources, which are named from the radar id. */
@@ -4053,7 +4122,7 @@
 				nexradEnabled, nexradSitesOn, overlayOpacity,
 				layerOpacity: { ...layerOpacity }, tiltEl,
 				watershedsOn, riversOn, reservoirsOn, terrainOn,
-				streamGaugesOn, burnScarsOn, burnScarYears, burnScarThrough,
+				streamGaugesOn, burnScarsOn, burnScarYears, burnScarThrough, camerasOn,
 				stepIdx, stepCount: steps.length, stepsFor, playing,
 				// How many of the published steps repeated a time that
 				// another already held. Nonzero means the manifest is
@@ -4158,6 +4227,7 @@
 		if (!hasOverlay('reservoirs')) reservoirsOn = false;
 		if (!hasOverlay('stream_gauges')) streamGaugesOn = false;
 		if (!hasOverlay('burn_scars')) burnScarsOn = false;
+		if (!hasOverlay('cameras')) camerasOn = false;
 		// Build the map AT the saved camera rather than jumping to it after
 		// load: a jumpTo here would render the default view first and visibly
 		// snap, and it would also fight the fitBounds paths on slow loads.
@@ -4279,9 +4349,9 @@
 				const p = f.properties as { id: string; clickable?: boolean };
 				if (p.clickable) toggleRadar(p.id);
 			});
-			// One handler for both, so where a gauge covers a dam the click
+			// One handler for all, so where a gauge covers a dam the click
 			// opens the gauge, which is drawn on top, and not both.
-			map.on('click', ['stream-gauge-marker', 'reservoir-marker'], (e) => {
+			map.on('click', [CAMERA_LAYER, GAUGE_LAYER, 'reservoir-marker'], (e) => {
 				if (!measuring) onPlaceClick(e);
 			});
 			map.on('click', (e) => {
@@ -4299,7 +4369,7 @@
 				}
 			});
 			for (const layer of [
-				'radar-point', 'radar-label', 'stream-gauge-marker', 'reservoir-marker'
+				'radar-point', 'radar-label', GAUGE_LAYER, 'reservoir-marker', CAMERA_LAYER
 			]) {
 				map.on('mouseenter', layer, () => {
 					if (map) map.getCanvas().style.cursor = 'pointer';
@@ -4313,9 +4383,9 @@
 				map.on('mouseenter', layer, showRadarHover);
 				map.on('mouseleave', layer, hideRadarHover);
 			}
-			map.on('mousemove', GAUGE_LAYER, onGaugeHover);
-			map.on('mouseleave', GAUGE_LAYER, () => gaugeName.clear());
-			map.on('movestart', () => gaugeName.clear());
+			map.on('mousemove', [CAMERA_LAYER, GAUGE_LAYER], onMarkerHover);
+			map.on('mouseleave', [CAMERA_LAYER, GAUGE_LAYER], () => markerName.clear());
+			map.on('movestart', () => markerName.clear());
 			// Cursor readout. Sampling one pixel from a canvas already
 			// drawn is cheap enough to run on every move; the frame is
 			// drawn once per swap in prepareRadars.
@@ -4427,6 +4497,7 @@
 	let stopListening: (() => void) | undefined;
 	onDestroy(() => {
 		stopPlay();
+		stopCameras?.();
 		stopListening?.();
 		// Svelte runs this on the server too, where there is no store.
 		if (typeof window !== 'undefined') {
@@ -5131,6 +5202,28 @@
 			bind:gauges={streamGaugesOn} bind:watersheds={watershedsOn}
 			flowKey={gaugesRanked}
 		/>
+		{#if hasOverlay('cameras')}
+		<button
+			class="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-left transition-colors hover:bg-[var(--color-elevated)]/40"
+			onclick={() => (camerasOn = !camerasOn)}
+			aria-pressed={camerasOn}
+			data-cameras
+		>
+			<span class="flex items-center gap-2">
+				<svg
+					viewBox="0 0 20 14" width="17" height="12" aria-hidden="true"
+					class="-mx-1 shrink-0 {camerasOn
+						? 'text-[var(--color-camera)]' : 'text-[var(--color-faint)]'}"
+				>
+					<path d={CAMERA_PATH} fill="currentColor" />
+				</svg>
+				<span class="text-[var(--color-default)]">Cameras</span>
+			</span>
+			<span class="num text-[12px] {camerasOn ? 'text-[var(--color-info)]' : 'text-[var(--color-faint)]'}">
+				{camerasOn ? 'ON' : 'OFF'}
+			</span>
+		</button>
+		{/if}
 		<div class="px-3 pt-2 pb-1">
 			<span class="label">Land</span>
 		</div>

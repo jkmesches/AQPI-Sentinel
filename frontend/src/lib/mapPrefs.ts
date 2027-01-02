@@ -90,6 +90,7 @@ export interface MapPrefs {
 	terrain: boolean;
 	streamGauges: boolean;
 	burnScars: boolean;
+	cameras: boolean;
 	/** Oldest scar the layer draws, in years. See BURN_SCAR_YEARS_MIN/MAX. */
 	burnScarYears: number;
 	tiltEl: number;
@@ -112,6 +113,7 @@ export const DEFAULT_PREFS: MapPrefs = {
 	terrain: false,
 	streamGauges: false,
 	burnScars: false,
+	cameras: false,
 	// Two years, not the slider's full range: the scars that matter for
 	// debris flow are the recent ones, and the wider windows stack enough
 	// overlapping perimeters to obscure the composite underneath.
@@ -272,6 +274,7 @@ export function loadPrefs(vocab: PrefsVocabulary = {}): MapPrefs {
 		terrain:      bool(obj.terrain, DEFAULT_PREFS.terrain) || obj.terrain3D === true,
 		streamGauges: bool(obj.streamGauges, DEFAULT_PREFS.streamGauges),
 		burnScars:    bool(obj.burnScars, DEFAULT_PREFS.burnScars),
+		cameras:      bool(obj.cameras, DEFAULT_PREFS.cameras),
 		burnScarYears: years(obj.burnScarYears, DEFAULT_PREFS.burnScarYears,
 		                     BURN_SCAR_YEARS_MIN, BURN_SCAR_YEARS_MAX),
 		tiltEl:       num(obj.tiltEl, DEFAULT_PREFS.tiltEl, 0, 90),

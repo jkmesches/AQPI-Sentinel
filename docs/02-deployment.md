@@ -72,6 +72,8 @@ already compressed and the CPU spent re-trying is wasted.
 If you're behind an egress proxy or strict allowlist, those are the
 three names to whitelist.
 
+The map's camera pictures go from their owners to the reader's browser, which needs HTTPS to `cwwp2.dot.ca.gov` (Caltrans) and `usgs-nims-images.s3.amazonaws.com` (USGS). The server itself doesn't contact them.
+
 ---
 
 ## 2. GHCR images and authentication

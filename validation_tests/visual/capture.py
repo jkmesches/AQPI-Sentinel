@@ -143,7 +143,7 @@ def default_prefs(**over: Json) -> dict[str, Json]:
         "composite": "comp_ref", "moment": "Reflectivity", "activeRadars": [],
         "nexrad": False, "opacity": 0.8,
         "watersheds": False, "rivers": False, "reservoirs": False, "terrain": False,
-        "streamGauges": False, "burnScars": False,
+        "streamGauges": False, "burnScars": False, "cameras": False,
         # Two, matching mapPrefs.DEFAULT_PREFS, so "00-default" is the state
         # a first visit lands on rather than one this file invented.
         "burnScarYears": 2, "tiltEl": 0, "camera": None,

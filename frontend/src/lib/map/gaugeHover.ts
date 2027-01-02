@@ -1,5 +1,5 @@
 /**
- * The name that shows beside a stream gauge while the pointer is over it.
+ * The name that shows beside a stream gauge or a camera while the pointer is over it.
  */
 import type { GaugeProps } from './gaugePopup';
 
@@ -34,8 +34,8 @@ export function canHover(match: (query: string) => { matches: boolean } = matchM
 /** Puts a name on the map beside a longitude and latitude. Gives nothing without a map. */
 type OpenName = (name: string, at: [number, number]) => Removable | null | undefined;
 
-/** Shows one gauge's name at a time. */
-export class GaugeNameLabel {
+/** Shows one marker's name at a time. */
+export class NameLabel {
 	readonly #open: OpenName;
 	#shown: { key: string; popup: ReturnType<OpenName> } | null = null;
 
@@ -47,19 +47,29 @@ export class GaugeNameLabel {
 	}
 
 	/**
-	 * Show a gauge's name, in place of any other.
+	 * Show a marker's name, in place of any other.
 	 *
-	 * Call it on each move of the pointer. Gauges can touch, and the pointer then
+	 * Call it on each move of the pointer. Markers can touch, and the pointer then
 	 * goes from one to the next without leaving the layer.
+	 *
+	 * @param key Tells the marker from the others.
+	 * @param name Its name.
+	 * @param at Its longitude and latitude.
+	 */
+	show(key: string, name: string, at: [number, number]): void {
+		if (this.#shown?.key === key) return;
+		this.clear();
+		this.#shown = { key, popup: this.#open(name, at) };
+	}
+
+	/**
+	 * Show a gauge's name, or its COMID if it has none.
 	 *
 	 * @param gauge The gauge under the pointer.
 	 * @param at Its longitude and latitude.
 	 */
-	show(gauge: GaugeProps, at: [number, number]): void {
-		const key = gaugeKey(gauge);
-		if (this.#shown?.key === key) return;
-		this.clear();
-		this.#shown = { key, popup: this.#open(gauge.name || `COMID ${gauge.comid}`, at) };
+	showGauge(gauge: GaugeProps, at: [number, number]): void {
+		this.show(`gauge ${gaugeKey(gauge)}`, gauge.name || `COMID ${gauge.comid}`, at);
 	}
 
 	/** Take the name away. */

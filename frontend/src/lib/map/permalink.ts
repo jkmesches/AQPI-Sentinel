@@ -96,6 +96,7 @@ export const LINK_OVERLAYS: Readonly<Record<string, string | null>> = {
 	'reservoirs': 'reservoirs',
 	'stream-gauges': 'stream_gauges',
 	'burn-scars': 'burn_scars',
+	'cameras': 'cameras',
 	'terrain': null,
 	'terrain-3d': null,
 	'nexrad': null

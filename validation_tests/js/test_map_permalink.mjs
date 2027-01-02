@@ -17,7 +17,7 @@
 // is a different minute and not the frame the sender was looking at.
 
 const PROFILE_OVERLAYS = ['watersheds', 'rivers', 'reservoirs',
-  'stream_gauges', 'burn_scars'];
+  'stream_gauges', 'burn_scars', 'cameras'];
 
 const AQPI = {
   products: ['comp_ref', 'qpe_1hr', 'qpe_15min'],
@@ -326,7 +326,7 @@ export function runTests(mod) {
     // hyphenated names. A view with five overlays on reopened with two.
     const names = linkOverlayNames(PROFILE_OVERLAYS);
     for (const n of ['watersheds', 'rivers', 'reservoirs', 'stream-gauges',
-      'burn-scars', 'terrain', 'terrain-3d', 'nexrad']) {
+      'burn-scars', 'cameras', 'terrain', 'terrain-3d', 'nexrad']) {
       check(`${n} is a name a link may carry`, names.includes(n),
         names.join(','));
     }

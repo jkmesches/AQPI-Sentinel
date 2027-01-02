@@ -25,6 +25,8 @@ export interface MapLike {
 	getSource(id: string): unknown;
 	removeSource(id: string): void;
 	addSource(id: string, source: SourceSpecification): void;
+	hasImage(id: string): boolean;
+	addImage(id: string, image: HTMLImageElement, options: { pixelRatio: number }): unknown;
 }
 
 /** What one overlay needs to build itself. */
